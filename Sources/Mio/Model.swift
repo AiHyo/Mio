@@ -49,6 +49,8 @@ enum Tab { case subs, mail }
     private(set) var revealed: UUID?
     /// 键盘上下键选中的那条
     var cursor: UUID?
+    /// 系统通知被用户关掉了
+    var notesDenied = false
     /// 让猫看向某处（面板坐标），平时为空
     var gaze: CGPoint?
     let panel = Nav(), window = Nav()
@@ -104,13 +106,17 @@ enum Tab { case subs, mail }
 
     func change(_ id: UUID, soon: Bool = false, _ edit: (inout Subscription) -> Void) {
         guard let i = db.subscriptions.firstIndex(where: { $0.id == id }) else { return }
-        edit(&db.subscriptions[i]); changed(soon: soon)
+        // 先改副本再放回去：改的过程中可能还要读别的数据
+        var s = db.subscriptions[i]; edit(&s)
+        if s != db.subscriptions[i] { db.subscriptions[i] = s; changed(soon: soon) }
     }
 
     func set(_ edit: (inout Settings) -> Void) {
-        let language = settings.language
-        edit(&db.settings)
-        if settings.language != language { Words.use(settings.language) }
+        let old = settings
+        var new = old; edit(&new)
+        guard new != old else { return }
+        db.settings = new
+        if new.language != old.language { Words.use(new.language) }
         changed()
     }
 
@@ -235,6 +241,7 @@ enum Tab { case subs, mail }
     func importData(_ data: Data) throws {
         var new = try Store.decode(data)
         new.settings.mailAccount = db.settings.mailAccount; new.reminded = Now.date
+        try store.keepCopy(db, name: "before-import-\(Int(Now.date.timeIntervalSince1970)).json")
         db = new; Words.use(db.settings.language); changed()
     }
 }

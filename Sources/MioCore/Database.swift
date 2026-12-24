@@ -23,6 +23,8 @@ public struct Settings: Hashable, Sendable {
     public var mailAccount: String?
     /// 没有选择时跟随系统
     public var language: String?
+    /// 打开面板的全局快捷键，存成“修饰键-按键”，空的表示没设
+    public var hotkey: String?
 
     public init() {}
 
@@ -34,7 +36,7 @@ public struct Settings: Hashable, Sendable {
 }
 
 extension Settings: Codable {
-    private enum Key: String, CodingKey { case leads, remindAt, quiet, noteStyle, coat, showCat, theme, showCount, mailDetails, primaryOnly, muted, mailAccount, language }
+    private enum Key: String, CodingKey { case leads, remindAt, quiet, noteStyle, coat, showCat, theme, showCount, mailDetails, primaryOnly, muted, mailAccount, language, hotkey }
 
     /// 每一项都可以缺，缺了用默认值
     public init(from decoder: Decoder) throws {
@@ -44,7 +46,7 @@ extension Settings: Codable {
         remindAt = min(max(read(.remindAt, remindAt), 0), 24 * 60 - 1); quiet = read(.quiet, quiet); noteStyle = read(.noteStyle, noteStyle)
         coat = read(.coat, coat); showCat = read(.showCat, showCat); theme = read(.theme, theme); showCount = read(.showCount, showCount)
         mailDetails = read(.mailDetails, mailDetails); primaryOnly = read(.primaryOnly, primaryOnly); muted = read(.muted, muted)
-        mailAccount = try? c.decodeIfPresent(String.self, forKey: .mailAccount); language = try? c.decodeIfPresent(String.self, forKey: .language)
+        mailAccount = try? c.decodeIfPresent(String.self, forKey: .mailAccount); language = try? c.decodeIfPresent(String.self, forKey: .language); hotkey = try? c.decodeIfPresent(String.self, forKey: .hotkey)
     }
 }
 
@@ -102,6 +104,12 @@ public struct Store: Sendable {
             if let data = try? Data(contentsOf: backups.appending(path: name)), let db = try? Self.decode(data) { return (db, .backup(name)) }
         }
         return (Database(), .fresh)
+    }
+
+    /// 导入备份之前，把现在的数据单独留一份
+    public func keepCopy(_ database: Database, name: String) throws {
+        try FileManager.default.createDirectory(at: backups, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try Self.encode(database).write(to: backups.appending(path: name), options: .atomic)
     }
 
     public func backupNames() -> [String] {

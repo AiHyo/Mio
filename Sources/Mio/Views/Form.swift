@@ -4,10 +4,10 @@ import SwiftUI
 /// 新建和编辑共用的一套表单
 struct SubscriptionForm: View {
     @Environment(Model.self) private var model
+    @Environment(\.look) private var look
     let sub: Subscription
     var dated = true
     var isNew = false
-    var card = Ink.card
     /// 第二个参数为真时表示正在打字，稍等一下再存
     let edit: ((inout Subscription) -> Void, Bool) -> Void
     let setDate: (Day) -> Void
@@ -136,7 +136,7 @@ struct SubscriptionForm: View {
     private func saveGroup() { if let g = newGroup?.trimmingCharacters(in: .whitespaces), !g.isEmpty { edit({ $0.group = g }, false) }; newGroup = nil }
     private func done() { if isNew { submit() } else { focus = nil } }
 
-    private func group(@ViewBuilder _ content: () -> some View) -> some View { VStack(spacing: 0, content: content).panelCard(card, radius: 17) }
+    private func group(@ViewBuilder _ content: () -> some View) -> some View { VStack(spacing: 0, content: content).panelCard(look.card, radius: 17) }
     private func row(_ title: String, @ViewBuilder _ content: () -> some View) -> some View {
         HStack(spacing: 14) { Text(title).fixedSize(); Spacer(minLength: 0); HStack(spacing: 6, content: content) }.padding(.init(top: 7, leading: 14, bottom: 7, trailing: 12)).frame(minHeight: 43)
     }
@@ -185,23 +185,26 @@ struct MonthGrid: View {
                 Button { move(-1) } label: { GlyphView(glyph: .back, size: 14) }.buttonStyle(RoundButton(size: 24)).disabled(first <= today).opacity(first <= today ? 0.3 : 1).accessibilityLabel(T("上个月"))
                 Button { move(1) } label: { GlyphView(glyph: .next, size: 14) }.buttonStyle(RoundButton(size: 24)).accessibilityLabel(T("下个月"))
             }
-            LazyVGrid(columns: Array(repeating: GridItem(.fixed(33), spacing: 1), count: 7), spacing: 1) {
-                ForEach(Array(Say.weekdays.enumerated()), id: \.offset) { Text($1).note12().frame(height: 24) }
-                ForEach(0..<first.weekday, id: \.self) { _ in Color.clear.frame(height: 32) }
-                ForEach(0..<length, id: \.self) { i in
-                    let day = first + i
-                    Button { pick(day) } label: {
-                        Text("\(i + 1)").body13(day == value ? .semibold : day == today ? .bold : .regular).monospacedDigit()
-                            .foregroundStyle(day == value ? .white : day < today ? Ink.third : day == today ? Ink.red : Ink.text)
-                            .frame(width: 32, height: 32).background(day == value ? Ink.primary : .clear, in: .circle).contentShape(.circle)
-                    }
-                    .buttonStyle(Press(scale: 0.88)).disabled(day < today).accessibilityLabel(Say.dateWithWeekday(day, from: today))
+            let cells: [Day?] = Array(repeating: nil, count: first.weekday) + (0..<length).map { first + $0 }
+            Grid(horizontalSpacing: 1, verticalSpacing: 1) {
+                GridRow { ForEach(Say.weekdays.indices, id: \.self) { Text(Say.weekdays[$0]).note12().frame(width: 33, height: 24) } }
+                ForEach(Array(stride(from: 0, to: cells.count, by: 7)), id: \.self) { week in
+                    GridRow { ForEach(week..<week + 7, id: \.self) { i in if i < cells.count, let day = cells[i] { cell(day) } else { Color.clear.frame(width: 33, height: 32) } } }
                 }
             }
             .id(first).transition(.asymmetric(insertion: .offset(x: CGFloat(step) * 34).combined(with: .opacity), removal: .opacity))
             Spacer(minLength: 0)
         }
         .padding(12).frame(width: 262, height: 276).clipped().foregroundStyle(Ink.text)
+    }
+
+    private func cell(_ day: Day) -> some View {
+        Button { pick(day) } label: {
+            Text("\(day.parts.day)").body13(day == value ? .semibold : day == today ? .bold : .regular).monospacedDigit()
+                .foregroundStyle(day == value ? .white : day < today ? Ink.third : day == today ? Ink.red : Ink.text)
+                .frame(width: 32, height: 32).background(day == value ? Ink.primary : .clear, in: .circle).contentShape(.circle)
+        }
+        .buttonStyle(Press(scale: 0.88)).disabled(day < today).accessibilityLabel(Say.dateWithWeekday(day, from: today)).frame(width: 33)
     }
 
     private func move(_ n: Int) { step = n; Motion.run { first = first.adding(months: n) } }

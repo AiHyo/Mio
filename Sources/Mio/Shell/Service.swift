@@ -1,0 +1,72 @@
+import AppKit
+import MioCore
+import ServiceManagement
+import UniformTypeIdentifiers
+
+/// 设置页要用的系统功能：通知、登录启动、快捷键、备份
+final class Service {
+    private let model: Model, cards: CardController, system: SystemNotes, hotkey: Hotkey
+
+    init(model: Model, cards: CardController, system: SystemNotes, hotkey: Hotkey) { self.model = model; self.cards = cards; self.system = system; self.hotkey = hotkey }
+
+    // MARK: 通知
+
+    var notesDenied: Bool { model.notesDenied }
+    func askNotes() { system.ask() }
+    func openNoteSettings() { if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\(Bundle.main.bundleIdentifier ?? "")") { NSWorkspace.shared.open(url) } }
+
+    /// 拿最近的一个订阅演示，不影响真正的提醒
+    func tryCharge() -> Bool {
+        guard let s = model.active.first else { return false }
+        let note = Note(charges: [Reminder(subscription: s.id, charge: s.next(from: model.today), date: Now.date)], model: model, on: model.today)
+        if model.settings.noteStyle == .system, system.allowed { system.post(now: note) } else { cards.show(note) }
+        return true
+    }
+
+    func tryLetter() {
+        let m = model.mail.letters.first ?? Letter(id: 0, thread: 0, from: "Mio", address: "", subject: T("新邮件会这样提醒你"), snippet: T("点一下就能打开它"), date: Now.date, unread: true)
+        deliver([m])
+    }
+
+    /// 新邮件到了。夜里不弹，只亮小点。
+    func deliver(_ letters: [Letter]) {
+        let note = Note(letters: letters, details: model.settings.mailDetails)
+        if model.settings.noteStyle == .system, system.allowed { system.post(now: note) } else { cards.show(note) }
+    }
+
+    // MARK: 登录时打开
+
+    var login: Bool { SMAppService.mainApp.status == .enabled }
+
+    /// 出错时返回给用户看的话
+    func setLogin(_ on: Bool) -> String? {
+        do { if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() } } catch { return T("没有设置成功：%@", error.localizedDescription) }
+        if on, SMAppService.mainApp.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems(); return T("还要在“登录项”里允许 Mio") }
+        return nil
+    }
+
+    func setHotkey(_ text: String?) -> Bool { hotkey.use(text) }
+
+    var version: String { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "" }
+
+    // MARK: 备份
+
+    func export(_ nav: Nav) {
+        let p = NSSavePanel()
+        p.nameFieldStringValue = "Mio \(model.today.iso).json"; p.allowedContentTypes = [.json]
+        guard p.runModal() == .OK, let url = p.url else { return }
+        do { try model.exportData().write(to: url, options: .atomic); nav.say(T("已导出 %d 个订阅", model.subs.count)) } catch { nav.say(T("没有存上：%@", error.localizedDescription)) }
+    }
+
+    func restore(_ nav: Nav) {
+        let p = NSOpenPanel()
+        p.allowedContentTypes = [.json]; p.allowsMultipleSelection = false
+        guard p.runModal() == .OK, let url = p.url else { return }
+        guard let data = try? Data(contentsOf: url), let new = try? Store.decode(data) else { nav.say(T("这不是 Mio 的备份文件")); return }
+        Motion.run {
+            nav.ask = .init(title: T("用备份替换现在的订阅？"), text: T("备份里有 %d 个，现在有 %d 个。替换前会先把现在的留一份。", new.subscriptions.count, model.subs.count), cat: false, choices: [.init(title: T("取消")) {}, .init(title: T("替换"), kind: .primary) { [model] in
+                do { try model.importData(data); nav.say(T("已导入 %d 个订阅", new.subscriptions.count)) } catch { nav.say(T("没有导入成功：%@", error.localizedDescription)) }
+            }])
+        }
+    }
+}

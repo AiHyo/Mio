@@ -119,6 +119,72 @@ def 换个时区也按当地九点():
         same(m.state()['卡片'], '', zone); time.sleep(2.6); same(m.state()['卡片'], 'Claude 明天扣款', zone); m.quit()
 
 
+# ---- 按按钮 ----
+
+NOW = '2026-12-24T14:00:00'
+def one(m, name): return next(s for s in m.saved()['subscriptions'] if s['name'] == name)
+
+@scene
+def 写一句话就能添加():
+    m = Mio(now=NOW); m.do('open', 0.7); m.press('添加订阅'); m.do(0.3, 'type 健身房 300元 每季 1月19日', 0.4); m.press('添加“健身房”'); m.do(0.4); m.press('添加'); m.do(0.6)
+    s = one(m, '健身房'); same((s['amount'], s['currency'], s['cycle'], s['anchor'], s['leads']), ('300', 'CNY', {'count': 3, 'unit': 'month'}, '2027-01-19', [7, 1]))
+    assert '已添加 健身房' in m.text(), '没有提示已添加'; m.press('撤销'); same(m.saved()['subscriptions'], [], '撤销添加'); m.quit()
+
+@scene
+def 点图标添加_没填完不能点():
+    m = Mio(now=NOW); m.do('open', 0.7); m.press('添加订阅', 'DMIT'); m.do(0.5, 'type 36.9', 0.3)
+    m.press('选择日期', '下个月', '1月2日 周六'); m.do(0.3); m.press('季', '添加'); m.do(0.5)
+    s = one(m, 'DMIT'); same((s['icon'], s['amount'], s['anchor'], s['cycle']['count']), ('dmit', '36.9', '2027-01-02', 3)); m.quit()
+    m = Mio(now=NOW); m.do('open', 0.7); m.press('添加订阅', 'DMIT'); m.do(0.4)
+    try: m.press('添加')
+    except AssertionError: pass
+    else: raise AssertionError('没填完时“添加”应该是灰的')
+    same(m.saved()['subscriptions'], [], '没填完就点添加'); m.quit()
+
+@scene
+def 编辑后自动保存():
+    m = Mio([sub('ChatGPT Plus', '2026-12-30', card='Visa 1234', group='AI')], now=NOW); m.do('open', 0.7); m.press('ChatGPT Plus'); m.do(0.4)
+    m.press('年'); s = one(m, 'ChatGPT Plus'); same((s['cycle'], s['leads'], s['anchor']), ({'count': 1, 'unit': 'year'}, [14, 3, 1], '2026-12-30'), '改成每年')
+    m.press('7 天'); same(one(m, 'ChatGPT Plus')['leads'], [14, 7, 3, 1]); m.press('AI'); same(one(m, 'ChatGPT Plus')['group'], '', '点一下取消分组')
+    m.press('正在试用'); s = one(m, 'ChatGPT Plus'); same((s['trial'], s['leads']), (True, [3, 1])); assert '试用到期日' in m.text(); m.press('返回'); assert '12月30日试用到期' in m.text(), m.text(); m.quit()
+
+@scene
+def 退订要确认_能恢复():
+    m = Mio([sub('Netflix', '2027-01-20')], now=NOW); m.do('open', 0.7); m.press('Netflix', '标记为已退订'); assert '已经退订 Netflix 了吗' in m.text(); m.press('还没有'); same(one(m, 'Netflix').get('ended'), None, '取消后')
+    m.press('标记为已退订', '是，已经退订了'); m.do(0.4); same(one(m, 'Netflix')['ended'], '2026-12-24'); assert '一年少花 $240.00' in m.text()
+    m.press('撤销'); same(one(m, 'Netflix').get('ended'), None, '撤销后'); m.press('Netflix', '标记为已退订', '是，已经退订了')
+    m.do('window subs', 0.9); m.press('已退订', 'Netflix'); m.do(0.4); m.press('重新启用'); same(one(m, 'Netflix').get('ended'), None, '重新启用后'); m.quit()
+
+@scene
+def 删除要确认_不能恢复():
+    m = Mio([sub('加错的', '2027-01-20'), sub('留着的', '2027-01-21')], now=NOW); m.do('open', 0.7); m.press('加错的', '删除'); assert '删除后不能恢复' in m.text(); m.press('取消'); same(len(m.saved()['subscriptions']), 2, '取消后')
+    m.press('删除', '永久删除'); m.do(0.4); same([s['name'] for s in m.saved()['subscriptions']], ['留着的']); assert '撤销' not in m.text(), '删除不该能撤销'; m.quit()
+
+@scene
+def 知道了只管这一期():
+    m = Mio([sub('Claude', '2026-12-25')], now=NOW, reminded='2026-12-24T05:00:00Z'); m.do('open', 0.7); same(m.state()['待处理'], 1); m.press('知道了'); m.do(0.6)
+    same(one(m, 'Claude')['handled'], '2026-12-25'); same(m.state()['待处理'], 0); assert '明天扣款，不再提醒' in m.text(); m.press('撤销'); same(one(m, 'Claude').get('handled'), None); m.press('知道了'); m.do(0.6)
+    home = m.quit(); m = Mio(home=home, now='2027-01-24T14:00:00'); time.sleep(0.4); s = m.state(); same((s['待处理'], s['卡片']), (1, 'Claude 明天扣款'), '下一期'); m.quit()
+
+@scene
+def 卡片上点知道了():
+    m = Mio([sub('Claude', '2026-12-25'), sub('Netflix', '2026-12-26')], now=NOW); m.do(1.2); m.press('全部知道了'); m.do(0.5)
+    same([one(m, 'Claude')['handled'], one(m, 'Netflix')['handled']], ['2026-12-25', '2026-12-26']); same(m.state()['卡片'], ''); m.quit()
+
+@scene
+def 窗口里搜索和分组():
+    m = Mio([sub('Claude', '2027-01-20', group='AI'), sub('ChatGPT', '2027-01-21', group='AI'), sub('DMIT', '2027-01-22', group='服务器', card='万事达 5678')], now=NOW); m.do('window subs', 1)
+    t = m.text(); assert '一年 $480.00' in t and '服务器' in t; m.do('group AI 人工智能', 0.4); assert '人工智能' in m.text()
+    m.do('group 人工智能', 0.4); assert '没分组' in m.text(); same(one(m, 'Claude')['group'], ''); m.press('撤销'); same(one(m, 'Claude')['group'], '人工智能', '撤销解散')
+    m.press('外观', '黑猫', '深色'); s = m.saved()['settings']; same((s['coat'], s['theme']), ('black', 'dark')); m.press('提醒', '夜间不打扰'); same(m.saved()['settings']['quiet'], False); m.quit()
+
+@scene
+def 备份能导出和导入():
+    m = Mio([sub('Claude', '2027-01-20'), sub('ChatGPT', '2027-01-21')], now=NOW, settings={'mailAccount': 'me@example.com'}); f = m.home + '/备份.json'
+    m.do(f'export {f}'); assert 'me@example.com' not in Path(f).read_text(), '备份里不该有邮箱地址'; m.do('end Claude', f'import {f}', 0.3); same(one(m, 'Claude').get('ended'), None); same(m.saved()['settings']['mailAccount'], 'me@example.com', '邮箱连接不变')
+    assert any(p.name.startswith('before-import') for p in Path(m.home, 'Backups').iterdir()), '导入前没有留一份'; Path(f).write_text('不是备份'); assert '导入失败' in ''.join(m.do(f'import {f}')); same(len(m.saved()['subscriptions']), 2); m.quit()
+
+
 def run(item):
     name, f = item
     t = time.time()

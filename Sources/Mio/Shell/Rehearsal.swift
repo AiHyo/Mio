@@ -22,8 +22,8 @@ enum Rehearsal {
     }
 
     final class Stage {
-        let model: Model, panel: PanelController, status: StatusItem, cards: CardController, alarm: Alarm
-        init(model: Model, panel: PanelController, status: StatusItem, cards: CardController, alarm: Alarm) { self.model = model; self.panel = panel; self.status = status; self.cards = cards; self.alarm = alarm }
+        let model: Model, panel: PanelController, status: StatusItem, cards: CardController, alarm: Alarm, window: WindowController
+        init(model: Model, panel: PanelController, status: StatusItem, cards: CardController, alarm: Alarm, window: WindowController) { self.model = model; self.panel = panel; self.status = status; self.cards = cards; self.alarm = alarm; self.window = window }
 
         /// 给自动检查看的：卡片标题、几条该处理、下一次几点醒、面板开着没有
         private func state() -> String {
@@ -47,14 +47,22 @@ enum Rehearsal {
             case "note": cards.show(Note(charges: model.active.prefix(Int(arg) ?? 1).map { Reminder(subscription: $0.id, charge: $0.next(from: model.today), date: Now.date) }, model: model, on: model.today))
             case "letter": Demo.mail(model, "live"); cards.show(Note(letters: Array(model.mail.letters.prefix(Int(arg) ?? 1)), details: model.settings.mailDetails))
             case "fold": cards.close()
+            case "window": window.open(Pane(rawValue: arg) ?? .subs)
+            case "shut": window.close()
             case "type": (NSApp.windows.lazy.compactMap { $0.firstResponder as? NSTextView }.first)?.insertText(arg, replacementRange: NSRange(location: NSNotFound, length: 0))
             case "backdrop": Backdrop.show(dark: arg == "dark")
             case "shot": Camera.shoot(arg)
+            case "group": let p = arg.split(separator: " ").map(String.init); if p.count > 1 { model.rename(group: p[0], to: p[1]) } else { model.dissolve(group: arg, in: model.window) }
+            case "export": try? model.exportData().write(to: URL(filePath: arg))
+            case "import": do { try model.importData(Data(contentsOf: URL(filePath: arg))) } catch { print("导入失败 \(error)") }
             case "handle": if let id = pick() { model.handle(id, in: nil) }
             case "leads": if let s = model.active.first { model.change(s.id) { $0.leads = arg.split(separator: ",").compactMap { Int($0) } } }
             case "at": model.set { $0.remindAt = Int(arg) ?? 540 }
             case "end": if let id = pick() { model.unsubscribe(id, in: model.panel) }
             case "state": print("状态 " + state())
+            case "hit":
+                let n = arg.split(separator: " ").compactMap { Double($0) }
+                if let w = NSApp.windows.first(where: { $0.title == "Mio" && $0.isVisible }), let root = w.contentView?.superview { print("点到", root.hitTest(NSPoint(x: n[0], y: w.frame.height - n[1])).map { String(describing: type(of: $0)) } ?? "空") }
             case "size": print(String(format: "内存 %.1f MB", Memory.footprint))
             default: print("不认识：\(line)")
             }

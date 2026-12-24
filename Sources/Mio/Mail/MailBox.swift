@@ -11,6 +11,9 @@ import Observation
 
     init(folder: URL) { self.folder = folder }
 
+    /// 连接成功返回空，失败返回给用户看的原因
+    func connect(_ address: String, password: String) async -> String? { T("还没做好") }
+    func disconnect() { state = .off; letters = [] }
     func open(_ letter: Letter) {}
     func mark(_ ids: [UInt32], unread: Bool) { for i in letters.indices where ids.contains(letters[i].id) { letters[i].unread = unread } }
     /// 只给界面演示和测试用

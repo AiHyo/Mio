@@ -8,5 +8,6 @@ func label(_ e: AXUIElement) -> String { ["AXDescription", "AXTitle", "AXValue",
 func walk(_ e: AXUIElement, _ d: Int = 0, _ visit: (AXUIElement, Int) -> Bool) -> Bool { if visit(e, d) { return true }; for c in (d < 40 ? read(e, "AXChildren") as? [AXUIElement] : nil) ?? [] where walk(c, d + 1, visit) { return true }; return false }
 let windows = (read(app, "AXWindows") as? [AXUIElement] ?? []).filter { label($0) != "背景板" }
 if mode == "tree" { print("窗口", windows.count); for w in windows { _ = walk(w) { e, d in let l = label(e), r = read(e, "AXRole") as? String ?? "?"; if !l.isEmpty || r == "AXButton" { print(String(repeating: "  ", count: d) + r, l) }; return false } }; exit(0) }
-for exact in [true, false] { for w in windows { if walk(w, 0, { e, _ in let l = label(e); return (exact ? l == name : l.contains(name)) && AXUIElementPerformAction(e, "AXPress" as CFString) == .success }) { print("按了 \(name)"); exit(0) } } }
+func presses(_ e: AXUIElement) -> Bool { var names: CFArray?; return AXUIElementCopyActionNames(e, &names) == .success && (names as? [String])?.contains("AXPress") == true && read(e, "AXEnabled") as? Bool != false && read(e, "AXRole") as? String != "AXStaticText" }
+for exact in [true, false] { for w in windows { if walk(w, 0, { e, _ in let l = label(e); return (exact ? l == name : l.contains(name)) && presses(e) && AXUIElementPerformAction(e, "AXPress" as CFString) == .success }) { print("按了 \(name)"); exit(0) } } }
 print("找不到 \(name)"); exit(1)

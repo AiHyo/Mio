@@ -37,7 +37,6 @@ final class PanelController: NSObject, NSWindowDelegate {
         let w = KeyPanel(contentRect: NSRect(x: left - side, y: top - height, width: PanelMetrics.width + side * 2, height: height), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         w.isReleasedWhenClosed = false; w.isOpaque = false; w.backgroundColor = .clear; w.hasShadow = false; w.level = .statusBar; w.isFloatingPanel = true; w.hidesOnDeactivate = false
         w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]; w.animationBehavior = .none; w.title = "Mio"; w.delegate = self
-        w.appearance = model.settings.theme.appearance
         let host = NSHostingView(rootView: PanelView(model: model, stage: stage) { [weak self] in self?.openPane($0) })
         host.sizingOptions = []
         w.contentView = host

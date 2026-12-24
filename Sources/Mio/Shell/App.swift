@@ -12,6 +12,9 @@ final class App: NSObject, NSApplicationDelegate {
     private var cards: CardController!
     private var system: SystemNotes!
     private var alarm: Alarm!
+    private var service: Service!
+    private var window: WindowController!
+    private let hotkey = Hotkey()
     private var ready = false
 
     static var folder: URL {
@@ -27,7 +30,13 @@ final class App: NSObject, NSApplicationDelegate {
         system = SystemNotes(model: model)
         alarm = Alarm(model: model, cards: cards, system: system)
         alarm.panelIsOpen = { [weak self] in self?.panel.isOpen ?? false }
-        system.onChange = { [weak self] in self?.alarm.replan() }
+        system.onChange = { [weak self] in guard let self else { return }; model.notesDenied = system.denied; alarm.replan() }
+        service = Service(model: model, cards: cards, system: system, hotkey: hotkey)
+        window = WindowController(model: model, service: service)
+        panel.openPane = { [weak self] in self?.openWindow($0) }
+        hotkey.onPress = { [weak self] in self?.panel.toggle() }
+        _ = hotkey.use(model.settings.hotkey)
+        MainMenu.install()
         cards.onOpen = { [weak self] in self?.openPanel(mail: $0) }
         system.onOpen = { [weak self] in self?.openPanel(mail: $0) }
         panel.onOpen = { [weak self] in self?.seen() }
@@ -39,9 +48,10 @@ final class App: NSObject, NSApplicationDelegate {
         for name in [Notification.Name.NSCalendarDayChanged, .NSSystemClockDidChange, .NSSystemTimeZoneDidChange] { center.addObserver(forName: name, object: nil, queue: .main, using: refresh) }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main, using: refresh)
         DistributedNotificationCenter.default().addObserver(forName: .init("com.apple.screenIsUnlocked"), object: nil, queue: .main, using: refresh)
+        NSApp.appearance = model.settings.theme.appearance
         ready = true; updateIcon(); alarm.check(); askOnce()
         #if DEBUG || REHEARSAL
-        Rehearsal.start(.init(model: model, panel: panel, status: status, cards: cards, alarm: alarm))
+        Rehearsal.start(.init(model: model, panel: panel, status: status, cards: cards, alarm: alarm, window: window))
         #endif
     }
 
@@ -54,9 +64,12 @@ final class App: NSObject, NSApplicationDelegate {
     /// 打开面板就等于看到了
     private func seen() { cards.close(all: true); model.reminded(); system.clearDelivered(); system.refresh() }
 
+    /// 打开窗口时面板自动收起
+    private func openWindow(_ pane: Pane?) { panel.close(); window.open(pane) }
+
     private func openPanel(mail: Bool) { panel.open(); if mail { model.tab = .mail } }
 
-    private func edited() { if ready { alarm.edited(); askOnce() } }
+    private func edited() { NSApp.appearance = model.settings.theme.appearance; if ready { alarm.edited(); askOnce() } }
 
     /// 有了要提醒的订阅，才向系统要通知权限
     private func askOnce() { if model.active.contains(where: { !$0.leads.isEmpty }) { system.ask() } }
@@ -66,10 +79,11 @@ final class App: NSObject, NSApplicationDelegate {
     private func menu() -> NSMenu {
         let m = NSMenu()
         func add(_ title: String, _ key: String = "", _ action: Selector) { let i = NSMenuItem(title: title, action: action, keyEquivalent: key); i.target = self; m.addItem(i) }
-        add(T("添加订阅"), "", #selector(addSubscription)); m.addItem(.separator()); add(T("退出 Mio"), "q", #selector(quit))
+        add(T("添加订阅"), "", #selector(addSubscription)); add(T("设置…"), ",", #selector(openSettings)); m.addItem(.separator()); add(T("退出 Mio"), "q", #selector(quit))
         return m
     }
 
     @objc private func addSubscription() { panel.open(); model.panel.push(.add) }
+    @objc private func openSettings() { openWindow(.remind) }
     @objc private func quit() { NSApp.terminate(nil) }
 }

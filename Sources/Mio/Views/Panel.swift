@@ -27,8 +27,7 @@ struct PanelView: View {
         ZStack(alignment: .top) {
             HomePage { report(nil, $0) }.coordinateSpace(.named("home")).modifier(Under(covered: !nav.pages.isEmpty))
             ForEach(Array(nav.pages.enumerated()), id: \.element) { i, page in
-                content(page).modifier(Under(covered: i < nav.pages.count - 1)).zIndex(Double(i + 1))
-                    .transition(.asymmetric(insertion: .modifier(active: Slide(x: 76, alpha: 0), identity: Slide(x: 0, alpha: 1)), removal: .modifier(active: Slide(x: 52, alpha: 0), identity: Slide(x: 0, alpha: 1))))
+                content(page).modifier(Under(covered: i < nav.pages.count - 1)).zIndex(Double(i + 1)).transition(.page)
             }
         }
         .frame(width: PanelMetrics.width, height: height, alignment: .top)
@@ -58,9 +57,14 @@ struct PanelView: View {
 }
 
 /// 被盖住的页面往左让一点并淡出
-private struct Under: ViewModifier {
+struct Under: ViewModifier {
     let covered: Bool
     func body(content: Content) -> some View { content.offset(x: covered && !Motion.calm ? -44 : 0).opacity(covered ? 0 : 1).allowsHitTesting(!covered).accessibilityHidden(covered) }
+}
+
+extension AnyTransition {
+    /// 新页面从右边滑进来，返回时滑回去
+    static var page: AnyTransition { .asymmetric(insertion: .modifier(active: Slide(x: 76, alpha: 0), identity: Slide(x: 0, alpha: 1)), removal: .modifier(active: Slide(x: 52, alpha: 0), identity: Slide(x: 0, alpha: 1))) }
 }
 
 private struct Slide: ViewModifier {

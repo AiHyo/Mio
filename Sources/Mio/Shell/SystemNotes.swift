@@ -70,10 +70,12 @@ final class SystemNotes: NSObject, UNUserNotificationCenterDelegate {
         given = want
     }
 
-    func post(mail note: Note) {
+    /// 马上弹一条：新邮件，或者“试试效果”
+    func post(now note: Note) {
         guard let center, allowed else { return }
-        let c = content(note); c.categoryIdentifier = "mail"; c.userInfo = ["letters": note.letters.map { Int($0.id) }]
-        center.add(UNNotificationRequest(identifier: "mail-\(note.letters.first?.id ?? 0)", content: c, trigger: nil))
+        let c = content(note)
+        if note.isMail { c.categoryIdentifier = "mail"; c.userInfo = ["letters": note.letters.map { Int($0.id) }] }
+        center.add(UNNotificationRequest(identifier: note.id.uuidString, content: c, trigger: nil))
     }
 
     private func content(_ note: Note) -> UNMutableNotificationContent {

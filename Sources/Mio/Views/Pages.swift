@@ -4,6 +4,7 @@ import SwiftUI
 
 /// 标题栏：返回、标题、右边放一个动作
 struct PageHead<Trailing: View>: View {
+    @Environment(\.look) private var look
     let title: String
     let back: () -> Void
     @ViewBuilder var trailing: Trailing
@@ -15,14 +16,14 @@ struct PageHead<Trailing: View>: View {
             Spacer(minLength: 0)
             trailing
         }
-        .foregroundStyle(Ink.text).padding(.init(top: 12, leading: 12, bottom: 6, trailing: 12)).frame(minHeight: 48)
+        .foregroundStyle(Ink.text).padding(look.head).frame(minHeight: 48)
     }
 }
 
 /// 一页：固定的标题栏加能滚动的内容，并把自然高度报上去
 struct Page<Head: View, Content: View>: View {
+    @Environment(\.look) private var look
     var onHeight: (CGFloat) -> Void = { _ in }
-    var inset: CGFloat = 12
     @ViewBuilder let head: Head
     @ViewBuilder let content: Content
 
@@ -30,7 +31,7 @@ struct Page<Head: View, Content: View>: View {
         VStack(spacing: 0) {
             head
             ScrollView {
-                content.padding(.init(top: 5, leading: inset, bottom: 12, trailing: inset)).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { onHeight($0 + 48) }
+                content.padding(.init(top: 5, leading: look.inset, bottom: look.inset, trailing: look.inset)).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { onHeight($0 + 48) }
             }
             .scrollIndicators(.never).scrollBounceBehavior(.basedOnSize)
         }
@@ -39,6 +40,7 @@ struct Page<Head: View, Content: View>: View {
 
 /// 添加：搜索、直接写一句话、或者点图标
 struct AddPage: View {
+    @Environment(\.look) private var look
     @Environment(Model.self) private var model
     @Environment(Nav.self) private var nav
     var onHeight: (CGFloat) -> Void = { _ in }
@@ -80,7 +82,7 @@ struct AddPage: View {
             }
             .padding(.init(top: 9, leading: 9, bottom: 9, trailing: 12))
         }
-        .buttonStyle(Press()).panelCard(radius: 17)
+        .buttonStyle(Press()).panelCard(look.card, radius: 17)
     }
 
     private func detail(_ line: QuickLine) -> String {
@@ -119,7 +121,6 @@ struct AddPage: View {
 struct NewPage: View {
     @Environment(Model.self) private var model
     @Environment(Nav.self) private var nav
-    var card = Ink.card
     var onHeight: (CGFloat) -> Void = { _ in }
 
     var body: some View {
@@ -127,7 +128,7 @@ struct NewPage: View {
             Page(onHeight: onHeight) {
                 PageHead(title: T("新建订阅"), back: nav.pop) { Button(T("添加"), action: save).buttonStyle(Pill(kind: .primary)).disabled(!ready(d)).keyboardShortcut(.return, modifiers: .command) }
             } content: {
-                SubscriptionForm(sub: d.sub, dated: d.dated, isNew: true, card: card, edit: { change, _ in if nav.draft != nil { change(&nav.draft!.sub) } }, setDate: { day in Motion.run { nav.draft?.sub.setDate(day, now: Now.date); nav.draft?.dated = true } }, submit: save)
+                SubscriptionForm(sub: d.sub, dated: d.dated, isNew: true, edit: { change, _ in if nav.draft != nil { change(&nav.draft!.sub) } }, setDate: { day in Motion.run { nav.draft?.sub.setDate(day, now: Now.date); nav.draft?.dated = true } }, submit: save)
             }
         }
     }
@@ -144,10 +145,10 @@ struct NewPage: View {
 
 /// 编辑：改完自动保存。退订保留记录，删除才是真的没了。
 struct EditPage: View {
+    @Environment(\.look) private var look
     @Environment(Model.self) private var model
     @Environment(Nav.self) private var nav
     let id: UUID
-    var card = Ink.card
     var onHeight: (CGFloat) -> Void = { _ in }
     var leave: () -> Void = {}
     @State private var saved = false
@@ -167,7 +168,7 @@ struct EditPage: View {
             }
         } content: {
             VStack(spacing: 9) {
-                SubscriptionForm(sub: s, card: card, edit: { change, soon in model.change(id, soon: soon, change); flash() }, setDate: { day in Motion.run { model.change(id) { $0.setDate(day, now: Now.date) } }; flash() })
+                SubscriptionForm(sub: s, edit: { change, soon in model.change(id, soon: soon, change); flash() }, setDate: { day in Motion.run { model.change(id) { $0.setDate(day, now: Now.date) } }; flash() })
                 HStack {
                     Button(T("标记为已退订")) { askUnsubscribe(s) }.buttonStyle(Pill())
                     Spacer()
@@ -193,7 +194,7 @@ struct EditPage: View {
                     fact(T("一年少花"), Money.text(s.perYear, s.currency), bold: true)
                     if !s.card.isEmpty { Ink.line.frame(height: 1).padding(.leading, 14); fact(T("付款卡"), s.card) }
                 }
-                .panelCard(card, radius: 17)
+                .panelCard(look.card, radius: 17)
                 HStack { Button(T("重新启用")) { model.revive(id, in: nav) }.buttonStyle(Pill()); Spacer(); Button(T("删除记录")) { askDelete(s) }.buttonStyle(Pill(kind: .danger)) }.padding(.top, 3)
             }
         }

@@ -35,7 +35,7 @@ final class CardController: NSObject {
         let stage = CardStage(note: note, icon: icon.midX - left)
         let p = KeyPanel(contentRect: NSRect(x: left - side, y: top - height, width: w + side * 2, height: height), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         p.isReleasedWhenClosed = false; p.isOpaque = false; p.backgroundColor = .clear; p.hasShadow = false; p.level = .statusBar; p.isFloatingPanel = true; p.hidesOnDeactivate = false; p.becomesKeyOnlyIfNeeded = true
-        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]; p.animationBehavior = .none; p.title = T("Mio 通知"); p.appearance = model.settings.theme.appearance
+        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]; p.animationBehavior = .none; p.title = T("Mio 通知")
         let host = FirstClickHost(rootView: CardView(model: model, stage: stage, act: { [weak self] in self?.act($0) }))
         host.sizingOptions = []; p.contentView = host
         window = p; self.stage = stage; showing = note
