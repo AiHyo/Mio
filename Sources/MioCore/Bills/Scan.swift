@@ -57,6 +57,12 @@ extension Fold {
     private static let twins = Dictionary(uniqueKeysWithValues: zip("АВЕКМНОРСТУХаеорсухкі", "ABEKMHOPCTYXaeopcyxki"))
 }
 
+extension Fold {
+    /// 整理过的一行字里，补回认丢的字母：bled annuall、biled anualy 都是 billed annually。只补这一句，看不懂它会把折算的月价当真
+    static func mend(_ s: String) -> String { s.contains("ed an") ? annual.replace(in: s, with: "billed annually") : s }
+    private static let annual = Pattern(#"(?<![a-z])b[a-z]{1,4}ed an[a-z]*al[a-z]*"#)
+}
+
 /// 一条写法。查找的都是整理过的文字
 struct Pattern: Sendable {
     struct Match { let range: NSRange; let groups: [String] }
@@ -73,5 +79,6 @@ struct Pattern: Sendable {
         }
     }
     func first(in s: String) -> Match? { all(in: s).first }
+    func replace(in s: String, with t: String) -> String { regex.stringByReplacingMatches(in: s, range: NSRange(location: 0, length: (s as NSString).length), withTemplate: t) }
     func hits(_ s: String) -> Bool { regex.firstMatch(in: s, range: NSRange(location: 0, length: (s as NSString).length)) != nil }
 }

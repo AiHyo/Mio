@@ -156,6 +156,16 @@ private struct Case: Decodable { var want: Want, scan: Shot }
 
     @Test func 俄文字母认成的名字() { #expect(Fold.latin("ККВОХ") == "KKBOX" && Fold.latin("Яндекс Плюс") != "" && Fold.latin("KKBOX") == "KKBOX") }
 
+    /// 细笔画挤在一起，billed annually 常被认丢几个字母；看不懂它，就会把折算的月价摆出来让人选
+    @Test func 按年付认丢了字母也看得懂() {
+        for s in ["$8/month, bled annuall at $96", "$8 month, billed anally at $96", "$8/montn biled anualy at $96", "$8/month, bitled annuallyar $96"] { let b = read([s, "Renews on Mar 3, 2027"])[0]; #expect(b.amount == 96 && b.cycle == .yearly, "\(s) → \(b)") }
+        #expect(Fold.mend("we based and also added a small plan") == "we based and also added a small plan")
+        // 中文那遍数字认错了，放大再看的那一眼和另一遍对得上，就听它们的
+        func at(_ t: String, _ y: Double) -> Scrap { Scrap(text: t, x: 40, y: y, w: 260, h: 20) }
+        let next = at("Renews on Mar 3, 2027", 90), scan = Scan(width: 800, height: 300, han: [at("$8/month, bXd anX $g6", 40), next], latin: [at("$8 month, bXd anX at $96", 40), next], close: [at("$8/month, billed annually at $96", 40)])
+        let b = Bill.read(scan, today: Self.today, brands: Self.brands)[0]; #expect(b.amount == 96 && b.cycle == .yearly, "\(b)")
+    }
+
     @Test func 没写多久一次的不猜() {
         for s in ["We will send an email before your next payment on January 5, 2027.", "You used 5 GB this month. Next payment: January 5, 2027", "Mes informations. Prochain paiement : 5 janvier 2027"] { #expect(read(["Total $20.00", s])[0].cycle == nil, "\(s)") }
         #expect(read(["99 € par an", "Prochain paiement : 5 janvier 2027"])[0].cycle == .yearly); #expect(read(["9,99 €/mes", "Próximo pago: 5 de enero de 2027"])[0].cycle == .monthly)

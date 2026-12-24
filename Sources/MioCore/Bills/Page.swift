@@ -30,7 +30,7 @@ struct Page {
             // 有中日文的一行只听中文那一遍，拉丁那一遍会把汉字编成别的数；没有的反过来，中文那一遍常把英文拼错。另一遍都只用来核对数字
             let han = Self.cjk(texts[0]), text = han || texts[1].isEmpty ? texts[0] : texts[1], other = han || texts[1].isEmpty ? texts[1] : texts[0]
             let raw = text.hasPrefix("Cloud+") ? "i" + text : Fold.latin(text)  // 细细的 i 常常漏掉，只有 iCloud+ 会写成这样
-            let main = Reading(Fold.plain(raw), today: today), check = Fold.plain(other)
+            let main = Reading(Fold.mend(Fold.plain(raw)), today: today), check = Fold.mend(Fold.plain(other))
             let reads = han || check.isEmpty || check == main.text ? [main] : [main, Reading(check, today: today)]
             return Cell(box: box, raw: raw, reads: reads, numbers: check.isEmpty ? nil : Self.numbers(check), pitch: reads.contains { Self.pitch.hits($0.text) })
         }
@@ -47,12 +47,15 @@ struct Page {
 
     // MARK: 合成一格一格
 
-    /// 放大再看的那一眼更清楚：数字和原来一样的，字就听它的
+    /// 放大再看的那一眼更清楚：数字和原来一样的，字就听它的；和另一遍对得上的，也听它的
     private static func sharpen(_ scan: Scan) -> Scan {
         var scan = scan
         for c in scan.close {
             let b = Box(x: c.x, y: c.y, w: c.w, h: c.h), own = numbers(Fold.plain(c.text))
-            if let k = scan.han.firstIndex(where: { let o = Box(x: $0.x, y: $0.y, w: $0.w, h: $0.h); return o.rowOverlap(b) > 0.6 && min(o.right, b.right) - max(o.x, b.x) > max(o.w, b.w) * 0.8 && numbers(Fold.plain($0.text)) == own }) { scan.han[k].text = c.text }
+            /// 说的是同一行，而且数字一样
+            func here(_ s: Scrap) -> Bool { let o = Box(x: s.x, y: s.y, w: s.w, h: s.h); return o.rowOverlap(b) > 0.6 && min(o.right, b.right) - max(o.x, b.x) > max(o.w, b.w) * 0.8 }
+            func agrees(_ s: Scrap) -> Bool { here(s) && numbers(Fold.plain(s.text)) == own }
+            if let k = scan.han.firstIndex(where: here), agrees(scan.han[k]) || scan.latin.contains(where: agrees) { scan.han[k].text = c.text }
         }
         return scan
     }
@@ -141,7 +144,8 @@ struct Page {
             return p
         }, doubt: { $0.sure = false })
         cells[i].days = pair(reads.map(\.moments), range: \.range, same: { $0.days == $1.days }, join: { a, b in var m = a; m.start = a.start || b.start; m.end = a.end || b.end; return m }, doubt: { $0.sure = false })
-        cells[i].beats = reads.map(\.rhythms).first { !$0.isEmpty } ?? []
+        // 认错的字不会碰巧拼成“按年付”，哪一遍看出来了就听哪一遍
+        let beats = reads.map(\.rhythms); cells[i].beats = beats.first { $0.contains(where: \.billing) } ?? beats.first { !$0.isEmpty } ?? []
     }
 
     /// 01/08/2027 是一月还是八月：看页面上别的日期是怎么写的，再看哪种读法和以前的扣款日合得上

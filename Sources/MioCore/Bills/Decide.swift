@@ -71,7 +71,11 @@ extension Page {
         // 金额
         let live = prices.filter { $0.weight >= 6 }, top = live.map(\.weight).max() ?? 0
         /// “每月 8 美元，按年付”：写的是折算价，不是真正要扣的
-        func folded(_ p: Sum<Price>) -> Bool { p.value.cycle.map { c in billing.count == 1 && billing[0].span > c.span } ?? false }
+        func folded(_ p: Sum<Price>) -> Bool {
+            if let c = p.value.cycle { return billing.count == 1 && billing[0].span > c.span }
+            // 没写周期，但是按年付，而且正好是那个年价的十二分之一
+            return billing == [.yearly] && prices.contains { q in q.value.cycle == .yearly && abs(q.value.amount - p.value.amount * 12) <= q.value.amount * Decimal(0.015) }
+        }
         // 写明了续订价的，旁边那些没写明的就不看了
         let bar = top >= 10 ? top : live.contains { $0.role == .renew && $0.weight == top && !folded($0) } ? top : top - 2
         let real = live.filter { !folded($0) && $0.weight >= bar }
