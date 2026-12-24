@@ -53,7 +53,8 @@ import UniformTypeIdentifiers
     func pick(today: Day, for nav: Nav) {
         cancel(); let mine = turn
         Task {
-            let r = await run(["pick"], nil, limit: 90, turn: mine)
+            // 这里不掐时间：系统的界面开着，就得有人等着接。再按一次快捷键，新的那个会接过去
+            let r = await run(["pick"], nil, limit: nil, turn: mine)
             guard turn == mine else { return }
             // 5 是自己点了取消，或者一直没选
             guard let shot = r.output, !shot.isEmpty else { if r.code != 5, !r.late { onDone(nil, nav) }; return }
@@ -63,13 +64,13 @@ import UniformTypeIdentifiers
 
     func cancel() { turn += 1; if let job { Self.stop(job) }; job = nil; target = nil; if reading { Motion.run { reading = false } } }
 
-    /// 直接关掉。它没有要收尾的事，卡住的时候好好说也听不见
+    /// 直接关掉。卡住的时候，好好说它也听不见
     nonisolated private static func stop(_ p: Process) { if p.isRunning { kill(p.processIdentifier, SIGKILL) } }
     /// 到点就关。在主线程外面跑，所以要写在这里
     nonisolated private static func guardian(_ p: Process) -> DispatchWorkItem { DispatchWorkItem { stop(p) } }
 
     /// 开一个小进程，等它做完。正常做完的才有 output；late 是到点还没做完，被关掉的
-    private func run(_ arguments: [String], _ input: Data?, limit: Double, turn mine: Int) async -> (output: Data?, code: Int32, late: Bool) {
+    private func run(_ arguments: [String], _ input: Data?, limit: Double?, turn mine: Int) async -> (output: Data?, code: Int32, late: Bool) {
         // 还没轮到就被取消了的，不用再开
         guard turn == mine, let tool = Shelf.reader ?? Bundle.main.url(forAuxiliaryExecutable: "MioRead") else { return (nil, -1, false) }
         let p = Process(), out = Pipe(), into = Pipe()
@@ -78,7 +79,7 @@ import UniformTypeIdentifiers
         job = p
         // 不用主线程的定时器：开着菜单、拖着东西的时候它不走
         let over = Self.guardian(p)
-        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + limit * Shelf.patience, execute: over)
+        if let limit { DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + limit * Shelf.patience, execute: over) }
         let write = into.fileHandleForWriting, read = out.fileHandleForReading
         // 小进程万一先退出了，写不进去也不能连累这边
         _ = fcntl(write.fileDescriptor, F_SETNOSIGPIPE, 1)

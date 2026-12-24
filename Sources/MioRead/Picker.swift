@@ -5,28 +5,25 @@ import UniformTypeIdentifiers
 /// 系统自带的“选窗口”界面。用户亲手选了，macOS 才把那个窗口的画面交过来，不需要“屏幕录制”权限
 final class Picker: NSObject {
     static let shared = Picker()
-    private var stream: SCStream?, done = false, scale = 1.0
+    private var stream: SCStream?, done = false, scale = 1.0, mio: DispatchSourceProcess?
 
     func open() {
         let picker = SCContentSharingPicker.shared; picker.add(self)
         var c = SCContentSharingPickerConfiguration(); c.allowedPickerModes = [.singleWindow]; c.allowsChangingSelectedContent = false
         picker.defaultConfiguration = c; picker.isActive = true; picker.present(using: .window)
-        // 一直没选就算了，不留着
-        DispatchQueue.main.asyncAfter(deadline: .now() + 60) { [self] in if !done { exit(5) } }
+        // 界面开了以后，只有用户选了或者取消才会关，这边收不回来。所以要一直等，不能界面还在，选了却没人接。
+        // 半小时没动静，是人走开了。叫它来的 Mio 要是没了，也不用再等
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1800) { [self] in if !done { exit(5) } }
+        guard getppid() > 1 else { exit(5) }
+        mio = DispatchSource.makeProcessSource(identifier: getppid(), eventMask: .exit, queue: .main); mio?.setEventHandler { exit(5) }; mio?.resume()
     }
 
     private func take(_ filter: SCContentFilter) {
         guard !done else { return }
         done = true
         let c = SCStreamConfiguration(), k = Double(filter.pointPixelScale); scale = k
-        c.width = Int(filter.contentRect.width * k); c.height = Int(filter.contentRect.height * k); c.showsCursor = false
-        SCScreenshotManager.captureImage(contentFilter: filter, configuration: c) { image, _ in
-            DispatchQueue.main.async { if let image { self.got(image) } else { self.grab(filter, c) } }
-        }
-    }
-
-    /// 直接拍不成时，开一路画面，取到第一帧就关
-    private func grab(_ filter: SCContentFilter, _ c: SCStreamConfiguration) {
+        c.width = Int(filter.contentRect.width * k); c.height = Int(filter.contentRect.height * k); c.showsCursor = false; c.pixelFormat = kCVPixelFormatType_32BGRA
+        // 开一路画面，取到第一帧就关。不能用现成的“拍一张”（SCScreenshotManager）：窗口是用户亲手选的，它也照样要“屏幕录制”权限，还会弹窗
         let s = SCStream(filter: filter, configuration: c, delegate: nil); stream = s
         do { try s.addStreamOutput(self, type: .screen, sampleHandlerQueue: .main) } catch { exit(6) }
         s.startCapture { if $0 != nil { exit(6) } }

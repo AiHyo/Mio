@@ -447,6 +447,12 @@ def 一直不回话_不留在后台():
     m.do(3.5, 'paste'); m.until('没看成过的，只等一次', lambda s: not s['在看'], 25); same((len(called(m)), left(m)), (5, [])); m.quit()
 
 @scene
+def 选窗口界面开着_就一直等():
+    """系统的界面开了就收不回来，只有选了或取消才会关。先走开一会儿再选，也得有人接；没人接了，再按一次要能接上"""
+    m = Mio(now=NOW, reader=[{'after': 10}, [bill('甲')], {'hang': True}, {}, [bill('乙')]]); m.do('scan'); m.until('过了很久才选', at('add', 'new'), 20); same(m.state()['草稿'], '甲 20 '); m.press('返回'); m.do('close', 0.6)
+    m.do('scan', 0.8, 'scan'); m.until('再按一次', at('add', 'new')); same(m.state()['草稿'], '乙 20 '); same(subprocess.run(['pgrep', '-P', str(m.p.pid)], capture_output=True, text=True).stdout, '', '不留在后台'); m.quit()
+
+@scene
 def 选窗口时点了取消_什么都不发生():
     m = Mio(now=NOW, reader=[{'code': 5}, {'code': 6}]); m.do('scan', 1); s = m.state(); same((s['面板'], s['在看'], s['停在']), (False, False, [])); m.do('open', 0.6); same(m.state()['提示'], ''); m.do('close', 0.6)
     m.do('scan', 1, 'open', 0.5); same(m.state()['提示'], '这张图没看成，再试一次', '出了错要说'); m.quit()
