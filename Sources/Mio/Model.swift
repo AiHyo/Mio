@@ -143,8 +143,8 @@ enum Tab { case subs, mail }
         changed()
     }
 
-    /// 这些提醒送到了。不写是哪些，就是现在该弹的全部。popped 是刚刚弹出来的，不是在面板里看到的
-    func reminded(_ list: [Reminder]? = nil, popped: Bool = false) {
+    /// 这些提醒送到了。不写是哪些，就是现在该弹的全部。popped 是弹出来的那一天，在面板里看到的不写
+    func reminded(_ list: [Reminder]? = nil, popped: Day? = nil) {
         let plan = plan, now = Now.date
         var all = subs
         for r in list ?? plan.due(all, now: now) { if let i = all.firstIndex(where: { $0.id == r.subscription }) { plan.tell(&all[i], r, now: now, popped: popped) } }

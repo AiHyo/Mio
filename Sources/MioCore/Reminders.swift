@@ -87,10 +87,10 @@ public struct ReminderPlan: Sendable {
     }
 
     /// 送到了：记下这一期提醒到哪一天，到点的“稍后”也用掉了。日期已经改过的，旧提醒不算数。
-    /// popped 是刚刚弹出来的：补弹的是前几天的，今天晚些时候本来还有一条，就不用再弹了
-    public func tell(_ s: inout Subscription, _ r: Reminder, now: Date, popped: Bool = false) {
-        let today = Day(now, in: zone), days = popped ? s.leads.map { r.charge.day - $0 }.filter { $0 <= today } : []
-        guard s.next(from: today).day == r.charge.day else { return }
+    /// popped 是弹出来的那一天：补弹的是前几天的，当天晚些时候本来还有一条，就不用再弹了
+    public func tell(_ s: inout Subscription, _ r: Reminder, now: Date, popped: Day? = nil) {
+        guard s.next(from: Day(now, in: zone)).day == r.charge.day else { return }
+        let days = popped.map { p in s.leads.map { r.charge.day - $0 }.filter { $0 <= p } } ?? []
         if let reached = (days + [r.reached].compactMap { $0 }).max(), s.told.map({ $0.due != r.charge.day || $0.on < reached }) ?? true { s.told = .init(due: r.charge.day, on: reached) }
         if let z = s.snooze, z.due == r.charge.day, z.until <= r.date { s.snooze = nil }
     }

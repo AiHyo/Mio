@@ -243,7 +243,9 @@ func sub(_ name: String, cycle: Cycle = .monthly, _ day: Day, leads: [Int] = [3,
         // 三天前那条没弹成，前一天早上八点半才补上；九点那条就不用了。只在面板里看到的，九点照常弹
         let s = sub(Day(2026, 12, 25)), r = plan.due([s], now: at(today, 8, 30))[0]
         #expect(r.date == at(Day(2026, 12, 22), 9))
-        for (popped, count) in [(true, 0), (false, 1)] { var one = s; plan.tell(&one, r, now: at(today, 8, 30), popped: popped); #expect(plan.due([one], now: at(today, 9)).count == count) }
+        for (popped, count) in [(today, 0), (nil, 1)] { var one = s; plan.tell(&one, r, now: at(today, 8, 30), popped: popped); #expect(plan.due([one], now: at(today, 9)).count == count) }
+        // 昨晚零点前弹的，过了零点才有回音，今天的不能算说过了
+        var late = s; plan.tell(&late, r, now: at(today, 0, 0), popped: today + -1); #expect(plan.due([late], now: at(today, 9)).count == 1)
     }
 
     @Test func 系统替我们弹过的不再弹_新的提醒日照常() {

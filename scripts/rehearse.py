@@ -4,7 +4,7 @@
     scripts/build.sh debug && scripts/rehearse.py          全部
     scripts/rehearse.py 准点 夜里                           只跑名字里有这些字的
 """
-import json, os, subprocess, sys, tempfile, time
+import json, os, shutil, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -184,6 +184,7 @@ def 排着队就退出_重启后补弹():
 def 卡片还没展开就被收走_不算提醒过():
     m = Mio(claude(), now='2026-12-29T08:50:00'); m.do('jump 660', 'wake', 'open mail', 0.6); same((m.state()['卡片'], one(m, 'Claude')['told']['on']), ('', '2026-12-27'), '正要弹就打开了邮件页'); m.do('close', 0.6); same(m.state()['卡片'], 'Claude 明天扣款', '收起之后'); m.told(); m.quit()
     m = Mio(claude(), now='2026-12-29T08:50:00'); m.do('jump 660', 'wake', 0.25, 'open mail', 0.6); same(one(m, 'Claude')['told']['on'], '2026-12-27', '字还没出来就打开了邮件页'); m.quit()
+    m = Mio(claude(), now='2026-12-29T08:50:00'); m.do('note 1', 0.35, 'jump 660', 'wake', 0.25, 'open mail', 0.6); same(one(m, 'Claude')['told']['on'], '2026-12-27', '刚换上新内容就被收走'); m.quit()
     m = Mio(claude(), now='2026-12-29T08:50:00', notes=True); m.do('jump 600', 'wake', 'open', 0.6); same((one(m, 'Claude')['told']['on'], m.state()['系统排着'][0]), ('2026-12-29', '01-27 09:00:45'), '正要弹就打开了首页，后备也撤掉'); m.quit()
     m = Mio(claude(), now='2026-12-29T08:50:00'); m.do('jump 660', 'wake'); home = m.quit(); m = Mio(home=home, now='2026-12-29T09:02:00'); m.do(0.4); same(m.state()['卡片'], 'Claude 明天扣款', '正要弹就退出了'); m.quit()
 
@@ -255,9 +256,10 @@ def left(home):
 def 退出时手上没送完的_留给系统():
     def again(home, what): m = Mio(home=home, now='2026-12-29T09:05:00', notes=True); m.do(0.4); s = m.state(); same((s['系统弹了'], s['卡片']), (['Claude 明天扣款'], ''), f'{what}，再打开'); m.quit()
     for what, steps in {'正问着系统': ['jump 600', 'wake'], '刚交给系统': ['jump 600', 'wake', 1.3], '锁着屏': ['lock', 'jump 600', 'wake', 0.3]}.items(): home = slow(*steps).quit(); same(left(home), [('Claude 明天扣款', '12-29 09:00')], what); again(home, what)
-    m = Mio([sub('Claude', '2026-12-30')], now='2026-12-29T23:30:00', settings=SYS, notes=True); home = m.quit(); same(left(home), [('Claude 今天扣款', '12-30 08:30')], '夜里压着的，早上弹')
-    m = Mio([sub('Claude', '2026-12-31')], now='2026-12-29T23:30:00', settings={**SYS, 'remindAt': 510}, notes=True); home = m.quit(); same(left(home), [('Claude 明天扣款', '12-30 08:30')], '第二天早上本来就有一条的，并成一条')
-    m = Mio(home=home, now='2026-12-29T23:40:00', notes='slow', wait=1.6); home = m.quit(); same(left(home), [('Claude 明天扣款', '12-30 08:30')], '夜里又打开，还没准备好就退出')
+    home = Mio([sub('Claude', '2026-12-30')], now='2026-12-29T23:30:00', settings=SYS, notes=True).quit(); same(left(home), [('Claude 今天扣款', '12-30 08:30')], '夜里压着的，早上弹')
+    home = Mio(home=home, now='2026-12-29T23:40:00', notes='slow', wait=1.6).quit(); same(left(home), [('Claude 今天扣款', '12-30 08:30')], '夜里又打开，还没准备好就退出')
+    home = Mio([sub('Claude', '2026-12-31')], now='2026-12-29T23:30:00', settings=SYS, notes=True).quit(); same(left(home), [('Claude 明天扣款', '12-30 09:00')], '第二天本来就有一条的，不另外补')
+    for now in ['08:40', '09:02']: m = Mio(home=shutil.copytree(home, home + now), now=f'2026-12-30T{now}:00', notes=True); m.do(0.6); s = m.state(); same((s['系统弹了'], s['卡片'], s['下次']), (['Claude 明天扣款'], '', '01-28 09:00:00'), f'第二天 {now} 再打开，只有一条'); m.quit()
     m = Mio(claude(), now='2026-12-29T08:50:00', notes=True); m.do('lock', 'jump 900', 'wake', 0.3); home = m.quit(); same(left(home), [('Claude 明天扣款', '12-29 09:00')], '睡过了头又锁着屏，系统弹过的不再弹')
     home = Mio(claude(), now='2026-12-29T08:50:00', notes=True).quit(); home = Mio(home=home, now='2026-12-29T08:52:00', notes='slow', wait=0.3).quit(); same(left(home), [('Claude 明天扣款', '12-29 09:00')], '刚打开就退出，上次留下的还在')
     m = slow('lock', 'jump 600', 'wake', 0.2); m.p.stdin.write('quit\n'); m.p.stdin.flush(); m.p.wait(9)  # 无论如何都退得掉
@@ -519,6 +521,7 @@ if __name__ == '__main__':
     if not AX.exists() or AX.stat().st_mtime < (ROOT / 'scripts/ax.swift').stat().st_mtime:
         subprocess.run(['swiftc', '-O', ROOT / 'scripts/ax.swift', '-o', AX], check=True)
     picked = sorted(((n, f) for n, f in SCENES.items() if len(sys.argv) < 2 or any(a in n for a in sys.argv[1:])), key=lambda x: x[1].__doc__ is None)  # 有说明的那几个最久，先跑
+    warm = Mio(wait=0); warm.do('state'); warm.quit()  # 刚编译完第一次打开，系统要先检查签名，慢
     with ThreadPoolExecutor(10) as pool: results = list(pool.map(run, picked))
     for name, error, t in results: print(f'{"✘" if error else "✓"} {name}  {t:.1f}s' + (f'\n    {error}' if error else ''))
     bad = sum(1 for r in results if r[1])

@@ -29,8 +29,8 @@ enum CardMetrics { static let width: CGFloat = 384, room: CGFloat = 260, corner:
         }
     }
 
-    /// 换了内容也再等一会儿。中途被收走的不算看见
-    func settle() { DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in if self?.phase == .open { self?.onSeen() } } }
+    /// 换了内容要重新等。中途被收走、又换掉的都不算看见
+    func settle() { let id = note.id; DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in if let self, phase == .open, note.id == id { onSeen() } } }
 
     func leave() {
         if Motion.calm { withAnimation(.easeOut(duration: 0.15)) { phase = .gone }; return }

@@ -21,13 +21,13 @@ from gmail import Gmail
 # 项目：(预算, 单位, 说明)
 BUDGET = {
     '安装大小': (5, 'MB'), '启动到能用': (600, '毫秒'), '启动后内存': (20, 'MB'), '用过之后的内存': (40, 'MB'), '再开关 20 次多占': (3, 'MB'), '面板开着时内存': (45, 'MB'), '管理窗口关掉后内存': (48, 'MB'),
-    '第一次点开': (200, '毫秒'), '之后点开': (100, '毫秒'), '空闲处理器': (0.01, '%'), '空闲唤醒': (0.2, '次/秒'), '面板开着不动时处理器': (1, '%'), '收一封邮件并弹卡片': (250, '毫秒处理器时间'),
+    '第一次点开': (200, '毫秒'), '之后点开': (100, '毫秒'), '空闲处理器': (0.01, '%'), '空闲唤醒': (0.2, '次/秒'), '面板开着不动时处理器': (1, '%'), '收一封邮件并弹卡片': (1000, '百万条指令'),
 }
 
 
 class Usage(ctypes.Structure):
-    """系统记的账：处理器时间、唤醒次数、内存"""
-    _fields_ = [('uuid', ctypes.c_uint8 * 16)] + [(n, ctypes.c_uint64) for n in 'user system idle_wake wake pagein wired resident footprint start exit child_user child_system child_idle child_wake child_pagein child_elapsed read written'.split()] + [('rest', ctypes.c_uint64 * 40)]
+    """系统记的账：处理器时间、唤醒次数、内存、执行了多少条指令"""
+    _fields_ = [('uuid', ctypes.c_uint8 * 16)] + [(n, ctypes.c_uint64) for n in 'user system idle_wake wake pagein wired resident footprint start exit child_user child_system child_idle child_wake child_pagein child_elapsed read written'.split()] + [('skip', ctypes.c_uint64 * 11), ('instructions', ctypes.c_uint64), ('rest', ctypes.c_uint64 * 28)]
 
 
 libproc = ctypes.CDLL('/usr/lib/libproc.dylib')
@@ -37,7 +37,7 @@ base = (ctypes.c_uint32 * 2)(); ctypes.CDLL(None).mach_timebase_info(base); TICK
 def usage(pid):
     u = Usage()
     assert libproc.proc_pid_rusage(pid, 4, ctypes.byref(u)) == 0
-    return {'cpu': (u.user + u.system) * TICK, 'wake': u.idle_wake + u.wake, 'mem': u.footprint / 1048576}
+    return {'cpu': (u.user + u.system) * TICK, 'wake': u.idle_wake + u.wake, 'mem': u.footprint / 1048576, 'work': u.instructions / 1e6}
 
 
 def start():
@@ -59,8 +59,8 @@ def over(pid, seconds):
 
 
 def idle():
-    """等连接后的补查都做完，再看平时挂着的样子"""
-    m, _, _ = start(); time.sleep(36); got = over(m.p.pid, 20); m.quit(); return got
+    """等连接后的补查都做完，再看平时挂着的样子。看两段，取小的：有人在用电脑时，别的应用偶尔会来敲一下门"""
+    m, _, _ = start(); time.sleep(36); two = [over(m.p.pid, 12) for _ in range(2)]; m.quit(); return [min(x) for x in zip(*two)]
 
 
 def long(minutes):
@@ -95,7 +95,7 @@ def main():
         for i in range(20): times.append(clock('clock panel')); m.do(0.35, *(['tab mail', 0.2] if i % 2 else []), 'close', 0.3)
         m.do(1.6); got['之后点开'] = sorted(times)[len(times) // 2]; got['再开关 20 次多占'] = usage(pid)['mem'] - first
 
-        a = usage(pid); g.put('Chase <bank@example.com>', '账单', '1 月 18 日还款'); m.do(2.6, 'fold', 1.2); b = usage(pid); got['收一封邮件并弹卡片'] = (b['cpu'] - a['cpu']) * 1000
+        a = usage(pid); g.put('Chase <bank@example.com>', '账单', '1 月 18 日还款'); m.do(2.6, 'fold', 1.2); b = usage(pid); got['收一封邮件并弹卡片'] = b['work'] - a['work']  # 不用处理器时间：跑在快核还是慢核上能差一倍，指令数不变
         m.do('window subs', 1.2, 'window mail', 0.5, 'window look', 0.5, 'shut', 2); got['管理窗口关掉后内存'] = usage(pid)['mem']; m.quit()
         got['空闲处理器'], got['空闲唤醒'] = calm.result()
 

@@ -28,7 +28,7 @@ final class Alarm {
     init(model: Model, cards: CardController, system: SystemNotes) {
         self.model = model; self.cards = cards; self.system = system
         // 猫把卡片亮出来了，通知中心里就不用再留一份
-        cards.onShown = { [weak self] in self?.model.reminded($0, popped: true); self?.replan(); self?.system.clear(.charges) }
+        cards.onShown = { [weak self] in self?.model.reminded($0.charges, popped: $0.day); self?.replan(); self?.system.clear(.charges) }
         // 本来就轮到猫来送的，不再去问系统
         cards.onFree = { [weak self] in self?.check(cat: true) }
     }
@@ -77,7 +77,7 @@ final class Alarm {
         let list = leaving || holds(Now.date) || sight() == .home ? [] : due.filter(handed)
         // 问它都没有回音，就不指望它了
         var ok = shown != nil
-        if ok, !list.isEmpty { ok = await system.post(now: Note(charges: list, model: model, on: model.today)); if ok { model.reminded(list, popped: true) } }
+        if ok, !list.isEmpty { let note = Note(charges: list, model: model, on: model.today); ok = await system.post(now: note); if ok { model.reminded(list, popped: note.day) } }
         sending = [:]; check(cat: !ok)
     }
 
@@ -93,11 +93,10 @@ final class Alarm {
         arm(next, now)
         var spares = groups.map { g in (date: g.date + Self.spare, items: g.items.filter { g.date > now || !handed($0) }, day: Day(g.date, in: plan.zone)) }
         if leaving {
-            // 后备已经来不及的，马上弹，夜里的等到早上；那天本来还有一条的，就并成这一条
+            // 马上弹，夜里的等到早上。那天本来就排着一条的，不用另外补
             let soon = now + 3, date = model.settings.quiet ? Quiet.after(soon, in: plan.zone) : soon, day = Day(date, in: plan.zone)
-            let kept = groups.filter { $0.date <= now }.flatMap(\.items), rest = due.filter { !kept.contains($0) && $0.charge.day >= day }
-            for i in spares.indices where spares[i].day == day { spares[i].items.removeAll { r in rest.contains { $0.subscription == r.subscription } } }
-            spares.append((date, rest, day))
+            let kept = Set(spares.filter { $0.day == day }.flatMap(\.items).map(\.subscription))
+            spares.append((date, due.filter { $0.charge.day >= day && !kept.contains($0.subscription) }, day))
         }
         system.sync(spares.filter { !$0.items.isEmpty }, now: now)
     }

@@ -67,7 +67,8 @@ final class SystemNotes: NSObject, UNUserNotificationCenterDelegate {
         let old = given ?? [:]
         var want: [String: [String]] = [:]
         for (date, items, day) in list where date > now {
-            let id = "due-\(Int(date.timeIntervalSince1970))", c = content(Note(charges: items, model: model, on: day), at: date)
+            // 编号里带上是哪几个，同一秒的两批才不会互相顶掉
+            let id = "due-\(Int(date.timeIntervalSince1970))" + items.map { "-\($0.subscription.uuidString.prefix(8))" }.joined(), c = content(Note(charges: items, model: model, on: day), at: date)
             // 系统按当地的钟点弹，换了时区要重新交
             let mark = [c.title, c.body, c.categoryIdentifier, TimeZone.current.identifier] + (c.userInfo["items"] as? [String] ?? [])
             want[id] = mark

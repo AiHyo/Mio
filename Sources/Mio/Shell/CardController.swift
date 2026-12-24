@@ -15,7 +15,7 @@ final class CardController: NSObject {
     private(set) var showing: Note?
     var onOpen: (_ mail: Bool) -> Void = { _ in }
     /// 扣款卡片看得见了。正要弹的、排着队的都不算
-    var onShown: ([Reminder]) -> Void = { _ in }
+    var onShown: (Note) -> Void = { _ in }
     /// 刚才扣款的没轮到，现在空出来了
     var onFree: () -> Void = {}
     private var owed = false
@@ -30,7 +30,7 @@ final class CardController: NSObject {
         let up = stage.phase != .shrink && stage.phase != .gone
         if up, now.demo || (!note.demo && now.isMail == note.isMail) {
             let new = now.demo ? note : merge(now, note)
-            showing = new; Motion.run { stage.note = new }; countdown(); stage.settle()
+            showing = new; Motion.run { stage.note = new }; countdown(); if stage.phase == .open { stage.settle() }
             return true
         }
         // 扣款的不排队，轮到时再算该弹什么：等的工夫可能已经处理了
@@ -40,7 +40,7 @@ final class CardController: NSObject {
         return true
     }
 
-    private func tell() { if let note = showing, !note.demo, !note.isMail { onShown(note.charges) } }
+    private func tell() { if let note = showing, !note.demo, !note.isMail { onShown(note) } }
 
     private func merge(_ old: Note, _ new: Note) -> Note {
         if old.isMail { return Note(letters: new.letters + old.letters.filter { m in !new.letters.contains { $0.id == m.id } }, details: model.settings.mailDetails) }
