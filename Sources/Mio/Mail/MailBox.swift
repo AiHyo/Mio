@@ -146,11 +146,11 @@ import Synchronization
     /// 在浏览器里打开。网页打开后 Gmail 自己会标成已读。
     func open(_ letter: Letter) {
         for i in letters.indices where letters[i].id == letter.id { letters[i].unread = false }
-        if let account, let url = letter.url(account: account), !Shelf.quiet { NSWorkspace.shared.open(url) }
+        if let account, let url = letter.url(account: account), !Shelf.staged { NSWorkspace.shared.open(url) }
         onChange()
     }
 
-    func openInbox() { if let account, let url = Letter.inbox(account: account), !Shelf.quiet { NSWorkspace.shared.open(url) } }
+    func openInbox() { if let account, let url = Letter.inbox(account: account), !Shelf.staged { NSWorkspace.shared.open(url) } }
 
     /// 只给界面演示和测试用
     func preview(_ list: [Letter], state: State) { letters = list; self.state = state }
@@ -163,7 +163,7 @@ nonisolated enum Secrets {
     private static let fake = Mutex<[String: String]>([:])
     private static var rehearsing: Bool {
         #if DEBUG || REHEARSAL
-        ProcessInfo.processInfo.environment["MIO_REHEARSE"] == "quiet"
+        ProcessInfo.processInfo.environment["MIO_REHEARSE"] != nil
         #else
         false
         #endif

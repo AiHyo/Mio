@@ -53,6 +53,9 @@ enum Rehearsal {
             case "shut": window.close()
             case "type": (NSApp.windows.lazy.compactMap { $0.firstResponder as? NSTextView }.first)?.insertText(arg, replacementRange: NSRange(location: NSNotFound, length: 0))
             case "retype": if let t = NSApp.windows.lazy.compactMap({ $0.firstResponder as? NSTextView }).first { t.selectAll(nil); t.insertText(arg, replacementRange: t.selectedRange()) }
+            case "icon": if let b = status.item.button, let rep = b.bitmapImageRepForCachingDisplay(in: b.bounds) { b.cacheDisplay(in: b.bounds, to: rep); try? rep.representation(using: .png, properties: [:])?.write(to: URL(filePath: arg)) }
+            case "where": print("图标在 \(status.frame.map { "\(Int($0.midX)) \(Int(NSScreen.screens[0].frame.maxY - $0.midY)) \(Int($0.width)) \(Int($0.height))" } ?? "没露出来")")
+            case "policy": print("程序坞 \(NSApp.activationPolicy() == .regular ? "在" : "不在")")
             case "backdrop": Backdrop.show(dark: arg == "dark")
             case "shot": Camera.shoot(arg)
             case "group": let p = arg.split(separator: " ").map(String.init); if p.count > 1 { model.rename(group: p[0], to: p[1]) } else { model.dissolve(group: arg, in: model.window) }
@@ -71,6 +74,12 @@ enum Rehearsal {
             case "hit":
                 let n = arg.split(separator: " ").compactMap { Double($0) }
                 if let w = NSApp.windows.first(where: { $0.title == "Mio" && $0.isVisible }), let root = w.contentView?.superview { print("点到", root.hitTest(NSPoint(x: n[0], y: w.frame.height - n[1])).map { String(describing: type(of: $0)) } ?? "空") }
+            case "clock":
+                // 从点下去到第一帧画完用了多少毫秒
+                let t = ContinuousClock.now
+                if arg == "window" { window.open(.subs) } else { panel.open() }
+                NSApp.windows.filter { $0.isVisible && $0.title != Backdrop.title }.forEach { $0.layoutIfNeeded(); $0.displayIfNeeded() }; CATransaction.flush()
+                print("耗时", (ContinuousClock.now - t) / Duration.milliseconds(1))
             case "size": print(String(format: "内存 %.1f MB", Memory.footprint))
             default: print("不认识：\(line)")
             }
@@ -132,6 +141,15 @@ enum Shelf {
     static var quiet: Bool {
         #if DEBUG || REHEARSAL
         Rehearsal.quiet
+        #else
+        false
+        #endif
+    }
+
+    /// 正在演练：不碰真的通知中心、钥匙串、快捷键和浏览器
+    static var staged: Bool {
+        #if DEBUG || REHEARSAL
+        Rehearsal.mode != nil
         #else
         false
         #endif

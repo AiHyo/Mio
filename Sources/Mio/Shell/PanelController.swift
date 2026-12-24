@@ -22,7 +22,11 @@ final class PanelController: NSObject, NSWindowDelegate {
 
     var isOpen: Bool { window != nil && !closing }
 
-    func toggle() { isOpen ? close() : open() }
+    /// 点图标时，面板可能刚因为“点到外面”收起了，这一下就不能再弹开
+    private var left = Date.distantPast
+    private func leave() { left = Date(); close() }
+
+    func toggle() { if isOpen { close() } else if Date().timeIntervalSince(left) > 0.35 { open() } }
 
     func open() {
         guard !isOpen else { window?.makeKeyAndOrderFront(nil); return }
@@ -64,7 +68,7 @@ final class PanelController: NSObject, NSWindowDelegate {
     // MARK: 键盘和点到外面
 
     private func watch() {
-        monitors.append(NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in MainActor.assumeIsolated { self?.close() } } as Any)
+        monitors.append(NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in MainActor.assumeIsolated { self?.leave() } } as Any)
         monitors.append(NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
             nonisolated(unsafe) let event = e
             return MainActor.assumeIsolated { self?.key(event) ?? false } ? nil : e
@@ -78,7 +82,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         DispatchQueue.main.async { [weak self] in
             guard let self, isOpen, !Shelf.quiet, let w = window, NSApp.keyWindow !== w else { return }
             if let key = NSApp.keyWindow, key.parent === w || w.childWindows?.contains(key) == true { return }
-            close()
+            leave()
         }
     }
 

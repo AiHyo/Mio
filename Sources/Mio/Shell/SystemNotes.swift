@@ -17,7 +17,7 @@ final class SystemNotes: NSObject, UNUserNotificationCenterDelegate {
     /// 演练时不碰真的通知中心
     init(model: Model) {
         self.model = model
-        center = Shelf.quiet || Bundle.main.bundleIdentifier == nil ? nil : .current()
+        center = Shelf.staged || Bundle.main.bundleIdentifier == nil ? nil : .current()
         super.init()
         guard let center else { return }
         center.delegate = self

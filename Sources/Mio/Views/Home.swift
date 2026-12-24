@@ -57,7 +57,7 @@ struct Hero: View {
         ZStack(alignment: .topLeading) {
             VStack(alignment: .leading, spacing: 0) {
                 Text(t.0).body13().foregroundStyle(Ink.second)
-                Text(t.1).font(.system(size: 30, weight: .semibold)).tracking(-0.66).monospacedDigit().contentTransition(.numericText()).lineLimit(1).minimumScaleFactor(0.7).frame(height: 36)
+                Rolling(text: t.1, size: 30, weight: .semibold, room: PanelMetrics.width - 24 - 10 - (model.settings.showCat ? 112 : 10)).frame(height: 36)
                 t.2.font(.system(size: 12)).foregroundStyle(Ink.second).monospacedDigit().padding(.top, 2).lineLimit(1)
             }
             .padding(.init(top: 9, leading: 10, bottom: 0, trailing: model.settings.showCat ? 112 : 10)).frame(maxWidth: .infinity, alignment: .leading)

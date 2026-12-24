@@ -56,6 +56,8 @@ enum Tab { case subs, mail }
     let panel = Nav(), window = Nav()
     let mail: MailBox
 
+    /// 第一次打开，什么都还没有
+    @ObservationIgnored let fresh: Bool
     @ObservationIgnored let brands: Brands
     @ObservationIgnored private let store: Store
     @ObservationIgnored private var joyTimer: Timer?
@@ -67,7 +69,8 @@ enum Tab { case subs, mail }
 
     init(folder: URL) {
         store = Store(folder: folder)
-        db = store.load().0
+        let (saved, from) = store.load()
+        db = saved; fresh = from == .fresh
         today = Day(Now.date, in: .current)
         brands = Brands(contentsOf: Bundle.main.url(forResource: "brands", withExtension: "json") ?? URL(filePath: "/dev/null"))
         mail = MailBox(folder: folder)

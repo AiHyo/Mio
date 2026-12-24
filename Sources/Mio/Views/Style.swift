@@ -161,7 +161,7 @@ struct Segments<Value: Hashable>: View {
                 Button { Motion.run { pick(option) } } label: {
                     HStack(spacing: 4) {
                         Text(title)
-                        if let n = badge[option], n > 0 { Text("\(n)").opacity(0.6).contentTransition(.numericText()) }
+                        if let n = badge[option], n > 0 { Rolling(text: "\(n)", size: 13, weight: .medium).opacity(0.6) }
                     }
                     .font(.system(size: 13, weight: .medium)).monospacedDigit().lineLimit(1).fixedSize().foregroundStyle(on ? Ink.text : Ink.second)
                     .padding(.horizontal, 11).frame(height: 25)
@@ -172,6 +172,28 @@ struct Segments<Value: Hashable>: View {
             }
         }
         .padding(2).background(Ink.fill, in: .capsule)
+    }
+}
+
+/// 数字变化时一位一位滚过去。不用系统自带的 numericText：实测它每播一次漏掉 3～5 MB 内存，常驻的工具受不了。
+struct Rolling: View {
+    let text: String
+    let size: CGFloat
+    let weight: NSFont.Weight
+    /// 最多这么宽，放不下就缩小
+    var room = CGFloat.infinity
+
+    var body: some View {
+        let font = NSFont.monospacedDigitSystemFont(ofSize: size, weight: weight), tight = size > 20 ? size * -0.022 : 0
+        let width = (text as NSString).size(withAttributes: [.font: font]).width + tight * CGFloat(text.count), scale = width > room ? max(0.6, room / width) : 1
+        // 从右往左数第几位，这样变长变短时没变的数字不动
+        HStack(alignment: .firstTextBaseline, spacing: 0) {
+            ForEach(text.enumerated().map { (place: text.count - $0.offset, letter: $0.element) }, id: \.place) { place, letter in
+                Text(String(letter)).font(Font(font.withSize(size * scale))).tracking(tight * scale).fixedSize().id(letter)
+                    .transition(.asymmetric(insertion: .offset(y: Motion.calm ? 0 : size * 0.55).combined(with: .opacity), removal: .offset(y: Motion.calm ? 0 : size * -0.55).combined(with: .opacity)))
+            }
+        }
+        .accessibilityElement(children: .ignore).accessibilityLabel(text)
     }
 }
 

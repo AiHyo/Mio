@@ -23,13 +23,13 @@ def sub(name, day, leads=(3, 1), **more):
 class Mio:
     """启动一份 Mio，now 是假装的当前时间"""
 
-    def __init__(self, subs=(), now=None, reminded='2026-01-01T00:00:00Z', settings=None, home=None, zone='Asia/Shanghai', gmail=None):
+    def __init__(self, subs=(), now=None, reminded='2026-01-01T00:00:00Z', settings=None, home=None, zone='Asia/Shanghai', gmail=None, wait=0.5, mode='quiet'):
         self.home = home or tempfile.mkdtemp(prefix='mio-')
         if home is None:
             Path(self.home, 'mio.json').write_text(json.dumps({'subscriptions': list(subs), 'settings': {'theme': 'light', **(settings or {})}, 'reminded': reminded}))
-        env = {**os.environ, 'MIO_HOME': self.home, 'MIO_REHEARSE': 'quiet', 'TZ': zone, **({'MIO_NOW': now} if now else {}), **({'MIO_MAIL': str(gmail.port), 'MIO_PASS': gmail.password} if gmail else {})}
+        env = {**os.environ, 'MIO_HOME': self.home, 'MIO_REHEARSE': mode, 'TZ': zone, **({'MIO_NOW': now} if now else {}), **({'MIO_MAIL': str(gmail.port), 'MIO_PASS': gmail.password} if gmail else {})}
         self.p = subprocess.Popen([APP], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
-        time.sleep(0.5)
+        time.sleep(wait)
 
     def do(self, *lines):
         out = []

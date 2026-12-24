@@ -34,7 +34,7 @@ final class Hotkey {
 
     /// 换成新的；空的表示取消。被占用时返回假，并保留原来的。
     func use(_ text: String?) -> Bool {
-        guard !Shelf.quiet else { return true }
+        guard !Shelf.staged else { return true }
         var new: EventHotKeyRef?
         if let text, let (mods, code) = Self.split(text) {
             install()

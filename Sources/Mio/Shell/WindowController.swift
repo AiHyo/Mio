@@ -36,6 +36,8 @@ final class WindowController: NSObject, NSWindowDelegate {
         guard let w = window else { return }
         if !Shelf.quiet { NSApp.setActivationPolicy(.regular); NSApp.activate() }
         Shelf.present(w)
+        // 刚从“只在菜单栏”变成普通应用，要等一拍系统才肯把窗口放到最前
+        if !Shelf.quiet { DispatchQueue.main.async { NSApp.activate(ignoringOtherApps: true); w.makeKeyAndOrderFront(nil) } }
     }
 
     func close() { window?.close() }

@@ -53,12 +53,16 @@ final class App: NSObject, NSApplicationDelegate {
         model.mail.onFresh = { [weak self] in self?.newMail($0) }
         model.mail.start(model.settings.mailAccount, primaryOnly: model.settings.primaryOnly)
         ready = true; updateIcon(); alarm.check(); askOnce()
+        // 第一次打开时直接亮出面板，让人知道它在哪；等图标先在菜单栏里站好
+        if model.fresh, !Shelf.staged { DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in self?.panel.open() } }
         #if DEBUG || REHEARSAL
         Rehearsal.start(.init(model: model, panel: panel, status: status, cards: cards, alarm: alarm, window: window))
         #endif
     }
 
     func applicationWillTerminate(_ notification: Notification) { model.save(); model.mail.save() }
+    /// 图标被挤掉或被别的工具挡住时，再打开一次 Mio 就能看到面板
+    func applicationShouldHandleReopen(_ app: NSApplication, hasVisibleWindows: Bool) -> Bool { if !window.isOpen { panel.open() } else { window.open(nil) }; return false }
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
 
     /// 换了一天、改了时钟、唤醒、解锁：重新算今天，再看有没有该提醒的

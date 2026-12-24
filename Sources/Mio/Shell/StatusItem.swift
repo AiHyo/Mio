@@ -14,7 +14,8 @@ final class StatusItem: NSObject {
         guard let button = item.button else { return }
         button.target = self; button.action = #selector(clicked); button.sendAction(on: [.leftMouseDown, .rightMouseDown])
         button.imagePosition = .imageLeading; button.font = .monospacedDigitSystemFont(ofSize: 13, weight: .medium)
-        if Shelf.quiet { item.isVisible = false }
+        // 系统会记住上次可不可见，每次都明确说一遍
+        item.isVisible = !Shelf.quiet
         dotView.wantsLayer = true; dotView.layer?.cornerRadius = 3.5; button.addSubview(dotView)
         update(due: 0, unread: 0, count: false)
     }
