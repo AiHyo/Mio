@@ -1,0 +1,12 @@
+import AppKit
+// 用法：ax <进程号> tree，或 ax <进程号> press <按钮名>
+// 通过系统的无障碍接口读和按 Mio 的按钮，rehearse.py 用它代替手点。终端需要“辅助功能”权限。
+let pid = Int32(CommandLine.arguments[1])!, mode = CommandLine.arguments[2], name = CommandLine.arguments.count > 3 ? CommandLine.arguments[3] : ""
+let app = AXUIElementCreateApplication(pid); AXUIElementSetMessagingTimeout(app, 2)
+func read(_ e: AXUIElement, _ k: String) -> CFTypeRef? { var v: CFTypeRef?; return AXUIElementCopyAttributeValue(e, k as CFString, &v) == .success ? v : nil }
+func label(_ e: AXUIElement) -> String { ["AXDescription", "AXTitle", "AXValue", "AXPlaceholderValue"].compactMap { read(e, $0) as? String }.first { !$0.isEmpty } ?? "" }
+func walk(_ e: AXUIElement, _ d: Int = 0, _ visit: (AXUIElement, Int) -> Bool) -> Bool { if visit(e, d) { return true }; for c in (d < 40 ? read(e, "AXChildren") as? [AXUIElement] : nil) ?? [] where walk(c, d + 1, visit) { return true }; return false }
+let windows = (read(app, "AXWindows") as? [AXUIElement] ?? []).filter { label($0) != "背景板" }
+if mode == "tree" { print("窗口", windows.count); for w in windows { _ = walk(w) { e, d in let l = label(e), r = read(e, "AXRole") as? String ?? "?"; if !l.isEmpty || r == "AXButton" { print(String(repeating: "  ", count: d) + r, l) }; return false } }; exit(0) }
+for exact in [true, false] { for w in windows { if walk(w, 0, { e, _ in let l = label(e); return (exact ? l == name : l.contains(name)) && AXUIElementPerformAction(e, "AXPress" as CFString) == .success }) { print("按了 \(name)"); exit(0) } } }
+print("找不到 \(name)"); exit(1)

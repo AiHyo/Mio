@@ -9,6 +9,10 @@ final class App: NSObject, NSApplicationDelegate {
     private var model: Model!
     private var status: StatusItem!
     private var panel: PanelController!
+    private var cards: CardController!
+    private var system: SystemNotes!
+    private var alarm: Alarm!
+    private var ready = false
 
     static var folder: URL {
         if let path = ProcessInfo.processInfo.environment["MIO_HOME"] { return URL(filePath: path, directoryHint: .isDirectory) }
@@ -19,22 +23,45 @@ final class App: NSObject, NSApplicationDelegate {
         model = Model(folder: Self.folder)
         status = StatusItem()
         panel = PanelController(model: model, status: status)
+        cards = CardController(model: model, status: status)
+        system = SystemNotes(model: model)
+        alarm = Alarm(model: model, cards: cards, system: system)
+        alarm.panelIsOpen = { [weak self] in self?.panel.isOpen ?? false }
+        system.onChange = { [weak self] in self?.alarm.replan() }
+        cards.onOpen = { [weak self] in self?.openPanel(mail: $0) }
+        system.onOpen = { [weak self] in self?.openPanel(mail: $0) }
+        panel.onOpen = { [weak self] in self?.seen() }
         status.onClick = { [weak self] in self?.panel.toggle() }
         status.menu = { [weak self] in self?.menu() ?? NSMenu() }
-        model.onChange = { [weak self] in self?.changed() }
-        let center = NotificationCenter.default, refresh: @Sendable (Notification) -> Void = { [weak self] _ in MainActor.assumeIsolated { self?.model.refreshDay() } }
+        model.onChange = { [weak self] in self?.updateIcon() }
+        model.onEdit = { [weak self] in self?.edited() }
+        let center = NotificationCenter.default, refresh: @Sendable (Notification) -> Void = { [weak self] _ in MainActor.assumeIsolated { self?.wakeUp() } }
         for name in [Notification.Name.NSCalendarDayChanged, .NSSystemClockDidChange, .NSSystemTimeZoneDidChange] { center.addObserver(forName: name, object: nil, queue: .main, using: refresh) }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main, using: refresh)
-        changed()
+        DistributedNotificationCenter.default().addObserver(forName: .init("com.apple.screenIsUnlocked"), object: nil, queue: .main, using: refresh)
+        ready = true; updateIcon(); alarm.check(); askOnce()
         #if DEBUG || REHEARSAL
-        Rehearsal.start(.init(model: model, panel: panel, status: status))
+        Rehearsal.start(.init(model: model, panel: panel, status: status, cards: cards, alarm: alarm))
         #endif
     }
 
     func applicationWillTerminate(_ notification: Notification) { model.save() }
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
 
-    private func changed() { status.update(due: model.due.count, unread: model.mail.unread.count, count: model.settings.showCount) }
+    /// 换了一天、改了时钟、唤醒、解锁：重新算今天，再看有没有该提醒的
+    private func wakeUp() { model.refreshDay(); alarm.check() }
+
+    /// 打开面板就等于看到了
+    private func seen() { cards.close(all: true); model.reminded(); system.clearDelivered(); system.refresh() }
+
+    private func openPanel(mail: Bool) { panel.open(); if mail { model.tab = .mail } }
+
+    private func edited() { if ready { alarm.edited(); askOnce() } }
+
+    /// 有了要提醒的订阅，才向系统要通知权限
+    private func askOnce() { if model.active.contains(where: { !$0.leads.isEmpty }) { system.ask() } }
+
+    private func updateIcon() { status.update(due: model.due.count, unread: model.mail.unread.count, count: model.settings.showCount) }
 
     private func menu() -> NSMenu {
         let m = NSMenu()

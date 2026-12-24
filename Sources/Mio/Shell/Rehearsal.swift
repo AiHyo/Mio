@@ -22,8 +22,15 @@ enum Rehearsal {
     }
 
     final class Stage {
-        let model: Model, panel: PanelController, status: StatusItem
-        init(model: Model, panel: PanelController, status: StatusItem) { self.model = model; self.panel = panel; self.status = status }
+        let model: Model, panel: PanelController, status: StatusItem, cards: CardController, alarm: Alarm
+        init(model: Model, panel: PanelController, status: StatusItem, cards: CardController, alarm: Alarm) { self.model = model; self.panel = panel; self.status = status; self.cards = cards; self.alarm = alarm }
+
+        /// 给自动检查看的：卡片标题、几条该处理、下一次几点醒、面板开着没有
+        private func state() -> String {
+            let f = DateFormatter(); f.locale = Money.plain; f.dateFormat = "MM-dd HH:mm:ss"
+            let all: [String: Any] = ["卡片": cards.showing?.title ?? "", "内容": cards.showing?.lines ?? [], "待处理": model.due.count, "下次": alarm.next.map(f.string) ?? "", "面板": panel.isOpen, "订阅": model.active.count]
+            return String(decoding: (try? JSONSerialization.data(withJSONObject: all, options: .sortedKeys)) ?? Data(), as: UTF8.self)
+        }
 
         func play(_ line: String) {
             let p = line.split(separator: " ", maxSplits: 1).map(String.init), arg = p.count > 1 ? p[1] : ""
@@ -37,9 +44,17 @@ enum Rehearsal {
             case "coat": model.set { $0.coat = Coat(rawValue: arg) ?? .orange }
             case "theme": model.set { $0.theme = MioTheme(rawValue: arg) ?? .auto }
             case "mail": Demo.mail(model, arg)
+            case "note": cards.show(Note(charges: model.active.prefix(Int(arg) ?? 1).map { Reminder(subscription: $0.id, charge: $0.next(from: model.today), date: Now.date) }, model: model, on: model.today))
+            case "letter": Demo.mail(model, "live"); cards.show(Note(letters: Array(model.mail.letters.prefix(Int(arg) ?? 1)), details: model.settings.mailDetails))
+            case "fold": cards.close()
             case "type": (NSApp.windows.lazy.compactMap { $0.firstResponder as? NSTextView }.first)?.insertText(arg, replacementRange: NSRange(location: NSNotFound, length: 0))
             case "backdrop": Backdrop.show(dark: arg == "dark")
             case "shot": Camera.shoot(arg)
+            case "handle": if let id = pick() { model.handle(id, in: nil) }
+            case "leads": if let s = model.active.first { model.change(s.id) { $0.leads = arg.split(separator: ",").compactMap { Int($0) } } }
+            case "at": model.set { $0.remindAt = Int(arg) ?? 540 }
+            case "end": if let id = pick() { model.unsubscribe(id, in: model.panel) }
+            case "state": print("状态 " + state())
             case "size": print(String(format: "内存 %.1f MB", Memory.footprint))
             default: print("不认识：\(line)")
             }

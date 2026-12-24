@@ -16,6 +16,7 @@ final class PanelController: NSObject, NSWindowDelegate {
     private var monitors: [Any] = []
     private var closing = false
     var openPane: (Pane?) -> Void = { _ in }
+    var onOpen: () -> Void = {}
 
     init(model: Model, status: StatusItem) { self.model = model; self.status = status }
 
@@ -41,7 +42,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         host.sizingOptions = []
         w.contentView = host
         window = w; self.stage = stage; closing = false
-        model.refreshDay()
+        model.refreshDay(); onOpen()
         Shelf.present(w)
         status.highlight(true); if !Shelf.quiet { watch() }
         DispatchQueue.main.async { Motion.run { stage.shown = true } }

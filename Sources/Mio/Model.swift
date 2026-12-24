@@ -58,8 +58,10 @@ enum Tab { case subs, mail }
     @ObservationIgnored private let store: Store
     @ObservationIgnored private var joyTimer: Timer?
     @ObservationIgnored private var saveTimer: Timer?
-    /// 数据变了：重画菜单栏图标、重新安排提醒
+    /// 数量变了：重画菜单栏图标
     @ObservationIgnored var onChange: () -> Void = {}
+    /// 用户改了订阅或设置：重新安排提醒
+    @ObservationIgnored var onEdit: () -> Void = {}
 
     init(folder: URL) {
         store = Store(folder: folder)
@@ -105,11 +107,22 @@ enum Tab { case subs, mail }
         edit(&db.subscriptions[i]); changed(soon: soon)
     }
 
-    func set(_ edit: (inout Settings) -> Void) { edit(&db.settings); changed() }
-    func reminded(until date: Date) { db.reminded = max(db.reminded, date); changed() }
+    func set(_ edit: (inout Settings) -> Void) {
+        let language = settings.language
+        edit(&db.settings)
+        if settings.language != language { Words.use(settings.language) }
+        changed()
+    }
+
+    /// 到现在为止该提醒的都提醒过了。打开面板、正在编辑，也都算看到了。
+    func reminded(save now: Bool = true) {
+        let any = !plan.due(subs, after: db.reminded, now: Now.date).isEmpty
+        db.reminded = max(db.reminded, Now.date)
+        if any, now { save() }
+    }
 
     private func changed(soon: Bool = false) {
-        onChange()
+        onChange(); onEdit()
         saveTimer?.invalidate(); saveTimer = nil
         if soon { saveTimer = Timer.scheduledTimer(withTimeInterval: 0.6, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.save() } } } else { save() }
     }
@@ -131,16 +144,17 @@ enum Tab { case subs, mail }
         }
     }
 
-    func handle(_ id: UUID, in nav: Nav?) {
-        guard let s = sub(id) else { return }
+    /// due 是通知所属的那一期；日期后来改过的，旧通知就不再起作用
+    func handle(_ id: UUID, due: Day? = nil, in nav: Nav?) {
+        guard let s = sub(id), s.ended == nil, due == nil || due == s.next(from: today).day else { return }
         let back = undo([id])
         Motion.run { change(id) { $0.handled = $0.next(from: today).day; $0.snooze = nil } }
         smile()
         nav?.say(s.next(from: today).trialEnd ? T("试用到期前不再提醒") : T("这一期不再提醒"), undo: back)
     }
 
-    func snooze(_ id: UUID, until: Date, in nav: Nav?) {
-        guard let s = sub(id) else { return }
+    func snooze(_ id: UUID, due: Day? = nil, until: Date, in nav: Nav?) {
+        guard let s = sub(id), s.ended == nil, due == nil || due == s.next(from: today).day else { return }
         let back = undo([id]), day = Day(until, in: .current)
         Motion.run { change(id) { $0.snooze = .init(due: s.next(from: today).day, until: until) } }
         nav?.say(T("%@ %@ 再提醒", Say.relative(day - today), Say.clock(until)), undo: back)

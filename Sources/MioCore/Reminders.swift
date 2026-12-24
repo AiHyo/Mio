@@ -30,6 +30,8 @@ public struct Reminder: Hashable, Sendable {
     public let subscription: UUID
     public let charge: Charge
     public let date: Date
+
+    public init(subscription: UUID, charge: Charge, date: Date) { self.subscription = subscription; self.charge = charge; self.date = date }
 }
 
 public enum Later: Hashable, Sendable { case twoHours, tomorrow }
@@ -44,10 +46,16 @@ public struct ReminderPlan: Sendable {
         self.remindAt = remindAt; self.quiet = quiet; self.zone = zone
     }
 
+    /// 那一天的提醒时刻，落在夜间的顺延到早上
+    private func morning(_ day: Day) -> Date {
+        let date = day.date(atMinute: remindAt, in: zone)
+        return quiet ? Quiet.after(date, in: zone) : date
+    }
+
     /// 某一期的所有提醒时刻，已经处理或正在“稍后”的不算
     private func moments(_ s: Subscription, _ charge: Charge) -> [Date] {
         guard s.ended == nil, s.handled != charge.day else { return [] }
-        let regular = s.leads.map { (charge.day - $0).date(atMinute: remindAt, in: zone) }.filter { $0 > s.since }
+        let regular = s.leads.map { morning(charge.day - $0) }.filter { $0 > s.since }
         guard let snooze = s.snooze, snooze.due == charge.day else { return regular }
         return regular.filter { $0 > snooze.until } + [snooze.until]
     }
@@ -86,7 +94,7 @@ public struct ReminderPlan: Sendable {
         let soon = Date(timeIntervalSince1970: ((now.timeIntervalSince1970 + 7_200) / 60).rounded(.down) * 60)
         let options: [(Later, Date)] = [
             (.twoHours, quiet ? Quiet.after(soon, in: zone) : soon),
-            (.tomorrow, (today + 1).date(atMinute: remindAt, in: zone)),
+            (.tomorrow, morning(today + 1)),
         ]
         return options.filter { ok($0.1) }
     }
