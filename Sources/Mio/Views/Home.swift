@@ -1,0 +1,300 @@
+import AppKit
+import MioCore
+import SwiftUI
+
+/// 面板首页：订阅和邮件两页
+struct HomePage: View {
+    @Environment(Model.self) private var model
+    @Environment(Nav.self) private var nav
+    @Environment(Flights.self) private var flights: Flights?
+    @Environment(\.openPane) private var openPane
+    let onHeight: (CGFloat) -> Void
+    @Namespace private var space
+    @State private var slide: CGFloat = 1
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                Segments(options: [(Tab.subs, T("订阅")), (.mail, T("邮件"))], value: model.tab, badge: [.mail: model.mail.unread.count]) { tab in slide = tab == .mail ? 1 : -1; model.tab = tab }
+                Spacer(minLength: 0)
+                if model.tab == .subs {
+                    Button { nav.push(.add) } label: { GlyphView(glyph: .plus) }.buttonStyle(RoundButton(primary: true)).keyboardShortcut("n").accessibilityLabel(T("添加订阅")).help(T("添加订阅"))
+                }
+                Button { openPane(model.tab == .subs ? nil : .mail) } label: { GlyphView(glyph: .tune) }.buttonStyle(RoundButton()).keyboardShortcut(",").accessibilityLabel(T("设置")).help(T("设置"))
+            }
+            .padding(.init(top: 12, leading: 12, bottom: 6, trailing: 12)).frame(minHeight: 48)
+
+            ScrollViewReader { reader in
+                ScrollView {
+                    VStack(spacing: 0) {
+                        Hero().zIndex(2)
+                        ZStack(alignment: .top) {
+                            if model.tab == .subs { SubsList(space: space).transition(shift(-1)) } else { MailList().transition(shift(1)) }
+                        }
+                    }
+                    .padding(.init(top: 0, leading: 12, bottom: 12, trailing: 12))
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { onHeight($0 + 48) }
+                }
+                .scrollIndicators(.never).scrollBounceBehavior(.basedOnSize)
+                .onChange(of: model.revealed) { _, id in if let id { withAnimation(Motion.base.swiftUI) { reader.scrollTo(id, anchor: .center) } } }
+            }
+        }
+    }
+
+    private func shift(_ side: CGFloat) -> AnyTransition { .offset(x: 46 * side).combined(with: .opacity) }
+}
+
+/// 最上面的大数字和猫
+struct Hero: View {
+    @Environment(Model.self) private var model
+    @State private var cat = CatLink()
+    @State private var hearts: [Heart] = []
+
+    struct Heart: Identifiable { let id = UUID(); let x: CGFloat; let delay: Double }
+
+    var body: some View {
+        let t = text
+        ZStack(alignment: .topLeading) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(t.0).body13().foregroundStyle(Ink.second)
+                Text(t.1).font(.system(size: 30, weight: .semibold)).tracking(-0.66).monospacedDigit().contentTransition(.numericText()).lineLimit(1).minimumScaleFactor(0.7).frame(height: 36)
+                t.2.font(.system(size: 12)).foregroundStyle(Ink.second).monospacedDigit().padding(.top, 2).lineLimit(1)
+            }
+            .padding(.init(top: 9, leading: 10, bottom: 0, trailing: model.settings.showCat ? 112 : 10)).frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
+        }
+        .frame(height: 98, alignment: .top)
+        .overlay(alignment: .bottomTrailing) {
+            if model.settings.showCat {
+                Cat(coat: model.settings.coat, pose: pose, link: cat).frame(width: 104, height: CatNSView.height(width: 104)).contentShape(.rect)
+                    .overlay(alignment: .top) { ZStack { ForEach(hearts) { HeartView(heart: $0) } } }
+                    .onTapGesture(perform: pet).onHover { if $0 { cat.view?.peek() } }.offset(y: 4)
+                    .accessibilityLabel(T("摸摸猫")).accessibilityAddTraits(.isButton).accessibilityAction(.default, pet)
+            }
+        }
+        .onContinuousHover(coordinateSpace: .named("stage")) { phase in if case .active(let p) = phase { cat.look(p) } }
+        .onChange(of: model.gaze) { _, p in if let p { cat.look(p) } }
+    }
+
+    private func pet() {
+        model.smile(1.7); cat.view?.squash(); cat.view?.stir()
+        guard !Motion.calm else { return }
+        let new = [(-24.0, 0.0), (0, 0.11), (22, 0.22)].map { Heart(x: $0.0, delay: $0.1) }
+        hearts += new
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { hearts.removeAll { h in new.contains { $0.id == h.id } } }
+    }
+
+    private var pose: Pose {
+        if model.joyful { return .joy }
+        if model.tab == .subs { return !model.subs.isEmpty && model.due.isEmpty ? .sleep : .awake }
+        switch model.mail.state { case .off: return .awake; case .broken: return .sad; default: return model.mail.unread.isEmpty ? .sleep : .mail }
+    }
+
+    private var text: (String, String, Text) {
+        if model.tab == .subs {
+            guard !model.active.isEmpty else { return (T("订阅"), T("还没有"), Text(T("记下第一个，扣款前会提醒你"))) }
+            let totals = Ledger.upcoming(model.active, today: model.today), first = totals.first.map { Money.text($0.amount, $0.currency) } ?? Money.text(0, model.usualCurrency)
+            guard totals.count > 1 else { return (T("未来 30 天"), first, Text(T("共 %d 个订阅", model.active.count))) }
+            let rest = totals.dropFirst().map { Money.text($0.amount, $0.currency) }.joined(separator: "、")
+            return (T("未来 30 天"), first, Text("\(T("另有")) \(Text(rest).font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.text))"))
+        }
+        let n = model.mail.unread.count
+        switch model.mail.state {
+        case .off: return ("Gmail", T("还没连接"), Text(T("连上后，新邮件一到就提醒你")))
+        case .broken: return ("Gmail", T("没连上"), Text(T("密码失效了，重新填一次就好")))
+        case .connecting: return ("Gmail", n > 0 ? T("%d 封未读", n) : T("都看完了"), Text(T("正在连接…")))
+        case .offline: return ("Gmail", n > 0 ? T("%d 封未读", n) : T("都看完了"), Text(T("网络断开了，恢复后自动补上")))
+        case .live: return ("Gmail", n > 0 ? T("%d 封未读", n) : T("都看完了"), Text(T("实时接收中")))
+        }
+    }
+
+    private struct HeartView: View {
+        let heart: Heart
+        @State private var t = 0
+        var body: some View {
+            Path(SVG.path("M8 14C3.5 10.8 1.5 8.3 1.5 5.7 1.5 3.7 3 2.3 4.8 2.3c1.3 0 2.5.7 3.200 1.900.7-1.200 1.900-1.900 3.200-1.900 1.800 0 3.300 1.400 3.300 3.400 0 2.600-2 5.100-6.500 8.300Z")).fill(Color(hex: 0xF0566A)).frame(width: 16, height: 16)
+                .scaleEffect(t == 0 ? 0.2 : t == 1 ? 1.1 : 0.8).opacity(t == 1 ? 1 : 0).offset(x: heart.x * (t == 2 ? 1.5 : 1), y: t == 0 ? 16 : t == 1 ? -4 : -42).allowsHitTesting(false)
+                .onAppear {
+                    withAnimation(.easeOut(duration: 0.32).delay(heart.delay)) { t = 1 }
+                    withAnimation(.easeIn(duration: 0.7).delay(heart.delay + 0.34)) { t = 2 }
+                }
+        }
+    }
+}
+
+extension CatLink {
+    /// 指针在面板里的位置，换算成猫自己的坐标
+    func look(_ p: CGPoint) { if let v = view { let f = v.stageFrame; v.follow(CGPoint(x: p.x - f.minX, y: p.y - f.minY)) } }
+}
+
+extension CatNSView {
+    /// 在面板里的位置（左上角为原点）
+    var stageFrame: CGRect {
+        guard let content = window?.contentView else { return .zero }
+        let f = convert(bounds, to: content), top = content.isFlipped ? f.minY : content.bounds.height - f.maxY
+        return CGRect(x: f.minX - PanelMetrics.side, y: top, width: f.width, height: f.height)
+    }
+}
+
+// MARK: 订阅
+
+struct SubsList: View {
+    @Environment(Model.self) private var model
+    @Environment(Nav.self) private var nav
+    @Environment(\.openPane) private var openPane
+    let space: Namespace.ID
+
+    var body: some View {
+        let all = model.active, due = all.filter { $0.status(on: model.today).isDue }, rest = all.filter { !$0.status(on: model.today).isDue }
+        let near = rest.filter { $0.next(from: model.today).day - model.today < 30 }, far = rest.filter { $0.next(from: model.today).day - model.today >= 30 }
+        VStack(spacing: 8) {
+            if model.subs.isEmpty {
+                Button { nav.push(.add) } label: { HStack(spacing: 5) { GlyphView(glyph: .plus, size: 13, weight: 2); Text(T("添加订阅")) } }.buttonStyle(Pill(kind: .primary, wide: true)).padding(12).panelCard()
+            } else {
+                ForEach(due) { DueCard(sub: $0, space: space).id($0.id).transition(.asymmetric(insertion: .offset(y: -10).combined(with: .scale(scale: 0.97)).combined(with: .opacity), removal: .scale(scale: 0.95).combined(with: .opacity))) }
+                if !near.isEmpty { Listing(title: T("接下来"), items: near, space: space) }
+                if !far.isEmpty { Listing(title: T("30 天以后"), items: far, space: space) }
+                Button { openPane(.subs) } label: {
+                    HStack(spacing: 3) { Text(model.ended.isEmpty ? T("管理全部订阅") : T("管理全部，含已退订 %d 个", model.ended.count)); GlyphView(glyph: .next, size: 13) }
+                        .body13(.medium).monospacedDigit().foregroundStyle(Ink.second).frame(maxWidth: .infinity).frame(height: 38)
+                }
+                .buttonStyle(HoverBar())
+            }
+        }
+        .foregroundStyle(Ink.text)
+    }
+
+    private struct Listing: View {
+        let title: String
+        let items: [Subscription]
+        let space: Namespace.ID
+        @State private var hover: UUID?
+        @Namespace private var glide
+
+        var body: some View {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(title).font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.second).padding(.init(top: 6, leading: 9, bottom: 4, trailing: 9)).accessibilityAddTraits(.isHeader)
+                ForEach(items) { s in
+                    SubRow(sub: s, space: space).id(s.id)
+                        .background { if hover == s.id { RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Ink.fill).matchedGeometryEffect(id: "glide", in: glide) } }
+                        .onHover { on in withAnimation(.spring(response: 0.26, dampingFraction: 0.9)) { if on { hover = s.id } else if hover == s.id { hover = nil } } }
+                        .transition(.offset(y: -10).combined(with: .opacity))
+                }
+            }
+            .padding(5).frame(maxWidth: .infinity, alignment: .leading).panelCard()
+        }
+    }
+}
+
+struct HoverBar: ButtonStyle {
+    @State private var hover = false
+    func makeBody(configuration c: Configuration) -> some View {
+        c.label.background(hover ? Ink.fill2 : Ink.fill, in: .capsule).contentShape(.capsule).scaleEffect(c.isPressed ? 0.98 : 1).animation(Motion.pop.swiftUI, value: c.isPressed).animation(.easeOut(duration: 0.15), value: hover).onHover { hover = $0 }
+    }
+}
+
+/// 快扣款的卡片
+struct DueCard: View {
+    @Environment(Model.self) private var model
+    @Environment(Nav.self) private var nav
+    @Environment(Flights.self) private var flights: Flights?
+    let sub: Subscription
+    let space: Namespace.ID
+    @State private var stamped = false
+    @State private var hover = false
+
+    var body: some View {
+        let charge = sub.next(from: model.today)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                BrandIcon(model.brand(sub), name: sub.name, size: 42).modifier(TakeOff(id: sub.id)).matchedGeometryEffect(id: sub.id, in: space)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(sub.name).body13(.semibold).lineLimit(1)
+                    Text(charge.trialEnd ? T("%@试用到期", Say.relative(charge.day - model.today)) : T("%@扣款", Say.relative(charge.day - model.today))).body13(.semibold).foregroundStyle(Ink.hot)
+                }
+                Spacer(minLength: 0)
+                VStack(alignment: .trailing, spacing: 1) {
+                    Text(Money.text(sub.amount, sub.currency)).body13(.semibold).monospacedDigit()
+                    Text(charge.trialEnd ? T("到期后%@", Say.every(sub.cycle)) : Say.every(sub.cycle)).note12()
+                }
+                .padding(.trailing, 21).opacity(stamped ? 0 : 1).animation(.easeOut(duration: 0.1), value: stamped)
+            }
+            HStack(spacing: 7) {
+                Button(action: acknowledge) { HStack(spacing: 5) { GlyphView(glyph: .check, size: 13, weight: 2); Text(T("知道了")) } }.buttonStyle(Pill(kind: .card))
+                if let snooze = sub.snooze, snooze.due == charge.day, snooze.until > Now.date {
+                    Text(T("%@ %@ 再提醒", Say.relative(Day(snooze.until, in: .current) - model.today), Say.clock(snooze.until))).note12().monospacedDigit().padding(.leading, 4)
+                } else {
+                    LaterMenu(options: model.plan.laterOptions(charge, now: Now.date)) { model.snooze(sub.id, until: $0, in: nav) }
+                }
+                Spacer(minLength: 0)
+                HStack(spacing: 2) { Text(T("编辑")); GlyphView(glyph: .next, size: 13).offset(x: hover ? 3 : 0) }.body13().foregroundStyle(hover ? Ink.text : Ink.second).padding(.trailing, 2)
+            }
+        }
+        .padding(.init(top: 11, leading: 12, bottom: 11, trailing: 12))
+        .panelCard(Ink.due)
+        .overlay(alignment: .trailing) {
+            if stamped { GlyphView(glyph: .paw, size: 74).foregroundStyle(Ink.orange).rotationEffect(.degrees(-14)).padding(.trailing, 20).transition(.scale(scale: 2.1).combined(with: .opacity)) }
+        }
+        .contentShape(.rect(cornerRadius: 19)).onTapGesture(perform: open)
+        .onHover { h in withAnimation(Motion.base.swiftUI) { hover = h } }
+        .accessibilityElement(children: .contain).accessibilityAction(named: T("编辑 %@", sub.name), open)
+    }
+
+    private func open() { flights?.out(sub, model.brand(sub)); nav.push(.edit(sub.id)) }
+
+    private func acknowledge() {
+        guard !stamped else { return }
+        Motion.run(Motion.pop) { stamped = true }
+        DispatchQueue.main.asyncAfter(deadline: .now() + (Motion.calm ? 0.1 : 0.33)) { model.handle(sub.id, in: nav) }
+    }
+}
+
+/// “稍后”按钮和它的选项。没有来得及的选项就不显示。
+struct LaterMenu: View {
+    let options: [(Later, Date)]
+    let pick: (Date) -> Void
+
+    var body: some View {
+        if !options.isEmpty {
+            Menu {
+                ForEach(options, id: \.0) { kind, date in Button(kind == .twoHours ? T("2 小时后（%@）", Say.clock(date)) : T("明天 %@", Say.clock(date))) { pick(date) } }
+            } label: { HStack(spacing: 5) { Text(T("稍后")); GlyphView(glyph: .down, size: 13, weight: 2) } }
+            .menuStyle(.button).buttonStyle(Pill(kind: .card)).menuIndicator(.hidden).fixedSize()
+        }
+    }
+}
+
+struct SubRow: View {
+    @Environment(Model.self) private var model
+    @Environment(Nav.self) private var nav
+    @Environment(Flights.self) private var flights: Flights?
+    let sub: Subscription
+    let space: Namespace.ID
+    @State private var hover = false
+
+    var body: some View {
+        Button { flights?.out(sub, model.brand(sub)); nav.push(.edit(sub.id)) } label: {
+            HStack(spacing: 11) {
+                BrandIcon(model.brand(sub), name: sub.name).modifier(TakeOff(id: sub.id)).matchedGeometryEffect(id: sub.id, in: space)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(sub.name).body13(.semibold).lineLimit(1)
+                    Text(line).note12().monospacedDigit().lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                Text(Money.text(sub.amount, sub.currency)).body13(.medium).monospacedDigit()
+                GlyphView(glyph: .next, size: 13).foregroundStyle(hover ? Ink.second : Ink.third).offset(x: hover ? 3 : 0).padding(.leading, -4)
+            }
+            .padding(.init(top: 6, leading: 9, bottom: 6, trailing: 8))
+        }
+        .buttonStyle(Press()).onHover { h in withAnimation(Motion.base.swiftUI) { hover = h } }
+    }
+
+    private var line: String {
+        let status = sub.status(on: model.today), next = sub.next(from: model.today), date = Say.date(next.day, from: model.today)
+        switch status {
+        case .handled: return next.trialEnd ? T("%@试用到期，不再提醒", Say.relative(next.day - model.today)) : T("%@扣款，不再提醒", Say.relative(next.day - model.today))
+        case .passed(let last, _): return T("%@，已过预计扣款日", Say.date(last.day, from: model.today))
+        default: return next.trialEnd ? T("%@试用到期", date) : T("%@，%@", date, Say.every(sub.cycle))
+        }
+    }
+}

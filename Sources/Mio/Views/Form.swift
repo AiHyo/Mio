@@ -1,0 +1,208 @@
+import MioCore
+import SwiftUI
+
+/// 新建和编辑共用的一套表单
+struct SubscriptionForm: View {
+    @Environment(Model.self) private var model
+    let sub: Subscription
+    var dated = true
+    var isNew = false
+    var card = Ink.card
+    /// 第二个参数为真时表示正在打字，稍等一下再存
+    let edit: ((inout Subscription) -> Void, Bool) -> Void
+    let setDate: (Day) -> Void
+    var submit: () -> Void = {}
+
+    private enum Field { case name, amount, count, card, group }
+    @FocusState private var focus: Field?
+    @State private var name = ""
+    @State private var amount = ""
+    @State private var count = ""
+    @State private var payment = ""
+    @State private var newGroup: String?
+    @State private var custom = false
+    @State private var picking = false
+
+    private var next: Charge { sub.next(from: model.today) }
+
+    var body: some View {
+        VStack(spacing: 9) {
+            HStack(spacing: 14) {
+                BrandIcon(model.brand(sub), name: name.isEmpty ? sub.name : name, size: 58).modifier(Landing(id: sub.id))
+                VStack(alignment: .leading, spacing: 3) {
+                    TextField(T("名称"), text: $name).textFieldStyle(.plain).font(.system(size: 20, weight: .semibold)).focused($focus, equals: .name)
+                        .padding(.horizontal, 7).frame(height: 31).inputBox(focused: focus == .name).padding(.leading, -7).accessibilityLabel(T("名称")).onSubmit(done)
+                    Text(summary).note12().monospacedDigit().lineLimit(1)
+                }
+            }
+            .padding(.init(top: 2, leading: 4, bottom: 5, trailing: 4))
+
+            group {
+                row(T("金额")) {
+                    CurrencyMenu(code: sub.currency) { code in edit({ $0.currency = code }, false); amount = Money.plainText(sub.amount, code) }
+                    TextField("0.00", text: $amount).textFieldStyle(.plain).multilineTextAlignment(.trailing).monospacedDigit().focused($focus, equals: .amount)
+                        .padding(.horizontal, 10).frame(width: 92, height: 29).inputBox(focused: focus == .amount, wrong: amountWrong).accessibilityLabel(T("金额")).onSubmit(done)
+                }
+                line
+                row(T("多久扣一次")) {
+                    Segments(options: [(0, T("月")), (1, T("季")), (2, T("半年")), (3, T("年")), (4, T("其他"))], value: custom ? 4 : Cycle.presets.firstIndex(of: sub.cycle) ?? 4) { i in
+                        custom = i == 4
+                        if i < 4 { setCycle(Cycle.presets[i]) } else { count = "\(sub.cycle.count)" }
+                    }
+                }
+                if custom {
+                    line
+                    row(T("每隔")) {
+                        TextField("1", text: $count).textFieldStyle(.plain).multilineTextAlignment(.trailing).monospacedDigit().focused($focus, equals: .count)
+                            .padding(.horizontal, 10).frame(width: 48, height: 29).inputBox(focused: focus == .count, wrong: Int(count).map { !(1...99).contains($0) } ?? true).accessibilityLabel(T("间隔"))
+                        Segments(options: [(.week, T("周")), (.month, T("个月")), (.year, T("年"))], value: sub.cycle.unit) { setCycle(Cycle(sub.cycle.count, $0)) }
+                    }
+                }
+                line
+                row(sub.trial ? T("试用到期日") : T("下次扣款日")) {
+                    Button { picking = true } label: { Text(dated ? Say.dateWithWeekday(next.day, from: model.today) : T("选择日期")).monospacedDigit().padding(.horizontal, 10).frame(height: 29).background(Ink.fill, in: .rect(cornerRadius: 9, style: .continuous)) }
+                        .buttonStyle(Press(scale: 0.96))
+                        .popover(isPresented: $picking, arrowEdge: .bottom) { MonthGrid(today: model.today, value: dated ? next.day : nil) { day in picking = false; setDate(day) } }
+                }
+                line
+                row(T("正在试用")) { Toggle("", isOn: Binding(get: { sub.trial }, set: { on in Motion.run { edit({ $0.setTrial(on, today: model.today, now: Now.date); $0.leads = model.settings.defaultLeads(for: $0.cycle, trial: on) }, false) } })).labelsHidden().toggleStyle(.switch).controlSize(.small).accessibilityLabel(T("正在试用")) }
+            }
+
+            group {
+                row(T("提前提醒")) {
+                    Flow { ForEach([14, 7, 3, 1].filter(sub.allows), id: \.self) { d in Chip(title: T("%d 天", d), on: sub.leads.contains(d)) { toggle(d) } } }
+                }
+                Text(hint).note12().monospacedDigit().frame(maxWidth: .infinity, alignment: .leading).padding(.init(top: 0, leading: 14, bottom: 12, trailing: 14)).fixedSize(horizontal: false, vertical: true)
+            }
+
+            group {
+                row(T("付款卡")) {
+                    TextField(T("例如 Visa 1234"), text: $payment).textFieldStyle(.plain).multilineTextAlignment(.trailing).focused($focus, equals: .card)
+                        .padding(.horizontal, 10).frame(width: 178, height: 29).inputBox(focused: focus == .card).accessibilityLabel(T("付款卡")).onSubmit(done)
+                }
+                line
+                row(T("分组")) {
+                    Flow {
+                        ForEach(groupNames, id: \.self) { g in Chip(title: g, on: g == sub.group) { edit({ $0.group = $0.group == g ? "" : g }, false) } }
+                        if let text = newGroup {
+                            TextField(T("新分组"), text: Binding(get: { text }, set: { newGroup = String($0.prefix(12)) })).textFieldStyle(.plain).focused($focus, equals: .group)
+                                .padding(.horizontal, 10).frame(width: 92, height: 26).inputBox(focused: true, radius: 13).onSubmit(saveGroup).onExitCommand { newGroup = nil }
+                        } else {
+                            Chip(title: "", glyph: .plus) { newGroup = ""; focus = .group }.accessibilityLabel(T("新分组")).help(T("新分组"))
+                        }
+                    }
+                }
+            }
+        }
+        .body13().foregroundStyle(Ink.text)
+        .onAppear {
+            name = sub.name; amount = Money.plainText(sub.amount, sub.currency); payment = sub.card; count = "\(sub.cycle.count)"; custom = !Cycle.presets.contains(sub.cycle)
+            if isNew { DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { focus = name.isEmpty ? .name : sub.amount == 0 ? .amount : nil } }
+        }
+        .onChange(of: name) { _, new in
+            guard isNew || !new.trimmingCharacters(in: .whitespaces).isEmpty, new != sub.name else { return }
+            edit({ $0.name = new; $0.icon = model.brands.match(new)?.key }, true)
+        }
+        .onChange(of: amount) { _, new in
+            if let v = Money.parse(new) { if v != sub.amount { edit({ $0.amount = v }, true) } } else if isNew { edit({ $0.amount = 0 }, true) }
+        }
+        .onChange(of: count) { _, new in if custom, let n = Int(new), (1...99).contains(n), n != sub.cycle.count { setCycle(Cycle(n, sub.cycle.unit)) } }
+        .onChange(of: payment) { _, new in if new != sub.card { edit({ $0.card = new }, true) } }
+        .onChange(of: focus) { old, _ in
+            // 离开输入框时把没填对的恢复成原来的值
+            if old == .amount, sub.amount > 0 { amount = Money.plainText(sub.amount, sub.currency) }
+            if old == .name, !isNew, name.trimmingCharacters(in: .whitespaces).isEmpty { name = sub.name }
+            if old == .count { count = "\(sub.cycle.count)" }
+            if old == .group { saveGroup() }
+        }
+    }
+
+    private var amountWrong: Bool { Money.parse(amount) == nil && !(isNew && amount.isEmpty) }
+    private var groupNames: [String] { model.groups + (sub.group.isEmpty || model.groups.contains(sub.group) ? [] : [sub.group]) }
+    private var what: String { next.trialEnd ? T("%@试用到期", Say.relative(next.day - model.today)) : T("%@扣款", Say.relative(next.day - model.today)) }
+    private var summary: String { sub.amount > 0 && dated ? T("%@，一年约 %@", what, Money.text(sub.perYear, sub.currency)) : isNew ? T("填好金额和日期就能添加") : what }
+
+    private var hint: String {
+        guard dated else { return T("选好日期后，这里会显示哪天提醒你") }
+        if sub.handled == next.day { return T("这一期不再提醒，下一期照常") }
+        guard !sub.leads.isEmpty else { return T("不会提醒，只在列表里显示") }
+        let days = sub.leads.sorted(by: >).map { next.day - $0 }.filter { $0 > model.today || ($0 == model.today && Clock.minute(of: Now.date, in: .current) < model.settings.remindAt) }
+        guard !days.isEmpty else { return T("提醒日已经到了，会直接出现在面板最上面") }
+        return T("会在 %@ %@ 提醒你", days.map { Say.date($0, from: model.today) }.joined(separator: "、"), Say.clock(minute: model.settings.remindAt))
+    }
+
+    private func toggle(_ d: Int) { edit({ $0.leads = ($0.leads.contains(d) ? $0.leads.filter { $0 != d } : $0.leads + [d]).sorted(by: >) }, false) }
+    private func setCycle(_ c: Cycle) { Motion.run { edit({ $0.setCycle(c, today: model.today, now: Now.date); $0.leads = model.settings.defaultLeads(for: c, trial: $0.trial) }, false) } }
+    private func saveGroup() { if let g = newGroup?.trimmingCharacters(in: .whitespaces), !g.isEmpty { edit({ $0.group = g }, false) }; newGroup = nil }
+    private func done() { if isNew { submit() } else { focus = nil } }
+
+    private func group(@ViewBuilder _ content: () -> some View) -> some View { VStack(spacing: 0, content: content).panelCard(card, radius: 17) }
+    private func row(_ title: String, @ViewBuilder _ content: () -> some View) -> some View {
+        HStack(spacing: 14) { Text(title).fixedSize(); Spacer(minLength: 0); HStack(spacing: 6, content: content) }.padding(.init(top: 7, leading: 14, bottom: 7, trailing: 12)).frame(minHeight: 43)
+    }
+    private var line: some View { Ink.line.frame(height: 1).padding(.leading, 14) }
+}
+
+struct CurrencyMenu: View {
+    let code: String
+    let pick: (String) -> Void
+
+    static func name(_ code: String) -> String { Locale(identifier: Words.lang.rawValue).localizedString(forCurrencyCode: code) ?? code }
+
+    var body: some View {
+        Menu {
+            ForEach(Money.common, id: \.self, content: item)
+            Menu(T("更多货币")) { ForEach(Money.others, id: \.self, content: item) }
+        } label: {
+            HStack(spacing: 6) { Text(Self.name(code)); GlyphView(glyph: .down, size: 11, weight: 2) }.padding(.horizontal, 10).frame(height: 29).background(Ink.fill, in: .rect(cornerRadius: 9, style: .continuous)).contentShape(.rect)
+        }
+        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().accessibilityLabel(T("货币"))
+    }
+
+    private func item(_ c: String) -> some View { Button("\(Self.name(c))  \(Money.symbol(c).trimmingCharacters(in: .whitespaces))") { pick(c) } }
+}
+
+/// 选日期的小日历，过去的日子不能选
+struct MonthGrid: View {
+    let today: Day
+    let value: Day?
+    let pick: (Day) -> Void
+    @State private var first: Day
+    @State private var step = 1
+
+    init(today: Day, value: Day?, pick: @escaping (Day) -> Void) {
+        self.today = today; self.value = value; self.pick = pick
+        let p = (value ?? today).parts
+        _first = State(initialValue: Day(p.year, p.month, 1))
+    }
+
+    var body: some View {
+        let p = first.parts, length = Day.length(ofMonth: p.month, in: p.year)
+        VStack(spacing: 4) {
+            HStack(spacing: 0) {
+                Text(Say.month(p.year, p.month)).body13(.semibold).padding(.leading, 6)
+                Spacer()
+                Button { move(-1) } label: { GlyphView(glyph: .back, size: 14) }.buttonStyle(RoundButton(size: 24)).disabled(first <= today).opacity(first <= today ? 0.3 : 1).accessibilityLabel(T("上个月"))
+                Button { move(1) } label: { GlyphView(glyph: .next, size: 14) }.buttonStyle(RoundButton(size: 24)).accessibilityLabel(T("下个月"))
+            }
+            LazyVGrid(columns: Array(repeating: GridItem(.fixed(33), spacing: 1), count: 7), spacing: 1) {
+                ForEach(Array(Say.weekdays.enumerated()), id: \.offset) { Text($1).note12().frame(height: 24) }
+                ForEach(0..<first.weekday, id: \.self) { _ in Color.clear.frame(height: 32) }
+                ForEach(0..<length, id: \.self) { i in
+                    let day = first + i
+                    Button { pick(day) } label: {
+                        Text("\(i + 1)").body13(day == value ? .semibold : day == today ? .bold : .regular).monospacedDigit()
+                            .foregroundStyle(day == value ? .white : day < today ? Ink.third : day == today ? Ink.red : Ink.text)
+                            .frame(width: 32, height: 32).background(day == value ? Ink.primary : .clear, in: .circle).contentShape(.circle)
+                    }
+                    .buttonStyle(Press(scale: 0.88)).disabled(day < today).accessibilityLabel(Say.dateWithWeekday(day, from: today))
+                }
+            }
+            .id(first).transition(.asymmetric(insertion: .offset(x: CGFloat(step) * 34).combined(with: .opacity), removal: .opacity))
+            Spacer(minLength: 0)
+        }
+        .padding(12).frame(width: 262, height: 276).clipped().foregroundStyle(Ink.text)
+    }
+
+    private func move(_ n: Int) { step = n; Motion.run { first = first.adding(months: n) } }
+}

@@ -1,0 +1,236 @@
+import AppKit
+import MioCore
+import Observation
+
+enum Tab { case subs, mail }
+
+/// 面板或窗口里的一叠页面，加上提示和确认框
+@Observable final class Nav {
+    enum Page: Hashable {
+        case add, new, edit(UUID)
+    }
+    struct Toast: Identifiable { let id = UUID(); let text: String; let undo: (() -> Void)? }
+    struct Ask: Identifiable {
+        struct Choice: Identifiable { let id = UUID(); let title: String; var kind = Pill.Kind.plain; var out = false; let act: () -> Void }
+        let id = UUID(); let title: String; let text: String; var cat = true; let choices: [Choice]
+    }
+
+    /// 正在新建、还没点“添加”的订阅
+    struct Draft { var sub: Subscription; var dated = false }
+
+    var pages: [Page] = []
+    var draft: Draft?
+    var toast: Toast?
+    var ask: Ask?
+    private var toastTimer: Timer?
+
+    func push(_ page: Page) { closeToast(); Motion.run { pages.append(page) } }
+    func pop() { Motion.run { _ = pages.popLast(); if pages.isEmpty { draft = nil } } }
+    func home() { Motion.run { pages = []; draft = nil } }
+
+    func say(_ text: String, undo: (() -> Void)? = nil) {
+        toastTimer?.invalidate()
+        Motion.run(Motion.pop) { toast = Toast(text: text, undo: undo) }
+        toastTimer = Timer.scheduledTimer(withTimeInterval: undo == nil ? 3.2 : 6, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.closeToast() } }
+    }
+
+    func closeToast() { toastTimer?.invalidate(); toastTimer = nil; if toast != nil { Motion.run { toast = nil } } }
+    func reset() { toastTimer?.invalidate(); toastTimer = nil; pages = []; draft = nil; toast = nil; ask = nil }
+}
+
+/// 全部数据和操作。界面只读它、调它，不自己存东西。
+@Observable final class Model {
+    private(set) var db: Database
+    private(set) var today: Day
+    var tab = Tab.subs
+    /// 猫正在开心
+    private(set) var joyful = false
+    /// 刚加的那条，列表滚过去让人看见
+    private(set) var revealed: UUID?
+    /// 键盘上下键选中的那条
+    var cursor: UUID?
+    /// 让猫看向某处（面板坐标），平时为空
+    var gaze: CGPoint?
+    let panel = Nav(), window = Nav()
+    let mail: MailBox
+
+    @ObservationIgnored let brands: Brands
+    @ObservationIgnored private let store: Store
+    @ObservationIgnored private var joyTimer: Timer?
+    @ObservationIgnored private var saveTimer: Timer?
+    /// 数据变了：重画菜单栏图标、重新安排提醒
+    @ObservationIgnored var onChange: () -> Void = {}
+
+    init(folder: URL) {
+        store = Store(folder: folder)
+        db = store.load().0
+        today = Day(Now.date, in: .current)
+        brands = Brands(contentsOf: Bundle.main.url(forResource: "brands", withExtension: "json") ?? URL(filePath: "/dev/null"))
+        mail = MailBox(folder: folder)
+        if db.reminded == .distantPast { db.reminded = Now.date }
+        Words.use(db.settings.language)
+    }
+
+    // MARK: 读
+
+    var subs: [Subscription] { db.subscriptions }
+    var settings: Settings { db.settings }
+    var active: [Subscription] { subs.filter { $0.ended == nil }.sorted(by: soonest) }
+    var ended: [Subscription] { subs.filter { $0.ended != nil }.sorted { ($0.ended!, $0.name) > ($1.ended!, $1.name) } }
+    var due: [Subscription] { active.filter { $0.status(on: today).isDue } }
+    var groups: [String] { var seen: [String] = []; for s in subs where !s.group.isEmpty && !seen.contains(s.group) { seen.append(s.group) }; return seen }
+    var plan: ReminderPlan { ReminderPlan(remindAt: settings.remindAt, quiet: settings.quiet) }
+
+    func sub(_ id: UUID) -> Subscription? { subs.first { $0.id == id } }
+    func brand(_ s: Subscription) -> Brand? { brands[s.icon] }
+
+    /// 过期没处理的排在前面，其余按下一次扣款日
+    private func soonest(_ a: Subscription, _ b: Subscription) -> Bool { (order(a), a.name) < (order(b), b.name) }
+    private func order(_ s: Subscription) -> Int { if case .passed(let c, _) = s.status(on: today) { c.day.number } else { s.next(from: today).day.number } }
+
+    /// 默认货币用最常用的那个
+    var usualCurrency: String {
+        var count: [String: Int] = [:]
+        for s in subs { count[s.currency, default: 0] += 1 }
+        return count.max { ($0.value, $1.key) < ($1.value, $0.key) }?.key ?? "USD"
+    }
+
+    // MARK: 写
+
+    /// 日期变了、唤醒了、换时区了
+    func refreshDay() { let d = Day(Now.date, in: .current); if d != today { today = d }; onChange() }
+
+    func change(_ id: UUID, soon: Bool = false, _ edit: (inout Subscription) -> Void) {
+        guard let i = db.subscriptions.firstIndex(where: { $0.id == id }) else { return }
+        edit(&db.subscriptions[i]); changed(soon: soon)
+    }
+
+    func set(_ edit: (inout Settings) -> Void) { edit(&db.settings); changed() }
+    func reminded(until date: Date) { db.reminded = max(db.reminded, date); changed() }
+
+    private func changed(soon: Bool = false) {
+        onChange()
+        saveTimer?.invalidate(); saveTimer = nil
+        if soon { saveTimer = Timer.scheduledTimer(withTimeInterval: 0.6, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.save() } } } else { save() }
+    }
+
+    func save() {
+        saveTimer?.invalidate(); saveTimer = nil
+        do { try store.save(db, today: today) } catch { panel.say(T("没有存上：%@", error.localizedDescription)) }
+    }
+
+    /// 撤销只恢复这几条订阅，之后加的新东西不受影响
+    private func undo(_ ids: [UUID]) -> () -> Void {
+        let before = subs.filter { ids.contains($0.id) }
+        return { [weak self] in
+            guard let self else { return }
+            Motion.run {
+                for old in before { if let i = self.db.subscriptions.firstIndex(where: { $0.id == old.id }) { self.db.subscriptions[i] = old } }
+                self.changed()
+            }
+        }
+    }
+
+    func handle(_ id: UUID, in nav: Nav?) {
+        guard let s = sub(id) else { return }
+        let back = undo([id])
+        Motion.run { change(id) { $0.handled = $0.next(from: today).day; $0.snooze = nil } }
+        smile()
+        nav?.say(s.next(from: today).trialEnd ? T("试用到期前不再提醒") : T("这一期不再提醒"), undo: back)
+    }
+
+    func snooze(_ id: UUID, until: Date, in nav: Nav?) {
+        guard let s = sub(id) else { return }
+        let back = undo([id]), day = Day(until, in: .current)
+        Motion.run { change(id) { $0.snooze = .init(due: s.next(from: today).day, until: until) } }
+        nav?.say(T("%@ %@ 再提醒", Say.relative(day - today), Say.clock(until)), undo: back)
+    }
+
+    /// 新建订阅的起点：默认货币、默认提前天数
+    func draft(name: String = "", icon: String? = nil, from line: QuickLine? = nil) -> Nav.Draft {
+        var s = Subscription(name: name, currency: line?.currency ?? usualCurrency, cycle: line?.cycle ?? .monthly, anchor: line?.day ?? today)
+        s.icon = icon ?? line?.brand; s.amount = line?.amount ?? 0; s.leads = settings.defaultLeads(for: s.cycle, trial: false)
+        return Nav.Draft(sub: s, dated: line?.day != nil)
+    }
+
+    func add(_ draft: Subscription) {
+        var s = draft
+        s.name = s.name.trimmingCharacters(in: .whitespacesAndNewlines); s.since = Now.date
+        db.subscriptions.append(s); changed(); smile(1.9)
+    }
+
+    func reveal(_ id: UUID) { revealed = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in self?.revealed = id } }
+    /// 撤销刚才的添加
+    func remove(_ id: UUID) { db.subscriptions.removeAll { $0.id == id }; changed() }
+
+    func unsubscribe(_ id: UUID, in nav: Nav) {
+        guard let s = sub(id) else { return }
+        let back = undo([id])
+        Motion.run { change(id) { $0.ended = today; $0.snooze = nil }; nav.pages.removeAll { $0 == .edit(id) } }
+        smile(1.9); nav.say(T("一年少花 %@", Money.text(s.perYear, s.currency)), undo: back)
+    }
+
+    func revive(_ id: UUID, in nav: Nav) {
+        guard let s = sub(id) else { return }
+        let back = undo([id])
+        Motion.run { change(id) { $0.revive(now: Now.date) }; nav.pages.removeAll { $0 == .edit(id) } }
+        smile(); nav.say(T("%@ 已重新启用", s.name), undo: back)
+    }
+
+    func delete(_ id: UUID, in nav: Nav) {
+        guard let s = sub(id) else { return }
+        Motion.run { nav.pages.removeAll { $0 == .edit(id) }; db.subscriptions.removeAll { $0.id == id }; changed() }
+        nav.say(T("已删除 %@", s.name))
+    }
+
+    func rename(group: String, to name: String) { for i in db.subscriptions.indices where db.subscriptions[i].group == group { db.subscriptions[i].group = name }; changed() }
+
+    func dissolve(group: String, in nav: Nav) {
+        let back = undo(subs.filter { $0.group == group }.map(\.id))
+        Motion.run { rename(group: group, to: "") }
+        nav.say(T("已解散“%@”", group), undo: back)
+    }
+
+    // MARK: 邮件
+
+    func open(_ letter: Letter) { mail.open(letter) }
+    func mark(_ letter: Letter, unread: Bool) { Motion.run { mail.mark([letter.id], unread: unread) }; onChange() }
+
+    func readAll(in nav: Nav) {
+        let ids = mail.unread.map(\.id)
+        Motion.run { mail.mark(ids, unread: false) }
+        onChange(); smile(1.2)
+        nav.say(T("全部标为已读"), undo: { [weak self] in Motion.run { self?.mail.mark(ids, unread: true) }; self?.onChange() })
+    }
+
+    func mute(_ letter: Letter, _ on: Bool, in nav: Nav) {
+        set { $0.muted.removeAll { $0 == letter.address }; if on { $0.muted.append(letter.address) } }
+        nav.say(on ? T("%@ 的新邮件不再弹通知", letter.from) : T("%@ 的新邮件会提醒你", letter.from))
+    }
+
+    func smile(_ seconds: Double = 1.5) {
+        joyful = true; joyTimer?.invalidate()
+        joyTimer = Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.joyful = false } }
+    }
+
+    // MARK: 备份
+
+    func exportData() throws -> Data { var copy = db; copy.settings.mailAccount = nil; return try Store.encode(copy) }
+
+    /// 导入会替换现有订阅和设置；邮箱连接保持不变
+    func importData(_ data: Data) throws {
+        var new = try Store.decode(data)
+        new.settings.mailAccount = db.settings.mailAccount; new.reminded = Now.date
+        db = new; Words.use(db.settings.language); changed()
+    }
+}
+
+/// 现在几点。测试时可以整体挪动，例如 MIO_NOW=2026-12-25T08:59:50
+enum Now {
+    static let shift: TimeInterval = {
+        guard let text = ProcessInfo.processInfo.environment["MIO_NOW"] else { return 0 }
+        let f = DateFormatter(); f.locale = Money.plain; f.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
+        return f.date(from: text)?.timeIntervalSinceNow ?? 0
+    }()
+    static var date: Date { Date().addingTimeInterval(shift) }
+}

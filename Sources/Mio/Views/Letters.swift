@@ -1,0 +1,91 @@
+import MioCore
+import SwiftUI
+
+/// 面板的邮件页
+struct MailList: View {
+    @Environment(Model.self) private var model
+    @Environment(Nav.self) private var nav
+    @Environment(\.openPane) private var openPane
+
+    var body: some View {
+        let box = model.mail, unread = box.unread, read = box.state == .off ? [] : box.letters.filter { !$0.unread }
+        VStack(spacing: 8) {
+            if box.state == .off { start(T("不用装别的软件，也不经过任何第三方服务器。"), T("连接 Gmail")) }
+            if box.state == .broken { start(T("密码失效了，通常是改过 Google 密码。重新填一次应用专用密码就能恢复。"), T("重新连接")) }
+            if !unread.isEmpty { Pile(title: T("未读"), letters: unread, all: true) }
+            if !read.isEmpty { Pile(title: T("较早"), letters: read) }
+            if box.state != .off, box.state != .broken, unread.isEmpty, read.isEmpty { Text(T("新邮件会出现在这里")).note12().frame(maxWidth: .infinity).padding(.vertical, 26).panelCard() }
+        }
+        .foregroundStyle(Ink.text)
+    }
+
+    private func start(_ text: String, _ title: String) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(text).body13().foregroundStyle(Ink.second).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4)
+            Button(title) { openPane(.mail) }.buttonStyle(Pill(kind: .primary, wide: true))
+        }
+        .padding(12).panelCard()
+    }
+
+    private struct Pile: View {
+        @Environment(Model.self) private var model
+        @Environment(Nav.self) private var nav
+        let title: String
+        let letters: [Letter]
+        var all = false
+        @State private var hover: UInt32?
+        @Namespace private var glide
+
+        var body: some View {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack {
+                    Text(title).font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.second).accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    if all { Button { model.readAll(in: nav) } label: { Text(T("全部已读")).font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.link) }.buttonStyle(Press(scale: 0.95)) }
+                }
+                .padding(.init(top: 6, leading: 9, bottom: 4, trailing: 9))
+                ForEach(letters) { m in
+                    LetterRow(letter: m, hover: hover == m.id)
+                        .background { if hover == m.id { RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Ink.fill).matchedGeometryEffect(id: "glide", in: glide) } }
+                        .onHover { on in withAnimation(.spring(response: 0.26, dampingFraction: 0.9)) { if on { hover = m.id } else if hover == m.id { hover = nil } } }
+                        .transition(.offset(y: -10).combined(with: .opacity))
+                }
+            }
+            .padding(5).frame(maxWidth: .infinity, alignment: .leading).panelCard()
+        }
+    }
+}
+
+struct LetterRow: View {
+    @Environment(Model.self) private var model
+    @Environment(Nav.self) private var nav
+    let letter: Letter
+    let hover: Bool
+
+    var body: some View {
+        let brand = model.brands.match(letter.from), muted = model.settings.muted.contains(letter.address)
+        Button { model.open(letter) } label: {
+            HStack(alignment: .top, spacing: 11) {
+                BrandIcon(brand, name: letter.from, round: brand == nil)
+                    .overlay(alignment: .topTrailing) { Circle().fill(Ink.accent).frame(width: 10, height: 10).background(Circle().fill(Ink.window).padding(-2)).offset(x: 2, y: -2).scaleEffect(letter.unread ? 1 : 0.01).opacity(letter.unread ? 1 : 0) }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(letter.from).body13(letter.unread ? .semibold : .medium)
+                    Text(letter.subject.isEmpty ? T("（没有标题）") : letter.subject).body13(letter.unread ? .semibold : .regular)
+                    if !letter.snippet.isEmpty { Text(letter.snippet).note12() }
+                }
+                .lineLimit(1).foregroundStyle(letter.unread ? Ink.text : Ink.second)
+                Spacer(minLength: 0)
+                Text(Say.when(letter.date, today: model.today)).note12().monospacedDigit().opacity(hover ? 0 : 1).fixedSize()
+            }
+            .padding(.init(top: 8, leading: 9, bottom: 8, trailing: 9))
+        }
+        .buttonStyle(Press())
+        .overlay(alignment: .topTrailing) {
+            Menu {
+                Button(letter.unread ? T("标为已读") : T("标为未读")) { model.mark(letter, unread: !letter.unread) }
+                Button(muted ? T("恢复提醒 %@", letter.from) : T("不再提醒 %@", letter.from)) { model.mute(letter, !muted, in: nav) }
+            } label: { GlyphView(glyph: .more, size: 14).foregroundStyle(Ink.text).frame(width: 24, height: 24).background(Ink.button, in: .circle).contentShape(.circle) }
+            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().opacity(hover ? 1 : 0).padding(.init(top: 5, leading: 0, bottom: 0, trailing: 6)).accessibilityLabel(T("更多操作"))
+        }
+    }
+}
