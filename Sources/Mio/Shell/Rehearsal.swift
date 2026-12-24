@@ -32,7 +32,7 @@ enum Rehearsal {
         /// 给自动检查看的：卡片标题、几条该处理、下一次几点醒、面板开着没有
         private func state() -> String {
             let f = DateFormatter(); f.locale = Money.plain; f.dateFormat = "MM-dd HH:mm:ss"
-            let all: [String: Any] = ["卡片": cards.showing?.title ?? "", "内容": cards.showing?.lines ?? [], "待处理": model.due.count, "下次": alarm.next.map(f.string) ?? "", "面板": panel.isOpen, "订阅": model.active.count,
+            let all: [String: Any] = ["现在": Now.date.timeIntervalSince1970, "卡片": cards.showing?.title ?? "", "内容": cards.showing?.lines ?? [], "待处理": model.due.count, "下次": alarm.next.map(f.string) ?? "", "面板": panel.isOpen, "订阅": model.active.count,
                 "邮箱": "\(model.mail.state)", "未读": model.mail.unread.count, "系统弹了": FakeCenter.main?.shown.map(\.title) ?? [], "系统排着": FakeCenter.main?.waiting.map { f.string(from: $0.date) } ?? [], "信": model.mail.letters.map { [$0.from, $0.subject, $0.snippet, $0.unread ? "未读" : "已读"] }]
             return String(decoding: (try? JSONSerialization.data(withJSONObject: all, options: .sortedKeys)) ?? Data(), as: UTF8.self)
         }

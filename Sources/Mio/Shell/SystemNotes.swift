@@ -67,14 +67,14 @@ final class SystemNotes: NSObject, UNUserNotificationCenterDelegate {
         let old = given ?? [:]
         var want: [String: [String]] = [:]
         for (date, items, day) in list where date > now {
-            // 编号里带上是哪几个，同一秒的两批才不会互相顶掉
-            let id = "due-\(Int(date.timeIntervalSince1970))" + items.map { "-\($0.subscription.uuidString.prefix(8))" }.joined(), c = content(Note(charges: items, model: model, on: day), at: date)
+            // 编号只看时间：内容变了就是原地替换，新的没收下，旧的也还在。真有两批撞上同一秒，后一批另起一个
+            let at = "due-\(Int(date.timeIntervalSince1970))", id = want[at] == nil ? at : at + "-2", c = content(Note(charges: items, model: model, on: day), at: date)
             // 系统按当地的钟点弹，换了时区要重新交
             let mark = [c.title, c.body, c.categoryIdentifier, TimeZone.current.identifier] + (c.userInfo["items"] as? [String] ?? [])
             want[id] = mark
             guard old[id] != mark else { continue }
-            // 没收下的，下次再交一遍
-            center.add(id, c, at: date) { [weak self] ok in if !ok { DispatchQueue.main.async { MainActor.assumeIsolated { self?.given?[id] = nil } } } }
+            // 没收下的记成内容不对：下次再交一遍，不需要了也会去撤
+            center.add(id, c, at: date) { [weak self] ok in if !ok { DispatchQueue.main.async { MainActor.assumeIsolated { self?.given?[id] = [] } } } }
         }
         let gone = old.keys.filter { want[$0] == nil }
         if !gone.isEmpty { center.drop(gone) }

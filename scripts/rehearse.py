@@ -4,7 +4,7 @@
     scripts/build.sh debug && scripts/rehearse.py          全部
     scripts/rehearse.py 准点 夜里                           只跑名字里有这些字的
 """
-import json, os, shutil, subprocess, sys, tempfile, time
+import calendar, json, os, shutil, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -263,6 +263,13 @@ def 退出时手上没送完的_留给系统():
     m = Mio(claude(), now='2026-12-29T08:50:00', notes=True); m.do('lock', 'jump 900', 'wake', 0.3); home = m.quit(); same(left(home), [('Claude 明天扣款', '12-29 09:00')], '睡过了头又锁着屏，系统弹过的不再弹')
     home = Mio(claude(), now='2026-12-29T08:50:00', notes=True).quit(); home = Mio(home=home, now='2026-12-29T08:52:00', notes='slow', wait=0.3).quit(); same(left(home), [('Claude 明天扣款', '12-29 09:00')], '刚打开就退出，上次留下的还在')
     m = slow('lock', 'jump 600', 'wake', 0.2); m.p.stdin.write('quit\n'); m.p.stdin.flush(); m.p.wait(9)  # 无论如何都退得掉
+
+@scene
+def 后备换内容_没换成时旧的还在():
+    def two(*steps): m = Mio([sub('甲', '2026-12-30', leads=()), sub('乙', '2026-12-31', leads=(2,))], now='2026-12-28T12:00:00', notes=True); m.do('refuse', 'leads 1', 0.3, *steps, 0.3); return left(m.quit())
+    same(two(), [('乙 后天扣款', '12-29 09:00')], '新的没收下'); same(two('leads', 0.3, 'handle 乙'), [], '后来又不需要了'); same(two('refuse no', 'wake'), [('2 个订阅快扣款了', '12-29 09:00')], '恢复之后')
+    m = Mio([*claude(), sub('ChatGPT', '2026-12-31', snooze={'due': '2026-12-31', 'until': '2026-12-29T00:55:00Z'}, **told('2026-12-31', '2026-12-28'))], now='2026-12-29T08:50:00', notes=True); m.do('lock', 'jump 330', 'wake', 0.3)
+    m.do(f"jump {calendar.timegm((2026, 12, 29, 1, 0, 42)) + 0.3 - m.state()['现在']}"); same(sorted(left(m.quit())), [('ChatGPT 后天扣款', '12-29 09:00'), ('ChatGPT 明天扣款', '12-30 09:00'), ('Claude 明天扣款', '12-29 09:00')], '退出时补的和排着的撞上同一秒')
 
 @scene
 def 系统通知上的按钮():
