@@ -20,7 +20,7 @@ scripts/build.sh          # 约半分钟，成品在 build/Mio.app
 open build/Mio.app
 ```
 
-更新时重新构建，再打开就行，正开着的旧版会自己存好退出。
+更新时重新构建，再运行 `open -n build/Mio.app`，正开着的旧版会自己存好退出。不加 `-n` 只会唤起旧的那份。
 
 想长期用，就把 `build/Mio.app` 拖进“应用程序”，再到 设置 → 通用 打开“登录时打开”。
 
@@ -28,11 +28,13 @@ open build/Mio.app
 
 ## 连接 Gmail
 
-1. 在 Google 账号里打开两步验证。
+1. 打开 [两步验证](https://myaccount.google.com/signinoptions/two-step-verification)，已经开了就跳过。
 2. 到 [应用专用密码](https://myaccount.google.com/apppasswords) 生成一个 16 位密码。
 3. 在 Mio 的 设置 → 邮箱 里填地址和这个密码。
 
-密码只存在本机的钥匙串里，Mio 只连 `imap.gmail.com`。学校或公司的账号、只用安全密钥登录的账号，可能没有应用专用密码。修改 Google 密码后，应用专用密码会失效，要重新生成。
+第 2 步写着“您的账号不支持您正在尝试的设置”时，多半是两步验证还没开。公司或学校的账号、只用安全密钥做两步验证的、加入了“高级保护”的，[Google 不提供应用专用密码](https://support.google.com/accounts/answer/185833)。
+
+密码只存在本机的钥匙串里，Mio 只连 `imap.gmail.com`。修改 Google 密码后，应用专用密码会失效，要重新生成。
 
 重新构建之后，macOS 可能会问能不能读取钥匙串里的这个密码，点“始终允许”。
 

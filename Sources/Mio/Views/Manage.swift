@@ -444,11 +444,11 @@ private struct MailPane: View {
 
     @ViewBuilder private func connect(_ state: MailBox.State) -> some View {
         VStack(spacing: 0) {
-            step(1, T("生成应用专用密码"), T("要先开启两步验证。这不是你的登录密码，随时能在 Google 账号里作废。")) {
-                Button { NSWorkspace.shared.open(URL(string: "https://myaccount.google.com/apppasswords")!) } label: { HStack(spacing: 5) { Text(T("去 Google 生成")); GlyphView(glyph: .out, size: 13, weight: 2) } }.buttonStyle(Pill())
-            }
+            step(1, T("打开两步验证"), T("没开的账号，Google 不给应用专用密码。已经开了就跳过。")) { visit(T("去 Google 打开"), "signinoptions/two-step-verification") }
             Ink.line.frame(height: 1).padding(.leading, 14)
-            step(2, T("填写 Gmail 地址和这个密码"), T("Mio 只用它读新邮件、改已读状态。密码存在这台 Mac 的钥匙串里，直接连 Google，不经过别的服务器。")) {
+            step(2, T("生成应用专用密码"), T("这不是你的登录密码，随时能作废。如果页面说账号不支持，多半是上一步没开，或者登录的是公司、学校的账号。")) { visit(T("去 Google 生成"), "apppasswords") }
+            Ink.line.frame(height: 1).padding(.leading, 14)
+            step(3, T("填写 Gmail 地址和这个密码"), T("Mio 只用它读新邮件、改已读状态。密码存在这台 Mac 的钥匙串里，直接连 Google，不经过别的服务器。")) {
                 VStack(alignment: .leading, spacing: 7) {
                     TextField(T("Gmail 地址"), text: $address).textFieldStyle(.plain).focused($focus, equals: 0).textContentType(.username).padding(.horizontal, 10).frame(height: 33).inputBox(focused: focus == 0).onSubmit { focus = 1 }.accessibilityLabel(T("Gmail 地址"))
                     SecureField(T("16 位密码"), text: $password).textFieldStyle(.plain).focused($focus, equals: 1).padding(.horizontal, 10).frame(height: 33).inputBox(focused: focus == 1, wrong: !problem.isEmpty).onSubmit(link).accessibilityLabel(T("应用专用密码"))
@@ -458,6 +458,10 @@ private struct MailPane: View {
             }
         }
         .panelCard(Ink.group, radius: 17)
+    }
+
+    private func visit(_ title: String, _ page: String) -> some View {
+        Button { NSWorkspace.shared.open(URL(string: "https://myaccount.google.com/" + page)!) } label: { HStack(spacing: 5) { Text(title); GlyphView(glyph: .out, size: 13, weight: 2) } }.buttonStyle(Pill())
     }
 
     private var ready: Bool { address.contains("@") && password.filter { !$0.isWhitespace }.count == 16 }
