@@ -32,7 +32,7 @@ enum Rehearsal {
         /// 给自动检查看的：卡片标题、几条该处理、下一次几点醒、面板开着没有
         private func state() -> String {
             let f = DateFormatter(); f.locale = Money.plain; f.dateFormat = "MM-dd HH:mm:ss"
-            let all: [String: Any] = ["现在": Now.date.timeIntervalSince1970, "卡片": cards.showing?.title ?? "", "内容": cards.showing?.lines ?? [], "待处理": model.due.count, "下次": alarm.next.map(f.string) ?? "", "面板": panel.isOpen, "订阅": model.active.count,
+            let all: [String: Any] = ["现在": Now.date.timeIntervalSince1970, "卡片": cards.showing?.title ?? "", "内容": cards.showing?.lines ?? [], "待处理": model.due.count, "下次": alarm.next.map(f.string) ?? "", "面板": panel.isOpen, "许可": model.notes?.rawValue ?? "", "停在": model.panel.pages.map { "\($0)" }, "草稿": model.panel.draft.map { "\($0.sub.name) \($0.sub.amount) \($0.sub.card)" } ?? "", "搜索": model.panel.query, "问": model.panel.ask?.title ?? "", "订阅": model.active.count,
                 "邮箱": "\(model.mail.state)", "未读": model.mail.unread.count, "系统弹了": FakeCenter.main?.shown.map(\.title) ?? [], "系统排着": FakeCenter.main?.waiting.map { f.string(from: $0.date) } ?? [], "信": model.mail.letters.map { [$0.from, $0.subject, $0.snippet, $0.unread ? "未读" : "已读"] }]
             return String(decoding: (try? JSONSerialization.data(withJSONObject: all, options: .sortedKeys)) ?? Data(), as: UTF8.self)
         }
@@ -41,7 +41,7 @@ enum Rehearsal {
             let p = line.split(separator: " ", maxSplits: 1).map(String.init), arg = p.count > 1 ? p[1] : ""
             func pick() -> UUID? { model.subs.first { $0.name.hasPrefix(arg) }?.id }
             switch p.first {
-            case "open": panel.open { if arg == "mail" { model.tab = .mail } else if arg == "add" { model.panel.push(.add) } }
+            case "open": if arg.isEmpty { panel.open() } else { panel.open { [model] in if arg == "mail" { model.tab = .mail } else if arg == "add" { model.panel.add() } } }
             case "close": panel.close()
             case "tab": Motion.run { model.tab = arg == "mail" ? .mail : .subs }
             case "new": model.panel.draft = model.draft(name: arg, icon: model.brands.match(arg)?.key); model.panel.push(.new)
@@ -77,7 +77,9 @@ enum Rehearsal {
             case "at": model.set { $0.remindAt = Int(arg) ?? 540 }
             case "end": if let id = pick() { model.unsubscribe(id, in: model.panel) }
             case "state": print("状态 " + state())
-            case "denied": model.notesDenied = true
+            // 系统通知允许、关掉、还没问过；登录时开不开
+            case "access": if let a = Access(rawValue: arg) { if let c = FakeCenter.main { c.access = a } else { model.notes = a } }
+            case "login": model.login = arg == "on"
             case "cursor": model.cursor = pick()
             case "lock": Rehearsal.locked = true
             case "unlock": Rehearsal.locked = false; NotificationCenter.default.post(name: .NSSystemClockDidChange, object: nil)
@@ -138,7 +140,7 @@ final class FakeCenter: NoteCenter {
     private let file = App.folder.appending(path: "假的通知中心.json")
     private var all: [Item] = [] { didSet { try? JSONEncoder().encode(all).write(to: file) } }
     private var backlog: [() -> Void] = []
-    var refuse = false, delay: Double
+    var refuse = false, delay: Double, access = Access.allowed
     var hung = false { didSet { if !hung { let list = backlog; backlog = []; list.forEach { $0() } } } }
     init(_ delay: Double) { self.delay = delay }
     private func run(_ job: @escaping () -> Void) { if hung { backlog.append(job) } else { job() } }
@@ -148,8 +150,9 @@ final class FakeCenter: NoteCenter {
 
     override func setUp(_ delegate: UNUserNotificationCenterDelegate) { all = (try? JSONDecoder().decode([Item].self, from: Data(contentsOf: file))) ?? [] }
     override func set(_ list: Set<UNNotificationCategory>) {}
-    override func permission(_ done: @escaping @Sendable (Bool, Bool) -> Void) { run { self.say { done(true, false) } } }
-    override func ask(_ done: @escaping @Sendable () -> Void) { done() }
+    override func permission(_ done: @escaping @Sendable (Bool, Bool) -> Void) { run { let a = self.access; self.say { done(a == .allowed, a == .denied) } } }
+    /// 演练里的人总会点“允许”
+    override func ask(_ done: @escaping @Sendable () -> Void) { if access == .unasked { access = .allowed }; done() }
     override func add(_ id: String, _ c: UNNotificationContent, at date: Date?, _ done: @escaping @Sendable (Bool) -> Void) {
         let item = Item(id: id, title: c.title, thread: c.threadIdentifier, items: c.userInfo["items"] as? [String] ?? [], letters: c.userInfo["letters"] as? [String] ?? [], date: date ?? Now.date), ok = !refuse
         run { if ok { self.all.removeAll { $0.id == id }; self.all.append(item) }; self.say { done(ok) } }

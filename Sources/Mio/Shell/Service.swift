@@ -11,9 +11,17 @@ final class Service {
 
     // MARK: 通知
 
-    var notesDenied: Bool { model.notesDenied }
+    /// 重新看一眼系统那边的开关。人可能刚在系统设置里改过
+    func look() {
+        system.refresh()
+        guard !Shelf.staged else { return }
+        Task { let on = await Task.detached { SMAppService.mainApp.status == .enabled }.value; if model.login != on { Motion.run { model.login = on } } }
+    }
+
     func askNotes() { system.ask() }
-    func openNoteSettings() { if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\(Bundle.main.bundleIdentifier ?? "")") { NSWorkspace.shared.open(url) } }
+    /// 没问过的让系统问；已经关掉的，只能去系统设置里打开
+    func openNotes() { if model.notes == .denied { openNoteSettings() } else { system.ask() } }
+    private func openNoteSettings() { if Shelf.staged { print("去系统设置") } else if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\(Bundle.main.bundleIdentifier ?? "")") { NSWorkspace.shared.open(url) } }
 
     /// 拿最近的一个订阅演示，不影响真正的提醒
     func tryCharge() -> Bool {
@@ -37,10 +45,10 @@ final class Service {
 
     // MARK: 登录时打开
 
-    var login: Bool { SMAppService.mainApp.status == .enabled }
-
     /// 出错时返回给用户看的话
     func setLogin(_ on: Bool) -> String? {
+        guard !Shelf.staged else { model.login = on; return nil }
+        defer { model.login = SMAppService.mainApp.status == .enabled }
         do { if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() } } catch { return T("没有设置成功：%@", error.localizedDescription) }
         if on, SMAppService.mainApp.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems(); return T("还要在“登录项”里允许 Mio") }
         return nil

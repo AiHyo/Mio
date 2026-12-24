@@ -35,9 +35,11 @@ final class App: NSObject, NSApplicationDelegate {
         system = SystemNotes(model: model)
         alarm = Alarm(model: model, cards: cards, system: system)
         alarm.sight = { [weak self] in guard let self, panel.isOpen else { return .closed }; return model.atHome ? .home : .away }
-        system.onChange = { [weak self] in guard let self else { return }; model.notesDenied = system.denied; alarm.replan() }
+        system.onChange = { [weak self] in guard let self else { return }; Motion.run { self.model.notes = self.system.access }; alarm.replan() }
         service = Service(model: model, cards: cards, system: system, hotkey: hotkey)
         window = WindowController(model: model, service: service)
+        model.openNotes = { [weak self] in self?.service.openNotes() }
+        model.openLogin = { [weak self] in self?.service.setLogin(true) ?? nil }
         panel.openPane = { [weak self] in self?.openWindow($0) }
         hotkey.onPress = { [weak self] in self?.panel.toggle() }
         MainMenu.install()
@@ -58,10 +60,11 @@ final class App: NSObject, NSApplicationDelegate {
         center.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.screenBack() } }
         model.mail.onChange = { [weak self] in self?.updateIcon() }
         model.mail.onFresh = { [weak self] in self?.newMail($0) }
+        model.mail.onLocked = { [weak self] in self?.explain() }
         model.mail.start(model.settings.mailAccount, primaryOnly: model.settings.primaryOnly)
         apply(); ready = true; updateIcon()
         // 先弄清系统替我们弹过哪些，再看有没有该提醒的，免得同一条说两遍
-        Task { await alarm.start(); askOnce() }
+        Task { await alarm.start(); service.look() }
         // 第一次打开时直接亮出面板，让人知道它在哪；等图标先在菜单栏里站好
         if model.fresh, !Shelf.staged { DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in self?.panel.open() } }
         #if DEBUG || REHEARSAL
@@ -156,16 +159,25 @@ final class App: NSObject, NSApplicationDelegate {
 
     /// 打开面板，卡片就收起来。扣款要首页露出来了，才算看到
     private func seen() {
-        cards.close(all: true); system.refresh(); system.clear(.mail)
+        cards.close(all: true); service.look(); system.clear(.mail)
         if model.atHome { alarm.seen() }
     }
 
     /// 打开窗口时面板自动收起
     private func openWindow(_ pane: Pane?) { panel.close(); window.open(pane) }
 
-    private func openPanel(mail: Bool) { panel.open { if mail { model.tab = .mail } } }
+    private func openPanel(mail: Bool) { panel.open { [model] in if mail { model?.tab = .mail } } }
 
-    private func edited() { guard ready else { return }; apply(); alarm.check(); if alarm.started { askOnce() } }
+    private func edited() { guard ready else { return }; apply(); alarm.check() }
+
+    /// 刚更新过，macOS 要重新问一次能不能读密码。先由猫说清楚，点了“继续”才让系统弹窗
+    private func explain() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+            guard let self, let model = self.model, model.mail.state == .locked else { return }
+            panel.open { model.tab = .mail }
+            Motion.run { model.panel.ask = .init(title: T("Mio 更新好了"), text: Unlock.text, choices: [.init(title: T("以后再说")) {}, .init(title: T("继续"), kind: .primary) { model.mail.unlock() }]) }
+        }
+    }
 
     /// 让变了的设置生效。在窗口里改、导入备份，走的都是这里。
     private func apply() {
@@ -176,9 +188,6 @@ final class App: NSObject, NSApplicationDelegate {
         if new.primaryOnly != old.primaryOnly { model.mail.show(primaryOnly: new.primaryOnly) }
     }
 
-    /// 有了要提醒的订阅，才向系统要通知权限
-    private func askOnce() { if model.active.contains(where: { !$0.leads.isEmpty }) { system.ask() } }
-
     private func updateIcon() { status.update(due: model.due.count, unread: model.mail.unread.count, count: model.settings.showCount) }
 
     private func menu() -> NSMenu {
@@ -188,7 +197,7 @@ final class App: NSObject, NSApplicationDelegate {
         return m
     }
 
-    @objc private func addSubscription() { panel.open { if model.panel.pages.last != .add { model.panel.push(.add) } } }
+    @objc private func addSubscription() { panel.open { [nav = model.panel] in if nav.pages.last != .add, nav.pages.last != .new { nav.add() } } }
     @objc private func openSettings() { openWindow(.remind) }
     @objc private func quit() { NSApp.terminate(nil) }
 }

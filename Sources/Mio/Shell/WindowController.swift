@@ -15,7 +15,7 @@ final class WindowController: NSObject, NSWindowDelegate {
     /// pane 为空时回到上次看的那一项
     func open(_ pane: Pane?) {
         if let pane { stage.pane = pane; stage.search = ""; if pane == .subs { stage.ended = false } }
-        model.refreshDay()
+        model.refreshDay(); service.look()
         guard window == nil else { model.window.reset(); front(); return }
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 764, height: 578), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         w.isReleasedWhenClosed = false; w.title = "Mio"; w.titleVisibility = .hidden; w.titlebarAppearsTransparent = true; w.isMovableByWindowBackground = true
@@ -41,6 +41,9 @@ final class WindowController: NSObject, NSWindowDelegate {
     }
 
     func close() { window?.close() }
+
+    /// 从系统设置回来了，再看一眼那边的开关
+    func windowDidBecomeKey(_ notification: Notification) { service.look() }
 
     func windowWillClose(_ notification: Notification) {
         guard let w = window else { return }

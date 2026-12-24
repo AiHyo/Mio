@@ -6,7 +6,8 @@ import Synchronization
 
 /// 邮箱：界面看这里的状态和列表，收发交给 Mailman
 @Observable final class MailBox {
-    enum State: Equatable { case off, connecting, live, offline, broken }
+    /// locked 是密码还在，但要用户在系统弹窗里点头才读得到，通常是刚更新过
+    enum State: Equatable { case off, connecting, live, offline, broken, locked }
     private(set) var state = State.off
     private(set) var letters: [Letter] = []
     @ObservationIgnored private var man: Mailman?
@@ -19,6 +20,8 @@ import Synchronization
     /// 刚到的新邮件，要不要弹由外面决定
     @ObservationIgnored var onFresh: ([Letter]) -> Void = { _ in }
     @ObservationIgnored var onChange: () -> Void = {}
+    /// 要用户点头才读得到密码，先把话说清楚
+    @ObservationIgnored var onLocked: () -> Void = {}
 
     init(folder: URL) { file = folder.appending(path: "mail.json") }
 
@@ -26,21 +29,27 @@ import Synchronization
 
     // MARK: 连接
 
-    /// 启动时调用。以前连过的，从钥匙串里取密码接着连。
-    func start(_ account: String?, primaryOnly: Bool) {
+    /// 启动时调用。以前连过的，从钥匙串里取密码接着连。ask 为假时不让系统弹窗，读不到就先停在 locked
+    func start(_ account: String?, primaryOnly: Bool, ask: Bool = false) {
         self.primaryOnly = primaryOnly
         guard let account else { return }
         self.account = account
         if let data = try? Data(contentsOf: file), let s = try? JSONDecoder().decode(Mailman.Shelf.self, from: data), s.account == account { shelf = s; letters = s.letters }
         state = .connecting
-        // 钥匙串可能会先问用户同不同意，放到后面等，不卡住界面
+        // 钥匙串可能要等用户点头，放到后面去读，不卡住界面
         Task { [weak self] in
-            let password = await Task.detached { Secrets.read(account) }.value
+            let found = await Task.detached { Secrets.read(account, ask: ask) }.value
             guard let self, self.account == account, man == nil else { return }
-            guard let password else { state = .broken; onChange(); return }
-            _ = hire(account, password, trusted: true) { [weak self] in self?.settle($0) }
+            switch found {
+            case .password(let p): _ = hire(account, p, trusted: true) { [weak self] in self?.settle($0) }
+            case .none: state = .broken; onChange()
+            case .locked: state = .locked; onChange(); if !ask { onLocked() }
+            }
         }
     }
+
+    /// 用户看过说明、点了“继续”，这时才让系统弹窗问
+    func unlock() { if state == .locked, let account { start(account, primaryOnly: primaryOnly, ask: true) } }
 
     /// 连接成功返回空，失败返回给用户看的原因。成功了才把密码存进钥匙串。
     /// 还没连完又点了一次的，前一次作废，任何时候都只有一条连接。
@@ -198,12 +207,28 @@ nonisolated enum Secrets {
 
     private static func query(_ account: String) -> [CFString: Any] { [kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: account] }
 
-    static func read(_ account: String) -> String? {
-        if rehearsing { return fake.withLock { $0[account] } ?? ProcessInfo.processInfo.environment["MIO_PASS"] }
+    enum Found: Sendable { case password(String), none, locked }
+
+    /// 程序更新过之后，macOS 不认得新的这份，要用户点头才给读。ask 为假时不许它弹窗，读不到就回答 locked
+    static func read(_ account: String, ask: Bool) -> Found {
+        if rehearsing {
+            let env = ProcessInfo.processInfo.environment
+            if env["MIO_LOCKED"] != nil, !ask { return .locked }
+            return (fake.withLock { $0[account] } ?? env["MIO_PASS"]).map(Found.password) ?? .none
+        }
         var q = query(account), out: CFTypeRef?
         q[kSecReturnData] = true
-        return SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess ? (out as? Data).map { String(decoding: $0, as: UTF8.self) } : nil
+        if !ask { popups(false) }
+        defer { if !ask { popups(true) } }
+        switch SecItemCopyMatching(q as CFDictionary, &out) {
+        case errSecSuccess: return (out as? Data).map { .password(String(decoding: $0, as: UTF8.self)) } ?? .none
+        case errSecItemNotFound: return .none
+        default: return .locked
+        }
     }
+
+    /// 允不允许钥匙串弹窗。系统早就不推荐用它，但这种钥匙串只有它拦得住
+    private static func popups(_ on: Bool) { SecKeychainSetUserInteractionAllowed(on) }
 
     static func save(_ password: String, for account: String) -> Bool {
         if rehearsing { fake.withLock { $0[account] = password }; return true }

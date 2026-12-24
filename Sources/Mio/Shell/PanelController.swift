@@ -35,11 +35,11 @@ final class PanelController: NSObject, NSWindowDelegate {
 
     func toggle() { if isOpen { close() } else if Date().timeIntervalSince(left) > 0.35 { open() } }
 
-    /// first 在亮出来之前先翻到要看的那一页
-    func open(_ first: () -> Void = {}) {
-        guard !isOpen else { first(); window?.makeKeyAndOrderFront(nil); return }
+    /// 平常打开会接着上次没填完的；写了 first 就是专门来看某一页的，在亮出来之前先翻过去
+    func open(_ first: (() -> Void)? = nil) {
+        guard !isOpen else { first?(); window?.makeKeyAndOrderFront(nil); return }
         if window != nil { teardown() }
-        first()
+        if let first { first() } else { model.panel.resume() }
         guard let screen = status.screen else { return }
         let icon = status.frame ?? NSRect(x: screen.frame.maxX - 300, y: screen.visibleFrame.maxY, width: 30, height: 24)
         let side = PanelMetrics.side, area = screen.visibleFrame, top = min(icon.minY, area.maxY) - 6
@@ -75,7 +75,7 @@ final class PanelController: NSObject, NSWindowDelegate {
     private func teardown() {
         unwatch()
         window?.orderOut(nil); window?.contentView = nil; window?.delegate = nil; window?.close(); window = nil; stage = nil; closing = false
-        model.panel.reset(); model.cursor = nil; model.tab = .subs
+        model.panel.rest(); model.cursor = nil; model.tab = .subs
         Memory.trim()
     }
 

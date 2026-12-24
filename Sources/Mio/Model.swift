@@ -3,6 +3,8 @@ import MioCore
 import Observation
 
 enum Tab { case subs, mail }
+/// 系统的一项许可：允许了、关掉了、还没问过
+enum Access: String { case allowed, denied, unasked }
 
 /// 面板或窗口里的一叠页面，加上提示和确认框
 @Observable final class Nav {
@@ -20,13 +22,36 @@ enum Tab { case subs, mail }
 
     var pages: [Page] = []
     var draft: Draft?
+    /// 添加页里写的字
+    var query = ""
     var toast: Toast?
     var ask: Ask?
     private var toastTimer: Timer?
+    /// 面板收起时还没填完的新订阅。草稿一直留着；只在搜索框里写了几个字的，留十分钟
+    @ObservationIgnored private var kept: (pages: [Page], draft: Draft?, query: String, until: Date)?
 
     func push(_ page: Page) { closeToast(); Motion.run { pages.append(page) } }
-    func pop() { Motion.run { _ = pages.popLast(); if pages.isEmpty { draft = nil } } }
-    func home() { Motion.run { pages = []; draft = nil } }
+    /// 点加号：有没填完的就接着填
+    func add() { closeToast(); Motion.run { if kept?.draft == nil || !resume() { pages.append(.add) } } }
+    /// 退回上一页。退到底就是不要了
+    func pop() { Motion.run { _ = pages.popLast(); if pages.isEmpty { clear() } } }
+    func clear() { pages = []; draft = nil; query = "" }
+
+    /// 收起面板：点到外面、切去别的应用都会走到这里。编辑是随改随存的，不用留
+    func rest() {
+        if pages.last == .new, let draft { kept = (pages, draft, query, .distantFuture) }
+        else if pages.last == .add, !query.allSatisfy(\.isWhitespace), kept?.draft == nil { kept = (pages, nil, query, Date() + 600) }
+        reset()
+    }
+
+    /// 接着填上次没填完的。没有就返回假
+    @discardableResult func resume() -> Bool {
+        guard let k = kept else { return false }
+        kept = nil
+        guard Date() < k.until else { return false }
+        pages = k.pages; draft = k.draft; query = k.query
+        return true
+    }
 
     func say(_ text: String, undo: (() -> Void)? = nil) {
         toastTimer?.invalidate()
@@ -35,7 +60,7 @@ enum Tab { case subs, mail }
     }
 
     func closeToast() { toastTimer?.invalidate(); toastTimer = nil; if toast != nil { Motion.run { toast = nil } } }
-    func reset() { toastTimer?.invalidate(); toastTimer = nil; pages = []; draft = nil; toast = nil; ask = nil }
+    func reset() { toastTimer?.invalidate(); toastTimer = nil; clear(); toast = nil; ask = nil }
 }
 
 /// 全部数据和操作。界面只读它、调它，不自己存东西。
@@ -49,8 +74,9 @@ enum Tab { case subs, mail }
     private(set) var revealed: UUID?
     /// 键盘上下键选中的那条
     var cursor: UUID?
-    /// 系统通知被用户关掉了
-    var notesDenied = false
+    /// 系统让不让弹通知、登录时开不开。空着是还不知道
+    var notes: Access?
+    var login: Bool?
     /// 让猫看向某处（面板坐标），平时为空
     var gaze: CGPoint?
     let panel = Nav(), window = Nav()
@@ -68,6 +94,9 @@ enum Tab { case subs, mail }
     @ObservationIgnored var onEdit: () -> Void = {}
     /// 换了语言：系统替我们保管的文字也要换
     @ObservationIgnored var onLanguage: () -> Void = {}
+    /// 去打开系统通知、登录时打开。返回给用户看的问题，没问题就是空
+    @ObservationIgnored var openNotes: () -> Void = {}
+    @ObservationIgnored var openLogin: () -> String? = { nil }
 
     init(store: Store, saved: Database, from: Store.Source) {
         self.store = store; db = saved; fresh = from == .fresh

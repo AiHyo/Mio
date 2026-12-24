@@ -18,7 +18,7 @@ struct HomePage: View {
                 Segments(options: [(Tab.subs, T("订阅")), (.mail, T("邮件"))], value: model.tab, badge: [.mail: model.mail.unread.count]) { tab in slide = tab == .mail ? 1 : -1; model.tab = tab }
                 Spacer(minLength: 0)
                 if model.tab == .subs {
-                    Button { nav.push(.add) } label: { GlyphView(glyph: .plus) }.buttonStyle(RoundButton(primary: true)).keyboardShortcut("n").accessibilityLabel(T("添加订阅")).help(T("添加订阅"))
+                    Button { nav.add() } label: { GlyphView(glyph: .plus) }.buttonStyle(RoundButton(primary: true)).keyboardShortcut("n").accessibilityLabel(T("添加订阅")).help(T("添加订阅"))
                 }
                 Button { openPane(model.tab == .subs ? nil : .mail) } label: { GlyphView(glyph: .tune) }.buttonStyle(RoundButton()).keyboardShortcut(",").accessibilityLabel(T("设置")).help(T("设置"))
             }
@@ -102,6 +102,7 @@ struct Hero: View {
         switch model.mail.state {
         case .off: return ("Gmail", T("还没连接"), Text(T("连上后，新邮件一到就提醒你")))
         case .broken: return ("Gmail", T("没连上"), Text(T("密码失效了，重新填一次就好")))
+        case .locked: return ("Gmail", T("要你允许一下"), Text(T("更新后，密码要重新允许读取")))
         case .connecting: return ("Gmail", n > 0 ? T("%d 封未读", n) : T("都看完了"), Text(T("正在连接…")))
         case .offline: return ("Gmail", n > 0 ? T("%d 封未读", n) : T("都看完了"), Text(T("网络断开了，恢复后自动补上")))
         case .live: return ("Gmail", n > 0 ? T("%d 封未读", n) : T("都看完了"), Text(T("实时接收中")))
@@ -149,10 +150,10 @@ struct SubsList: View {
         let near = rest.filter { $0.next(from: model.today).day - model.today < 30 }, far = rest.filter { $0.next(from: model.today).day - model.today >= 30 }
         VStack(spacing: 8) {
             if model.subs.isEmpty {
-                Button { nav.push(.add) } label: { HStack(spacing: 5) { GlyphView(glyph: .plus, size: 13, weight: 2); Text(T("添加订阅")) } }.buttonStyle(Pill(kind: .primary, wide: true)).padding(12).panelCard()
+                Button { nav.add() } label: { HStack(spacing: 5) { GlyphView(glyph: .plus, size: 13, weight: 2); Text(T("添加订阅")) } }.buttonStyle(Pill(kind: .primary, wide: true)).padding(12).panelCard()
             } else {
                 ForEach(due) { DueCard(sub: $0, space: space).id($0.id).transition(.asymmetric(insertion: .offset(y: -10).combined(with: .scale(scale: 0.97)).combined(with: .opacity), removal: .scale(scale: 0.95).combined(with: .opacity))) }
-                if model.notesDenied, !model.settings.hintSeen { NotesHint().transition(.offset(y: -10).combined(with: .opacity)) }
+                if SetupCard.needed(model) { SetupCard().transition(.offset(y: -10).combined(with: .opacity)) }
                 if !near.isEmpty { Listing(title: T("接下来"), items: near, space: space) }
                 if !far.isEmpty { Listing(title: T("30 天以后"), items: far, space: space) }
                 Button { openPane(.subs) } label: {
@@ -193,19 +194,37 @@ struct SubsList: View {
     }
 }
 
-/// 系统通知被关掉时说一次，点叉就不再出现
-private struct NotesHint: View {
+/// 让提醒靠得住的两件事，都弄好了、或者点了叉，就不再出现
+private struct SetupCard: View {
     @Environment(Model.self) private var model
-    @Environment(\.openPane) private var openPane
+    @Environment(Nav.self) private var nav
+
+    static func needed(_ m: Model) -> Bool { !m.settings.setupSeen && (m.notes == .denied || m.notes == .unasked || m.login == false) }
 
     var body: some View {
-        HStack(spacing: 8) {
-            Text(model.settings.noteStyle == .system ? T("系统通知被关掉了，现在由猫来送") : T("系统通知没开，退出 Mio 后就没法提醒你")).font(.system(size: 12)).foregroundStyle(Ink.second).fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-            Button(T("去打开")) { openPane(.remind) }.buttonStyle(Pill(kind: .card))
-            Button { Motion.run { model.set { $0.hintSeen = true } } } label: { GlyphView(glyph: .close, size: 12) }.buttonStyle(RoundButton(size: 22)).accessibilityLabel(T("不再提示"))
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text(T("让提醒更可靠")).font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.second).accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+                Button { Motion.run { model.set { $0.setupSeen = true } } } label: { GlyphView(glyph: .close, size: 12) }.buttonStyle(RoundButton(size: 22)).accessibilityLabel(T("不再提示"))
+            }
+            .padding(.init(top: 3, leading: 9, bottom: 1, trailing: 3))
+            if model.notes == .denied || model.notes == .unasked {
+                row(.bell, T("允许系统通知"), model.settings.noteStyle == .system ? T("没打开，现在由猫来送") : T("Mio 没开着时，由它提醒你")) { model.openNotes() }
+            }
+            if model.login == false { row(.toggle, T("登录时打开 Mio"), T("重启电脑后不用自己开")) { if let problem = model.openLogin() { nav.say(problem) } } }
         }
-        .padding(.init(top: 7, leading: 13, bottom: 7, trailing: 8)).panelCard()
+        .padding(5).frame(maxWidth: .infinity, alignment: .leading).panelCard()
+    }
+
+    private func row(_ glyph: Glyph, _ title: String, _ note: String, _ act: @escaping () -> Void) -> some View {
+        HStack(spacing: 11) {
+            GlyphView(glyph: glyph, size: 18).foregroundStyle(Ink.second).frame(width: 34, height: 34).background(Ink.fill, in: .rect(cornerRadius: 10, style: .continuous))
+            VStack(alignment: .leading, spacing: 1) { Text(title).body13(.semibold); Text(note).note12().fixedSize(horizontal: false, vertical: true) }
+            Spacer(minLength: 0)
+            Button(T("去打开"), action: act).buttonStyle(Pill(kind: .card)).accessibilityLabel("\(T("去打开")) \(title)")
+        }
+        .padding(.init(top: 6, leading: 9, bottom: 6, trailing: 8)).transition(.opacity.combined(with: .scale(scale: 0.97)))
     }
 }
 

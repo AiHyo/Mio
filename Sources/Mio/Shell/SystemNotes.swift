@@ -8,8 +8,9 @@ final class SystemNotes: NSObject, UNUserNotificationCenterDelegate {
     private let center: NoteCenter?
     /// 已经交给系统的：编号和内容。内容没变就不重复提交。空着是还不清楚它手上有什么
     private var given: [String: [String]]?
-    private(set) var allowed = false
-    private(set) var denied = false
+    /// 系统让不让弹。空着是还没问清楚
+    private(set) var access: Access?
+    var allowed: Bool { access == .allowed }
     var onOpen: (_ mail: Bool) -> Void = { _ in }
     /// 允许或关闭了通知
     var onChange: () -> Void = {}
@@ -49,13 +50,14 @@ final class SystemNotes: NSObject, UNUserNotificationCenterDelegate {
     }
 
     private func learn(_ ok: Bool, _ no: Bool) {
-        guard ok != allowed || no != denied else { return }
-        allowed = ok; denied = no; given = nil; onChange()
+        let new: Access = ok ? .allowed : no ? .denied : .unasked
+        guard new != access else { return }
+        access = new; given = nil; onChange()
     }
 
-    /// 第一次加订阅、或选了“系统通知”时问一次。已经回答过的，系统不会再弹。
+    /// 用户点了“打开”，或选了“系统通知”，才让系统去问。已经回答过的，系统不会再弹。
     func ask() {
-        guard let center, !allowed, !denied else { return }
+        guard let center, access == nil || access == .unasked else { return }
         center.ask { DispatchQueue.main.async { MainActor.assumeIsolated { [weak self] in self?.refresh() } } }
     }
 

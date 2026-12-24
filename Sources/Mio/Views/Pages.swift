@@ -44,8 +44,8 @@ struct AddPage: View {
     @Environment(Model.self) private var model
     @Environment(Nav.self) private var nav
     var onHeight: (CGFloat) -> Void = { _ in }
-    @State private var query = ""
     @FocusState private var focused: Bool
+    private var query: String { nav.query }
 
     var body: some View {
         let line = QuickLine(query, today: model.today, brands: model.brands), found = matches(line)
@@ -53,7 +53,7 @@ struct AddPage: View {
             VStack(spacing: 9) {
                 HStack(spacing: 8) {
                     GlyphView(glyph: .find).foregroundStyle(Ink.second)
-                    TextField(T("搜索，或直接写“健身房 300元 每季 1月19日”"), text: $query).textFieldStyle(.plain).body13().focused($focused).onSubmit { submit(line, found) }.accessibilityLabel(T("搜索服务，或直接写一句话"))
+                    TextField(T("搜索，或直接写“健身房 300元 每季 1月19日”"), text: Bindable(nav).query).textFieldStyle(.plain).body13().focused($focused).onSubmit { submit(line, found) }.accessibilityLabel(T("搜索服务，或直接写一句话"))
                 }
                 .padding(.horizontal, 12).frame(height: 34).inputBox(focused: focused, radius: 17)
                 if let line, line.brand == nil || line.amount != nil { quick(line) }
@@ -141,7 +141,7 @@ struct NewPage: View {
 
     private func save() {
         guard let d = nav.draft, ready(d) else { return }
-        Motion.run { model.add(d.sub); model.tab = .subs; nav.pages = []; nav.draft = nil }
+        Motion.run { model.add(d.sub); model.tab = .subs; nav.clear() }
         model.reveal(d.sub.id)
         nav.say(T("已添加 %@", d.sub.name.trimmingCharacters(in: .whitespaces)), undo: { [weak model] in Motion.run { model?.remove(d.sub.id) } })
     }

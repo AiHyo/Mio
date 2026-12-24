@@ -26,11 +26,11 @@ def told(due, on): return {'told': {'due': due, 'on': on}}
 class Mio:
     """启动一份 Mio，now 是假装的当前时间"""
 
-    def __init__(self, subs=(), now=None, settings=None, home=None, zone='Asia/Shanghai', gmail=None, wait=0.5, mode='quiet', notes=False):
+    def __init__(self, subs=(), now=None, settings=None, home=None, zone='Asia/Shanghai', gmail=None, wait=0.5, mode='quiet', notes=False, locked=False):
         self.home = home or tempfile.mkdtemp(prefix='mio-')
         if home is None:
             Path(self.home, 'mio.json').write_text(json.dumps({'subscriptions': list(subs), 'settings': {'theme': 'light', **(settings or {})}}))
-        env = {**os.environ, 'MIO_HOME': self.home, 'MIO_REHEARSE': mode, 'TZ': zone, **({'MIO_NOW': now} if now else {}), **({'MIO_MAIL': str(gmail.port), 'MIO_PASS': gmail.password} if gmail else {}), **({'MIO_NOTES': '1' if notes == 'slow' else '0.02'} if notes else {})}
+        env = {**os.environ, 'MIO_HOME': self.home, 'MIO_REHEARSE': mode, 'TZ': zone, **({'MIO_NOW': now} if now else {}), **({'MIO_MAIL': str(gmail.port), 'MIO_PASS': gmail.password} if gmail else {}), **({'MIO_LOCKED': '1'} if locked else {}), **({'MIO_NOTES': '1' if notes == 'slow' else '0.02'} if notes else {})}
         self.p = subprocess.Popen([APP], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
         time.sleep(wait)
 
@@ -289,6 +289,55 @@ def 写一句话就能添加():
     s = one(m, '健身房'); same((s['amount'], s['currency'], s['cycle'], s['anchor'], s['leads']), ('300', 'CNY', {'count': 3, 'unit': 'month'}, '2027-01-19', [7, 1]))
     assert '已添加 健身房' in m.text(), '没有提示已添加'; m.press('撤销'); same(m.saved()['subscriptions'], [], '撤销添加'); m.quit()
 
+# ---- 没填完的留着 ----
+
+@scene
+def 填到一半面板收起_再打开接着填():
+    m = Mio([sub('Claude', '2027-01-20')], now='2026-12-29T14:00:00'); m.do('open', 0.7)
+    m.press('添加订阅'); m.do('type dmit 10.9 as3-pro-tiny', 0.3, 'close', 0.6); same(m.state()['面板'], False)
+    m.do('open', 0.7); s = m.state(); same(s['停在'], ['add'], '回到添加页'); same(s['搜索'], 'dmit 10.9 as3-pro-tiny')
+    m.press('添加“DMIT as3-pro-tiny”'); same(m.state()['草稿'], 'DMIT as3-pro-tiny 10.9 '); m.fill('付款卡', 'Visa 1234')
+    m.do('close', 0.6, 'open', 0.7); s = m.state(); same(s['停在'], ['add', 'new'], '回到新建页'); same(s['草稿'], 'DMIT as3-pro-tiny 10.9 Visa 1234')
+    # 隔了一夜，草稿也还在
+    m.do('close', 0.6, 'jump 60000', 'open', 0.7); same(m.state()['草稿'], 'DMIT as3-pro-tiny 10.9 Visa 1234', '第二天')
+    # 按返回退到底，就是不要了
+    m.press('返回', '返回'); same(m.state()['停在'], []); m.do('close', 0.6, 'open', 0.7); s = m.state(); same(s['停在'], [], '退出后不再出现'); same(s['草稿'], ''); same(s['搜索'], ''); same(len(m.saved()['subscriptions']), 1); m.quit()
+
+@scene
+def 点通知进来不被草稿挡住():
+    m = Mio([sub('Claude', '2027-01-20')], now='2026-12-29T14:00:00'); m.do('open', 0.7, 'new DMIT', 0.5, 'close', 0.6)
+    m.do('open mail', 0.7); same(m.state()['停在'], [], '点邮件通知，看到的是邮件'); m.do('close', 0.6)
+    m.do('open', 0.7); same(m.state()['停在'], ['new'], '平常打开，草稿还在'); m.press('返回'); m.quit()
+
+@scene
+def 编辑是随改随存_再打开回到首页():
+    m = Mio([sub('Claude', '2027-01-20')], now='2026-12-29T14:00:00'); m.do('open', 0.7, 'edit Claude', 0.5); m.fill('金额', '25'); m.do('close', 0.6)
+    same(m.saved()['subscriptions'][0]['amount'], '25'); m.do('open', 0.7); same(m.state()['停在'], []); m.quit()
+
+# ---- 许可 ----
+
+@scene
+def 没开系统通知就引导一次_开了马上消失():
+    m = Mio([sub('Claude', '2027-01-20')], now='2026-12-29T14:00:00', notes=True); m.do('access denied', 'open', 0.8); same(m.state()['许可'], 'denied'); assert '让提醒更可靠' in m.text()
+    m.press('去打开 允许系统通知'); assert '去系统设置' in m.do('state')
+    m.do('close', 0.6, 'access allowed', 'open', 0.9); same(m.state()['许可'], 'allowed'); assert '让提醒更可靠' not in m.text()
+    m.do('login off', 0.4); assert '登录时打开 Mio' in m.text(); m.press('去打开 登录时打开 Mio'); assert '让提醒更可靠' not in m.text(); m.do('login off', 0.4); m.press('不再提示'); same(m.saved()['settings']['setupSeen'], True); m.quit()
+
+@scene
+def 在系统设置里一打开_设置页马上变():
+    m = Mio([sub('Claude', '2027-01-20')], now='2026-12-29T14:00:00', notes=True, settings={'noteStyle': 'system'}); m.do('access denied', 'window remind', 1.4)
+    assert '被关掉了，现在还是由猫来送' in m.text(); m.do('access allowed'); m.until('页面变成已打开', lambda s: s['许可'] == 'allowed', 3); time.sleep(0.4); t = m.text(); assert '已打开' in t and '被关掉了' not in t; m.quit()
+
+@scene
+def 从没问过的_点了打开才去问():
+    m = Mio([sub('Claude', '2027-01-20')], now='2026-12-29T14:00:00', notes=True); m.do('access unasked', 'open', 0.8); same(m.state()['许可'], 'unasked', '不会自己去问'); m.press('去打开 允许系统通知'); m.until('允许了', lambda s: s['许可'] == 'allowed', 3); m.quit()
+
+@scene
+def 更新后先说明再读密码():
+    g = Gmail(); g.put('Chase <bank@example.com>', '账单'); m = Mio([], settings={'mailAccount': 'cat@example.com'}, gmail=g, locked=True)
+    s = m.until('先说明', lambda s: s['问'] == 'Mio 更新好了'); same(s['邮箱'], 'locked', '还没去读')
+    m.press('以后再说'); same(m.state()['邮箱'], 'locked'); assert '始终允许' in m.text(); m.press('继续'); m.until('连上', lambda s: s['邮箱'] == 'live' and s['未读'] == 1, 8); m.quit()
+
 @scene
 def 弹过通知后图标还在原位():
     m = Mio([sub('Claude', '2027-01-20')], now='2026-12-29T14:00:00'); before = m.do('aligned')
@@ -335,10 +384,6 @@ def 知道了只管这一期():
 def 卡片上点知道了():
     m = Mio([sub('Claude', '2026-12-25'), sub('Netflix', '2026-12-26')], now=NOW); m.do(1.2); m.press('全部知道了'); m.do(0.5)
     same([one(m, 'Claude')['handled'], one(m, 'Netflix')['handled']], ['2026-12-25', '2026-12-26']); same(m.state()['卡片'], ''); m.quit()
-
-@scene
-def 系统通知没开时说一次():
-    m = Mio([sub('Claude', '2027-01-20')], now=NOW); m.do('open', 0.7); assert '系统通知' not in m.text(); m.do('denied', 0.4); assert '退出 Mio 后就没法提醒你' in m.text(); m.press('不再提示'); m.do(0.3); assert '系统通知' not in m.text(); same(m.saved()['settings']['hintSeen'], True); m.quit()
 
 @scene
 def 窗口里搜索和分组():

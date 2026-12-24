@@ -25,8 +25,8 @@ public struct Settings: Hashable, Sendable {
     public var language = "zh-Hans"
     /// 打开面板的全局快捷键，存成“修饰键-按键”，空的表示没设
     public var hotkey: String?
-    /// “系统通知没开”的提示已经看过了
-    public var hintSeen = false
+    /// 首页那张“让提醒更可靠”已经关掉了
+    public var setupSeen = false
 
     public init() {}
 
@@ -38,7 +38,7 @@ public struct Settings: Hashable, Sendable {
 }
 
 extension Settings: Codable {
-    private enum Key: String, CodingKey { case leads, remindAt, quiet, noteStyle, coat, showCat, theme, showCount, mailDetails, primaryOnly, muted, mailAccount, language, hotkey, hintSeen }
+    private enum Key: String, CodingKey { case leads, remindAt, quiet, noteStyle, coat, showCat, theme, showCount, mailDetails, primaryOnly, muted, mailAccount, language, hotkey, setupSeen }
 
     /// 每一项都可以缺，缺了用默认值
     public init(from decoder: Decoder) throws {
@@ -49,7 +49,7 @@ extension Settings: Codable {
         coat = read(.coat, coat); showCat = read(.showCat, showCat); theme = read(.theme, theme); showCount = read(.showCount, showCount)
         mailDetails = read(.mailDetails, mailDetails); primaryOnly = read(.primaryOnly, primaryOnly); muted = read(.muted, muted)
         mailAccount = try? c.decodeIfPresent(String.self, forKey: .mailAccount); hotkey = try? c.decodeIfPresent(String.self, forKey: .hotkey)
-        hintSeen = read(.hintSeen, hintSeen); language = read(.language, language)
+        setupSeen = read(.setupSeen, setupSeen); language = read(.language, language)
     }
 }
 

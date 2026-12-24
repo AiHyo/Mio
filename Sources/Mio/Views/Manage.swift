@@ -51,7 +51,7 @@ struct ManageView: View {
         var body: some View {
             VStack(spacing: 2) {
                 ForEach(Pane.allCases, id: \.self) { p in
-                    Button { Motion.run { stage.pane = p; nav.pages = []; nav.draft = nil } } label: {
+                    Button { Motion.run { stage.pane = p; nav.clear() } } label: {
                         HStack(spacing: 10) {
                             GlyphView(glyph: p.glyph, size: 14).foregroundStyle(.white).frame(width: 22, height: 22).background(LinearGradient(colors: [p.tone.mix(with: .white, by: 0.2), p.tone], startPoint: .top, endPoint: .bottom), in: .rect(cornerRadius: 7, style: .continuous))
                             Text(p.title).body13(.medium)
@@ -295,10 +295,18 @@ private struct RemindPane: View {
             Title(T("通知样式"))
             Rows {
                 Line(T("谁来通知")) { Segments(options: [(NoteStyle.cat, T("猫咪送来")), (.system, T("系统通知"))], value: s.noteStyle) { v in model.set { $0.noteStyle = v }; if v == .system { service.askNotes() } } }
-                if service.notesDenied { Line(T("系统通知被关掉了"), note: s.noteStyle == .system ? T("现在还是由猫来送") : T("Mio 没运行时，就没有东西能提醒你")) { Button(T("去打开")) { service.openNoteSettings() }.buttonStyle(Pill()) } }
+                if let access = model.notes { permit(access, s.noteStyle) }
                 Line(T("看看效果")) { Button(T("来一条试试")) { if !service.tryCharge() { nav.say(T("没有要提醒的订阅")) } }.buttonStyle(Pill()) }
             }
         }
+    }
+
+    /// 系统通知开没开。没开的时候每秒看一眼，在系统设置里一打开，这里马上变
+    private func permit(_ access: Access, _ style: NoteStyle) -> some View {
+        Line(T("允许系统通知"), note: access != .denied ? T("Mio 没开着时，由它提醒你") : style == .system ? T("被关掉了，现在还是由猫来送") : T("被关掉了，Mio 没开着时就没有东西能提醒你")) {
+            if access == .allowed { HStack(spacing: 4) { GlyphView(glyph: .check, size: 14, weight: 2); Text(T("已打开")) }.foregroundStyle(Ink.ok) } else { Button(T("去打开")) { service.openNotes() }.buttonStyle(Pill()) }
+        }
+        .task(id: access) { while access != .allowed, !Task.isCancelled { try? await Task.sleep(for: .seconds(1)); service.look() } }
     }
 
     private func times(_ quiet: Bool) -> [Int] { let all = [420, 450, 480, 510, 540, 600, 660, 720, 840, 960, 1080, 1200, 1260, 1320].filter { !quiet || $0 >= Quiet.end }; return all.contains(model.settings.remindAt) ? all : (all + [model.settings.remindAt]).sorted() }
@@ -372,14 +380,13 @@ private struct GeneralPane: View {
     @Environment(Model.self) private var model
     @Environment(Nav.self) private var nav
     let service: Service
-    @State private var login = false
     @State private var memory = 0.0
 
     var body: some View {
         let s = model.settings
         Sheet(title: T("通用")) {
             Rows {
-                Line(T("登录时打开")) { Switch(T("登录时打开"), login) { v in if let problem = service.setLogin(v) { nav.say(problem) }; login = service.login } }
+                Line(T("登录时打开")) { Switch(T("登录时打开"), model.login ?? false) { v in if let problem = service.setLogin(v) { nav.say(problem) } } }
                 Line(T("语言")) { Picker(title: T("语言"), options: Words.ready.map { ($0.rawValue, $0.title) } + [("system", T("跟随系统"))], value: s.language) { v in model.set { $0.language = v } } }
                 Line(T("菜单栏显示")) { Segments(options: [(false, T("只有猫")), (true, T("猫和数量"))], value: s.showCount) { v in model.set { $0.showCount = v } } }
             }
@@ -389,7 +396,7 @@ private struct GeneralPane: View {
             Rows { Line(T("备份订阅"), note: T("不包含邮箱密码")) { Button(T("导出")) { service.export(nav) }.buttonStyle(Pill()); Button(T("导入")) { service.restore(nav) }.buttonStyle(Pill()) } }
             Text(T("Mio %@，现在占用内存 %d MB", service.version, Int(memory.rounded()))).note12().monospacedDigit().padding(.horizontal, 14).padding(.top, 4)
         }
-        .onAppear { login = service.login; memory = Memory.footprint }
+        .onAppear { memory = Memory.footprint }
     }
 }
 
@@ -437,7 +444,7 @@ private struct MailPane: View {
     var body: some View {
         let state = model.mail.state
         Sheet(title: T("邮箱")) {
-            if state == .off || state == .broken { connect(state) } else { connected(state) }
+            if state == .off || state == .broken { connect(state) } else { if state == .locked { Unlock().padding(14).panelCard(Ink.group, radius: 17).padding(.bottom, 9) }; connected(state) }
         }
         .onAppear { address = model.settings.mailAccount ?? "" }
     }
@@ -490,7 +497,7 @@ private struct MailPane: View {
             if s.showCat { Cat(coat: s.coat, pose: state == .live ? .mail : .awake).frame(width: 76, height: CatNSView.height(width: 76)) }
             VStack(alignment: .leading, spacing: 1) {
                 Text(s.mailAccount ?? "").body13(.semibold).textSelection(.enabled)
-                HStack(spacing: 6) { Circle().fill(state == .live ? Ink.ok : Ink.third).frame(width: 8, height: 8); Text(state == .live ? T("已连接，实时接收新邮件") : state == .connecting ? T("正在连接…") : T("网络断开了，恢复后自动补上")).note12() }
+                HStack(spacing: 6) { Circle().fill(state == .live ? Ink.ok : Ink.third).frame(width: 8, height: 8); Text(state == .live ? T("已连接，实时接收新邮件") : state == .connecting ? T("正在连接…") : state == .locked ? T("等你允许读取密码") : T("网络断开了，恢复后自动补上")).note12() }
             }
             Spacer(minLength: 0)
             Button(T("断开"), action: askUnlink).buttonStyle(Pill())

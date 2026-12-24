@@ -11,10 +11,11 @@ struct MailList: View {
         let box = model.mail, unread = box.unread, read = box.state == .off ? [] : box.letters.filter { !$0.unread }
         VStack(spacing: 8) {
             if box.state == .off { start(T("不用装别的软件，也不经过任何第三方服务器。"), T("连接 Gmail")) }
+            if box.state == .locked { Unlock().padding(12).panelCard() }
             if box.state == .broken { start(T("密码失效了，通常是改过 Google 密码。重新填一次应用专用密码就能恢复。"), T("重新连接")) }
             if !unread.isEmpty { Pile(title: T("未读"), letters: unread, all: true, most: 30) }
             if !read.isEmpty { Pile(title: T("较早"), letters: read, most: 12) }
-            if box.state != .off, box.state != .broken, unread.isEmpty, read.isEmpty { Text(T("新邮件会出现在这里")).note12().frame(maxWidth: .infinity).padding(.vertical, 26).panelCard() }
+            if box.state != .off, box.state != .broken, box.state != .locked, unread.isEmpty, read.isEmpty { Text(T("新邮件会出现在这里")).note12().frame(maxWidth: .infinity).padding(.vertical, 26).panelCard() }
         }
         .foregroundStyle(Ink.text)
     }
@@ -57,6 +58,18 @@ struct MailList: View {
                 }
             }
             .padding(5).frame(maxWidth: .infinity, alignment: .leading).panelCard()
+        }
+    }
+}
+
+/// 更新之后要重新允许读取密码：先说清楚，点了“继续”系统才弹窗
+struct Unlock: View {
+    @Environment(Model.self) private var model
+    static var text: String { T("新版要读取存着的 Gmail 密码，macOS 会请你输入这台 Mac 的密码。请选“始终允许”，可能会连着问两次。") }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(Self.text).body13().foregroundStyle(Ink.second).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4)
+            Button(T("继续")) { model.mail.unlock() }.buttonStyle(Pill(kind: .primary, wide: true))
         }
     }
 }
