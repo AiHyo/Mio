@@ -152,6 +152,7 @@ struct SubsList: View {
                 Button { nav.push(.add) } label: { HStack(spacing: 5) { GlyphView(glyph: .plus, size: 13, weight: 2); Text(T("添加订阅")) } }.buttonStyle(Pill(kind: .primary, wide: true)).padding(12).panelCard()
             } else {
                 ForEach(due) { DueCard(sub: $0, space: space).id($0.id).transition(.asymmetric(insertion: .offset(y: -10).combined(with: .scale(scale: 0.97)).combined(with: .opacity), removal: .scale(scale: 0.95).combined(with: .opacity))) }
+                if model.notesDenied, !model.settings.hintSeen { NotesHint().transition(.offset(y: -10).combined(with: .opacity)) }
                 if !near.isEmpty { Listing(title: T("接下来"), items: near, space: space) }
                 if !far.isEmpty { Listing(title: T("30 天以后"), items: far, space: space) }
                 Button { openPane(.subs) } label: {
@@ -165,6 +166,7 @@ struct SubsList: View {
     }
 
     private struct Listing: View {
+        @Environment(Model.self) private var model
         let title: String
         let items: [Subscription]
         let space: Namespace.ID
@@ -176,13 +178,34 @@ struct SubsList: View {
                 Text(title).font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.second).padding(.init(top: 6, leading: 9, bottom: 4, trailing: 9)).accessibilityAddTraits(.isHeader)
                 ForEach(items) { s in
                     SubRow(sub: s, space: space).id(s.id)
-                        .background { if hover == s.id { RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Ink.fill).matchedGeometryEffect(id: "glide", in: glide) } }
-                        .onHover { on in withAnimation(.spring(response: 0.26, dampingFraction: 0.9)) { if on { hover = s.id } else if hover == s.id { hover = nil } } }
+                        .background { if lit == s.id { RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Ink.fill).matchedGeometryEffect(id: "glide", in: glide) } }
+                        .onHover { on in withAnimation(Self.slide) { if on { hover = s.id; model.cursor = nil } else if hover == s.id { hover = nil } } }
                         .transition(.offset(y: -10).combined(with: .opacity))
                 }
             }
             .padding(5).frame(maxWidth: .infinity, alignment: .leading).panelCard()
+            .animation(Self.slide, value: model.cursor)
         }
+
+        private static let slide = Animation.spring(response: 0.26, dampingFraction: 0.9)
+        /// 键盘选中的优先，动了鼠标就听鼠标的
+        private var lit: UUID? { model.cursor ?? hover }
+    }
+}
+
+/// 系统通知被关掉时说一次，点叉就不再出现
+private struct NotesHint: View {
+    @Environment(Model.self) private var model
+    @Environment(\.openPane) private var openPane
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(model.settings.noteStyle == .system ? T("系统通知被关掉了，现在由猫来送") : T("系统通知没开，退出 Mio 后就没法提醒你")).font(.system(size: 12)).foregroundStyle(Ink.second).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            Button(T("去打开")) { openPane(.remind) }.buttonStyle(Pill(kind: .card))
+            Button { Motion.run { model.set { $0.hintSeen = true } } } label: { GlyphView(glyph: .close, size: 12) }.buttonStyle(RoundButton(size: 22)).accessibilityLabel(T("不再提示"))
+        }
+        .padding(.init(top: 7, leading: 13, bottom: 7, trailing: 8)).panelCard()
     }
 }
 
@@ -235,6 +258,7 @@ struct DueCard: View {
         .overlay(alignment: .trailing) {
             if stamped { GlyphView(glyph: .paw, size: 74).foregroundStyle(Ink.orange).rotationEffect(.degrees(-14)).padding(.trailing, 20).transition(.scale(scale: 2.1).combined(with: .opacity)) }
         }
+        .overlay { if model.cursor == sub.id { RoundedRectangle(cornerRadius: 19, style: .continuous).strokeBorder(Ink.accent.opacity(0.55), lineWidth: 2.5) } }
         .contentShape(.rect(cornerRadius: 19)).onTapGesture(perform: open)
         .onHover { h in withAnimation(Motion.base.swiftUI) { hover = h } }
         .accessibilityElement(children: .contain).accessibilityAction(named: T("编辑 %@", sub.name), open)

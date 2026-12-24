@@ -18,10 +18,11 @@ final class CardController: NSObject {
     func show(_ note: Note) {
         if let now = showing, let stage {
             // 新邮件接着来，就并进正在显示的这张；别的排队
+            func merge(_ old: Note) -> Note { Note(letters: note.letters + old.letters.filter { m in !note.letters.contains { $0.id == m.id } }, details: model.settings.mailDetails) }
             if now.isMail, note.isMail, stage.phase == .open {
-                let merged = Note(letters: note.letters + now.letters.filter { m in !note.letters.contains { $0.id == m.id } }, details: model.settings.mailDetails)
+                let merged = merge(now)
                 showing = merged; Motion.run { stage.note = merged }; countdown()
-            } else { line.append(note) }
+            } else if note.isMail, let i = line.firstIndex(where: \.isMail) { line[i] = merge(line[i]) } else { line.append(note) }
             return
         }
         present(note)

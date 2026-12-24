@@ -12,8 +12,8 @@ struct MailList: View {
         VStack(spacing: 8) {
             if box.state == .off { start(T("不用装别的软件，也不经过任何第三方服务器。"), T("连接 Gmail")) }
             if box.state == .broken { start(T("密码失效了，通常是改过 Google 密码。重新填一次应用专用密码就能恢复。"), T("重新连接")) }
-            if !unread.isEmpty { Pile(title: T("未读"), letters: unread, all: true) }
-            if !read.isEmpty { Pile(title: T("较早"), letters: read) }
+            if !unread.isEmpty { Pile(title: T("未读"), letters: unread, all: true, most: 30) }
+            if !read.isEmpty { Pile(title: T("较早"), letters: read, most: 12) }
             if box.state != .off, box.state != .broken, unread.isEmpty, read.isEmpty { Text(T("新邮件会出现在这里")).note12().frame(maxWidth: .infinity).padding(.vertical, 26).panelCard() }
         }
         .foregroundStyle(Ink.text)
@@ -33,6 +33,8 @@ struct MailList: View {
         let title: String
         let letters: [Letter]
         var all = false
+        /// 面板只是看一眼，太多的去 Gmail 看
+        let most: Int
         @State private var hover: UInt32?
         @Namespace private var glide
 
@@ -44,11 +46,14 @@ struct MailList: View {
                     if all { Button { model.readAll(in: nav) } label: { Text(T("全部已读")).font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.link) }.buttonStyle(Press(scale: 0.95)) }
                 }
                 .padding(.init(top: 6, leading: 9, bottom: 4, trailing: 9))
-                ForEach(letters) { m in
+                ForEach(letters.prefix(most)) { m in
                     LetterRow(letter: m, hover: hover == m.id)
                         .background { if hover == m.id { RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Ink.fill).matchedGeometryEffect(id: "glide", in: glide) } }
                         .onHover { on in withAnimation(.spring(response: 0.26, dampingFraction: 0.9)) { if on { hover = m.id } else if hover == m.id { hover = nil } } }
                         .transition(.offset(y: -10).combined(with: .opacity))
+                }
+                if letters.count > most {
+                    Button { model.mail.openInbox() } label: { HStack(spacing: 4) { Text(T("还有 %d 封，去 Gmail 看", letters.count - most)); GlyphView(glyph: .out, size: 12) }.font(.system(size: 12, weight: .medium)).foregroundStyle(Ink.second).frame(maxWidth: .infinity).frame(height: 32) }.buttonStyle(Press())
                 }
             }
             .padding(5).frame(maxWidth: .infinity, alignment: .leading).panelCard()

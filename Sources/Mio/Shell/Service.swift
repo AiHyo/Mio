@@ -28,7 +28,7 @@ final class Service {
         deliver([m])
     }
 
-    /// 新邮件到了。夜里不弹，只亮小点。
+    /// 按用户选的方式送出去。要不要送，由 App 决定。
     func deliver(_ letters: [Letter]) {
         let note = Note(letters: letters, details: model.settings.mailDetails)
         if model.settings.noteStyle == .system, system.allowed { system.post(now: note) } else { cards.show(note) }

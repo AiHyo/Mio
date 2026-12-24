@@ -186,6 +186,10 @@ def 卡片上点知道了():
     same([one(m, 'Claude')['handled'], one(m, 'Netflix')['handled']], ['2026-12-25', '2026-12-26']); same(m.state()['卡片'], ''); m.quit()
 
 @scene
+def 系统通知没开时说一次():
+    m = Mio([sub('Claude', '2027-01-20')], now=NOW); m.do('open', 0.7); assert '系统通知' not in m.text(); m.do('denied', 0.4); assert '退出 Mio 后就没法提醒你' in m.text(); m.press('不再提示'); m.do(0.3); assert '系统通知' not in m.text(); same(m.saved()['settings']['hintSeen'], True); m.quit()
+
+@scene
 def 窗口里搜索和分组():
     m = Mio([sub('Claude', '2027-01-20', group='AI'), sub('ChatGPT', '2027-01-21', group='AI'), sub('DMIT', '2027-01-22', group='服务器', card='万事达 5678')], now=NOW); m.do('window subs', 1)
     t = m.text(); assert '一年 $480.00' in t and '服务器' in t; m.do('group AI 人工智能', 0.4); assert '人工智能' in m.text()
@@ -223,7 +227,7 @@ def 新邮件马上弹_多封合并():
     same((s['卡片'], s['内容'], s['未读']), ('Chase', ['账单', '1 月 18 日还款'], 1)); assert took < 2.5, f'太慢了：{took:.1f} 秒'; m.do('fold', 0.6)
     for i in range(3): g.put(f'店{i} <{i}@example.com>', f'第{i}封'); time.sleep(0.15)
     s = m.until('合并', lambda s: '3' in s['卡片']); same((s['卡片'], s['内容']), ('来了 3 封新邮件', ['店2、店1、店0'])); m.do('fold', 0.5)
-    n = len(g.log); time.sleep(2.5); same(len(g.log), n, '空闲时不该再去问服务器'); assert g.log[-1] == 'IDLE'; m.quit()
+    g.settle(); n = len(g.log); time.sleep(2.5); same(g.log[n:], [], '空闲时不该再去问服务器'); m.quit()
 
 @scene
 def 断线会重连并补上():
@@ -246,6 +250,12 @@ def 哪些邮件不弹():
     g = Gmail(); m = linked(g, muted=['shop@example.com']); g.put('商店 <Shop@example.com>', '又来了'); m.until('静音的也列出来', lambda s: s['未读'] == 1); g.put('论坛 <f@example.com>', '回复', category='forums'); time.sleep(1.5); s = m.state(); same((s['卡片'], s['未读']), ('', 1))
     m.do('open', 0.6, 'tab mail', 0.3); g.put(subject='正看着邮件页'); m.until('直接出现在列表里', lambda s: s['未读'] == 2); same(m.state()['卡片'], ''); m.do('close', 0.4, 'window mail', 0.8); m.press('只提醒主要分类'); m.until('全部分类', lambda s: s['未读'] == 3); same(m.state()['卡片'], '', '切换分类不弹'); m.quit()
     m = Mio(home=m.home, now='2026-12-24T23:40:00', gmail=g); m.until('连上', lambda s: s['邮箱'] == 'live'); g.put(subject='夜里来的'); m.until('夜里也收', lambda s: s['未读'] == 4); same(m.state()['卡片'], '', '夜里只亮小点'); m.quit()
+
+@scene
+def 面板开着时在面板里说():
+    g = Gmail(); m = linked(g); m.do('open', 0.7); g.put('Chase <bank@example.com>', '账单'); m.until('收到', lambda s: s['未读'] == 1); m.do(0.4); assert 'Chase 发来新邮件' in m.text(), m.text(); same(m.state()['卡片'], '')
+    for i in range(35): g.put(subject=f'第{i}封', seen=False, quiet=i < 34)
+    m.until('全部收到', lambda s: s['未读'] == 36); m.do('tab mail', 0.5); t = m.text(); assert '还有 6 封，去 Gmail 看' in t, t; m.press('全部已读'); m.do(0.6); same(all(x.seen for x in g.letters), True); m.quit()
 
 @scene
 def 锁屏时来的等解锁再说():

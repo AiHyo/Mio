@@ -46,6 +46,11 @@ class Gmail:
             try: c.shutdown(socket.SHUT_RDWR)
             except OSError: pass
 
+    def settle(self):
+        """等到它安静下来，只剩挂着等通知"""
+        n = -1
+        while n != len(self.log) or self.log[-1] != 'IDLE': n = len(self.log); time.sleep(0.6)
+
     def count(self, word): return sum(1 for l in self.log if word in l)
 
     # ---- 协议 ----

@@ -210,11 +210,14 @@ extension Letter {
     }
 
     /// 在浏览器里打开这封信
-    public func url(account: String) -> URL? {
+    public func url(account: String) -> URL? { Self.page(account, thread == 0 ? "inbox" : "all/" + String(thread, radix: 16)) }
+    public static func inbox(account: String) -> URL? { page(account, "inbox") }
+
+    private static func page(_ account: String, _ place: String) -> URL? {
         var c = URLComponents(string: "https://mail.google.com/mail/")!
         // 加号要转义，否则会被当成空格
         c.percentEncodedQuery = "authuser=" + (account.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "@.-_"))) ?? "")
-        c.fragment = thread == 0 ? "inbox" : "all/" + String(thread, radix: 16)
+        c.fragment = place
         return c.url
     }
 }

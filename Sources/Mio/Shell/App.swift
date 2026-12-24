@@ -74,8 +74,11 @@ final class App: NSObject, NSApplicationDelegate {
     /// 夜里、面板正开着邮件页、或者发件人设成了不提醒，都只亮小点
     private func newMail(_ letters: [Letter]) {
         let list = letters.filter { m in !model.settings.muted.contains(m.address) && model.mail.letters.first { $0.id == m.id }?.unread != false }
-        guard !list.isEmpty, !(model.settings.quiet && Quiet.contains(Now.date, in: .current)), !(panel.isOpen && model.tab == .mail) else { return }
-        if Presence.locked { held += list } else { service.deliver(list) }
+        guard let newest = list.first, !(model.settings.quiet && Quiet.contains(Now.date, in: .current)) else { return }
+        if Presence.locked { held += list; return }
+        guard panel.isOpen else { service.deliver(list); return }
+        // 面板开着就在面板里说一声，不再叠一张卡片
+        if model.tab == .subs, model.panel.toast?.undo == nil { model.panel.say(list.count > 1 ? T("来了 %d 封新邮件", list.count) : model.settings.mailDetails ? T("%@ 发来新邮件", newest.from) : T("来了一封新邮件")) }
     }
 
     /// 打开面板就等于看到了

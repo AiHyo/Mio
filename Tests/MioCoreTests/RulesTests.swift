@@ -198,6 +198,14 @@ func sub(_ name: String, cycle: Cycle = .monthly, _ day: Day, leads: [Int] = [3,
         #expect(Quiet.after(at(today, 8, 30), in: shanghai) == at(today, 8, 30) && Quiet.after(at(today, 22, 59), in: shanghai) == at(today, 22, 59))
     }
 
+    @Test func 提醒时间设在夜里时_顺延到早上() {
+        let s = sub(Day(2026, 12, 25), leads: [1])
+        #expect(ReminderPlan(remindAt: 7 * 60, zone: shanghai).upcoming([s], after: at(today - 1, 12))[0].date == at(today, 8, 30))
+        #expect(ReminderPlan(remindAt: 7 * 60, quiet: false, zone: shanghai).upcoming([s], after: at(today - 1, 12))[0].date == at(today, 7))
+        // 晚上十一点半的，顺延到第二天早上：正好是扣款那天，还来得及
+        #expect(ReminderPlan(remindAt: 23 * 60 + 30, zone: shanghai).due([s], after: at(today, 23), now: at(today + 1, 8, 30)).count == 1)
+    }
+
     @Test func 换时区后仍在当地九点() {
         let s = sub(Day(2026, 12, 25), leads: [1])
         for zone in [tokyo, newYork, shanghai] {

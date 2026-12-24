@@ -43,6 +43,8 @@ public actor Mailman {
     private var task: Task<Void, Never>?
     private let monitor = NWPathMonitor()
     private var online = true
+    /// 密码不对，已经停下来了
+    private var over = false
     private let line = DispatchQueue(label: "mio.mail", qos: .utility)
 
     public init(server: Server = .gmail, account: String, password: String, shelf: Shelf, primaryOnly: Bool, onState: @escaping @Sendable (State) -> Void, onUpdate: @escaping @Sendable (Shelf, [Letter]) -> Void) {
@@ -75,7 +77,7 @@ public actor Mailman {
 
     // MARK: 排队
 
-    private func post(_ s: Signal) { if let w = waiter { waiter = nil; w.resume(returning: s) } else { queue.append(s) } }
+    private func post(_ s: Signal) { if over { return }; if let w = waiter { waiter = nil; w.resume(returning: s) } else { queue.append(s) } }
     private func take() async -> Signal { if !queue.isEmpty { return queue.removeFirst() }; return await withCheckedContinuation { waiter = $0 } }
 
     /// 到时间后往队里放一个 timeout。返回编号，只认自己那一个。
@@ -100,7 +102,7 @@ public actor Mailman {
                     report(.live)
                     try await idle()
                 }
-            } catch MailError.refused(let why) { hangUp(); report(.refused(why)); return } catch { hangUp() }
+            } catch MailError.refused(let why) { hangUp(); monitor.cancel(); over = true; queue = []; report(.refused(why)); return } catch { hangUp() }
             guard !Task.isCancelled else { return }
             report(.offline); stale = true; tries += 1
             await pause(.seconds(min(300, 1 << min(tries, 9))))
@@ -205,9 +207,9 @@ public actor Mailman {
 
     private func login() async throws {
         do { try await command("AUTHENTICATE PLAIN " + Data("\0\(account)\0\(password)".utf8).base64EncodedString()) } catch MailError.failed(let why) {
-            // 服务器忙之类的稍后再试；密码的问题再试也没用
-            if ["UNAVAILABLE", "SERVERBUG", "INUSE", "LIMIT", "THROTTLED", "OVERQUOTA"].contains(where: why.uppercased().hasPrefix) { throw MailError.failed(why) }
-            throw MailError.refused(why)
+            // 明确是账号或密码的问题，再试也没用；服务器忙、连接太多之类的稍后再试
+            if ["authenticationfailed", "authorizationfailed", "expired", "contactadmin", "credentials", "application-specific", "web browser", "webalert", "not accepted", "not enabled", "disabled"].contains(where: why.lowercased().contains) { throw MailError.refused(why) }
+            throw MailError.failed(why)
         }
     }
 
@@ -312,8 +314,8 @@ public actor Mailman {
             default: continue
             }
         }
-        // 一下来好几封时，等一等一起取
-        if arrived { let a = alarm(.milliseconds(900)); loop: while true { switch await take() { case .timeout(a.id): break loop; case .closed(e), .broken: throw MailError.closed; case .reply(let r): notice(r); default: continue } } }
+        // 一下来好几封、或者在别处批量归档时，等一等一起处理
+        if arrived || changed { let a = alarm(.milliseconds(900)); loop: while true { switch await take() { case .timeout(a.id): break loop; case .closed(e), .broken: throw MailError.closed; case .reply(let r): notice(r); default: continue } } }
         try write("DONE\r\n")
         // 唤醒后连接可能已经死了，十秒没回音就当断了
         _ = try await answer(mine, .seconds(10))

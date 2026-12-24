@@ -150,6 +150,8 @@ import Synchronization
         onChange()
     }
 
+    func openInbox() { if let account, let url = Letter.inbox(account: account), !Shelf.quiet { NSWorkspace.shared.open(url) } }
+
     /// 只给界面演示和测试用
     func preview(_ list: [Letter], state: State) { letters = list; self.state = state }
 }

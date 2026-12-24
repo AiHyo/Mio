@@ -56,7 +56,7 @@ let brands = Brands(contentsOf: URL(filePath: #filePath).deletingLastPathCompone
     @Test func 存了再读完全一样() throws {
         let store = temporary(); defer { try? FileManager.default.removeItem(at: store.folder) }
         var db = sample(3); db.subscriptions[0].handled = Day(2026, 12, 25); db.subscriptions[1].snooze = .init(due: Day(2026, 12, 25), until: Date(timeIntervalSince1970: 1_800_000_000))
-        db.settings.coat = .calico; db.settings.muted = ["a@example.com"]; db.reminded = Date(timeIntervalSince1970: 1_790_000_000)
+        db.settings.hotkey = "768-46"; db.settings.hintSeen = true; db.settings.coat = .calico; db.settings.muted = ["a@example.com"]; db.reminded = Date(timeIntervalSince1970: 1_790_000_000)
         try store.save(db, today: Day(2026, 12, 24))
         #expect(store.load().0 == db && store.load().1 == .file)
         let mode = try FileManager.default.attributesOfItem(atPath: store.file.path)[.posixPermissions] as? Int
@@ -79,6 +79,10 @@ let brands = Brands(contentsOf: URL(filePath: #filePath).deletingLastPathCompone
         let store = temporary(); defer { try? FileManager.default.removeItem(at: store.folder) }
         for n in 0..<12 { try store.save(sample(n), today: Day(2026, 12, 1) + n) }
         #expect(store.backupNames().count == Store.keptBackups && store.backupNames().last == "mio-2026-12-12.json")
+        // 导入前单独留的那份不算在内，也不会被清掉
+        try store.keepCopy(sample(5), name: "before-import-1.json"); try store.save(sample(1), today: Day(2026, 12, 20))
+        #expect(store.backupNames().count == Store.keptBackups)
+        #expect(try Store.decode(Data(contentsOf: store.folder.appending(path: "Backups/before-import-1.json"))).subscriptions.count == 5)
     }
 
     @Test func 缺了字段的旧文件也能读() throws {

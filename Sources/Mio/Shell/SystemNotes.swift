@@ -60,10 +60,10 @@ final class SystemNotes: NSObject, UNUserNotificationCenterDelegate {
         for (date, note) in list {
             let id = "due-\(Int(date.timeIntervalSince1970))", mark = ([note.title] + note.lines).joined(separator: "\n")
             want[id] = mark
-            guard given[id] != mark else { continue }
+            guard given[id] != mark, date > now else { continue }
             let c = content(note); c.categoryIdentifier = note.charges.count == 1 ? "due" : "dues"
             c.userInfo = ["items": note.charges.map { "\($0.subscription.uuidString)|\($0.charge.day.iso)" }]
-            center.add(UNNotificationRequest(identifier: id, content: c, trigger: UNTimeIntervalNotificationTrigger(timeInterval: max(1, date.timeIntervalSince(now)), repeats: false)))
+            center.add(UNNotificationRequest(identifier: id, content: c, trigger: UNCalendarNotificationTrigger(dateMatching: Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date), repeats: false)))
         }
         let gone = given.keys.filter { want[$0] == nil }
         if !gone.isEmpty { center.removePendingNotificationRequests(withIdentifiers: gone) }

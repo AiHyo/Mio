@@ -63,6 +63,8 @@ enum Rehearsal {
             case "at": model.set { $0.remindAt = Int(arg) ?? 540 }
             case "end": if let id = pick() { model.unsubscribe(id, in: model.panel) }
             case "state": print("状态 " + state())
+            case "denied": model.notesDenied = true
+            case "cursor": model.cursor = pick()
             case "lock": Rehearsal.locked = true
             case "unlock": Rehearsal.locked = false; NotificationCenter.default.post(name: .NSSystemClockDidChange, object: nil)
             case "wake": NotificationCenter.default.post(name: .NSSystemClockDidChange, object: nil)
