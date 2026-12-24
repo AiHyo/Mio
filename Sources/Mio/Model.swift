@@ -89,7 +89,8 @@ enum Tab { case subs, mail }
     var plan: ReminderPlan { ReminderPlan(remindAt: settings.remindAt, quiet: settings.quiet) }
 
     func sub(_ id: UUID) -> Subscription? { subs.first { $0.id == id } }
-    func brand(_ s: Subscription) -> Brand? { brands[s.icon] }
+    /// 没记图标的按名字认，以后图标表变大了，旧数据也能用上
+    func brand(_ s: Subscription) -> Brand? { brands[s.icon] ?? brands.match(s.name) }
 
     /// 过期没处理的排在前面，其余按下一次扣款日
     private func soonest(_ a: Subscription, _ b: Subscription) -> Bool { (order(a), a.name) < (order(b), b.name) }

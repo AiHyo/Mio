@@ -2,6 +2,7 @@
 import AppKit
 import ImageIO
 import MioCore
+import SwiftUI
 
 /// 只在开发版里有：照着指令演一遍，给截图和测试用。MIO_REHEARSE=quiet 时从标准输入一行行读指令。
 /// quiet 藏在别的窗口后面演，不抢键盘、不占菜单栏；loud 才到前面来。
@@ -54,6 +55,10 @@ enum Rehearsal {
             case "type": (NSApp.windows.lazy.compactMap { $0.firstResponder as? NSTextView }.first)?.insertText(arg, replacementRange: NSRange(location: NSNotFound, length: 0))
             case "retype": if let t = NSApp.windows.lazy.compactMap({ $0.firstResponder as? NSTextView }).first { t.selectAll(nil); t.insertText(arg, replacementRange: t.selectedRange()) }
             case "icon": if let b = status.item.button, let rep = b.bitmapImageRepForCachingDisplay(in: b.bounds) { b.cacheDisplay(in: b.bounds, to: rep); try? rep.representation(using: .png, properties: [:])?.write(to: URL(filePath: arg)) }
+            case "icons":
+                let all = model.brands.all, grid = LazyVGrid(columns: Array(repeating: GridItem(.fixed(74)), count: 18), spacing: 10) { ForEach(all, id: \.key) { b in VStack(spacing: 4) { BrandIcon(b, name: b.title, size: 46); Text(b.title).font(.system(size: 10)).lineLimit(1) } } }.padding(16).background(.white)
+                let r = ImageRenderer(content: grid); r.scale = 1.4
+                if let image = r.cgImage, let out = CGImageDestinationCreateWithURL(URL(filePath: arg) as CFURL, "public.png" as CFString, 1, nil) { CGImageDestinationAddImage(out, image, nil); CGImageDestinationFinalize(out) }
             case "where": print("图标在 \(status.frame.map { "\(Int($0.midX)) \(Int(NSScreen.screens[0].frame.maxY - $0.midY)) \(Int($0.width)) \(Int($0.height))" } ?? "没露出来")")
             case "policy": print("程序坞 \(NSApp.activationPolicy() == .regular ? "在" : "不在")")
             case "backdrop": Backdrop.show(dark: arg == "dark")

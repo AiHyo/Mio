@@ -60,17 +60,21 @@ struct AddPage: View {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 66), spacing: 2)], spacing: 2) {
                     ForEach(found, id: \.key) { b in IconCell(brand: b) { start(model.draft(name: b.title, icon: b.key)) } }
                 }
+                if query.isEmpty { Text(T("没有你要的？直接输入名字，还有 %d 个现成图标", model.brands.all.count - Self.shown)).note12().padding(.vertical, 2) }
             }
         }
         .foregroundStyle(Ink.text).onAppear { DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { focused = true } }
     }
 
     private func matches(_ line: QuickLine?) -> [Brand] {
-        guard let line else { return model.brands.all }
+        guard let line else { return Array(model.brands.all.prefix(Self.shown)) }
         if let key = line.brand, let b = model.brands[key] { return [b] }
         let q = query.trimmingCharacters(in: .whitespaces)
-        return model.brands.all.filter { $0.title.localizedCaseInsensitiveContains(q) || $0.names.contains { $0.localizedCaseInsensitiveContains(q) } }
+        return Array(model.brands.all.lazy.filter { $0.title.localizedCaseInsensitiveContains(q) || $0.names.contains { $0.localizedCaseInsensitiveContains(q) } }.prefix(Self.shown))
     }
+
+    /// 没搜索时只摆最常用的 25 个，其余的一搜就有
+    private static let shown = 25
 
     private func quick(_ line: QuickLine) -> some View {
         Button { start(model.draft(name: line.name.isEmpty ? query : line.name, from: line)) } label: {

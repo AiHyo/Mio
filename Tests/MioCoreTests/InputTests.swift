@@ -45,7 +45,16 @@ let brands = Brands(contentsOf: URL(filePath: #filePath).deletingLastPathCompone
 
     @Test func 服务名不会误认() {
         #expect(brands.match("Promotion 工具") == nil && brands.match("my Notion") != nil && brands.match("YouTube Premium")?.key == "youtube" && brands.match("我的GitHub账号")?.key == "github")
-        #expect(brands.all.count >= 20 && Set(brands.all.map(\.key)).count == brands.all.count)
+        // 名字更具体的优先
+        for (name, key) in [("YouTube Music", "youtubemusic"), ("Apple", "apple"), ("Apple Music 家庭版", "applemusic"), ("GitHub Copilot", "copilot"), ("Amazon Prime Video", "primevideo"), ("爱奇艺大会员", "iqiyi"), ("B站大会员", "bilibili"), ("Google One 2TB", "googleone"), ("淘宝88VIP", "taobao")] { #expect(brands.match(name)?.key == key, "\(name)") }
+        for name in ["健身房", "房租", "Maximum", "Boxing Club", "Rendering", ""] { #expect(brands.match(name) == nil, "\(name)") }
+    }
+
+    @Test func 图标表没有重复和坏数据() {
+        #expect(brands.all.count > 200 && Set(brands.all.map(\.key)).count == brands.all.count)
+        let names = brands.all.flatMap(\.names)
+        #expect(Set(names).count == names.count && names.allSatisfy { $0 == $0.lowercased() && !$0.isEmpty })
+        for b in brands.all { #expect(b.color.count == 7 && UInt32(b.color.dropFirst(), radix: 16) != nil && (b.manage.map { URL(string: $0)?.scheme == "https" } ?? true), "\(b.key)") }
     }
 }
 

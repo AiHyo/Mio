@@ -69,13 +69,13 @@ struct BrandIcon: View {
     init(_ brand: Brand?, name: String, size: CGFloat = 34, round: Bool = false) { self.brand = brand; self.name = name; self.size = size; self.round = round }
 
     var body: some View {
-        let base = tone, shape = RoundedRectangle(cornerRadius: round ? size / 2 : size * 0.27, style: .continuous)
+        let base = tone, ink = pale ? Color.black.opacity(0.82) : .white, shape = RoundedRectangle(cornerRadius: round ? size / 2 : size * 0.27, style: .continuous)
         ZStack {
             shape.fill(LinearGradient(colors: [base.mix(with: .white, by: 0.16), base], startPoint: .top, endPoint: .bottom))
             if let brand, let d = brand.path {
-                Path(Self.outline(brand.key, d)).applying(CGAffineTransform(scaleX: size * 0.6 / 24, y: size * 0.6 / 24)).fill(.white).frame(width: size * 0.6, height: size * 0.6)
+                Path(Self.outline(brand.key, d)).applying(CGAffineTransform(scaleX: size * 0.6 / 24, y: size * 0.6 / 24)).fill(ink).frame(width: size * 0.6, height: size * 0.6)
             } else {
-                Text(String(name.trimmingCharacters(in: .whitespaces).first ?? "?").uppercased()).font(.system(size: size * 0.48, weight: .semibold)).foregroundStyle(.white)
+                Text(String(name.trimmingCharacters(in: .whitespaces).first ?? "?").uppercased()).font(.system(size: size * 0.48, weight: .semibold)).foregroundStyle(ink)
             }
         }
         .frame(width: size, height: size)
@@ -86,6 +86,13 @@ struct BrandIcon: View {
 
     private static func outline(_ key: String, _ d: String) -> CGPath { if let p = cache[key] { return p }; let p = SVG.path(d); cache[key] = p; return p }
     static func forget() { cache = [:] }
+
+    /// 黄色、白色这样很亮的底，配深色图案才看得清
+    private var pale: Bool {
+        guard let brand, let v = UInt32(brand.color.dropFirst(), radix: 16) else { return false }
+        func lin(_ c: UInt32) -> Double { let x = Double(c & 255) / 255; return x <= 0.04045 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4) }
+        return 0.2126 * lin(v >> 16) + 0.7152 * lin(v >> 8) + 0.0722 * lin(v) > 0.488
+    }
 
     private var tone: Color {
         if let brand, let v = UInt32(brand.color.dropFirst(), radix: 16) { return Color(hex: v) }
