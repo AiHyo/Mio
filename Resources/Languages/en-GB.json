@@ -1,0 +1,16 @@
+{
+ "最小化": "Minimise",
+ "管理全部，含已退订 %d 个": "Manage all, including %d cancelled",
+ "已退订": "Cancelled",
+ "退订的会放在这里，随时能恢复": "Cancelled ones stay here, and you can bring them back any time",
+ "%@退订": "Cancelled %@",
+ "23:00 到次日 8:30": "23:00 to 8:30",
+ "橘猫": "Ginger",
+ "三花": "Tortie and white",
+ "标记为已退订": "Mark as cancelled",
+ "是，已经退订了": "Yes, it’s cancelled",
+ "已经退订 %@ 了吗？": "Have you cancelled %@?",
+ "Mio 不能替你退订，要先在官网完成。标记后不再提醒，记录会留在“已退订”里，随时能恢复。": "Mio can’t cancel it for you, so do that on their website first. Once marked, reminders stop and the record stays under “Cancelled”. You can bring it back any time.",
+ "删除后不能恢复，适合删掉加错的。如果只是不续了，用“标记为已退订”更好。": "This can’t be undone, so it’s best for entries added by mistake. If you’ve stopped paying for it, use “Mark as cancelled” instead.",
+ "搜索，或直接写“健身房 300元 每季 1月19日”": "Search, or type “Gym £30 monthly 19 Jan”"
+}

@@ -218,7 +218,7 @@ struct EditPage: View {
     private func askUnsubscribe(_ s: Subscription) {
         var choices = [Nav.Ask.Choice(title: T("是，已经退订了"), kind: .primary) { model.unsubscribe(id, in: nav) }]
         if let b = model.brand(s), let link = b.manage, let url = URL(string: link) { choices.append(.init(title: T("去 %@ 官网退订", b.title), out: true) { NSWorkspace.shared.open(url) }) }
-        choices.append(.init(title: T("还没有")) {})
+        choices.append(.init(title: T("还没退订")) {})
         Motion.run { nav.ask = .init(title: T("已经退订 %@ 了吗？", s.name), text: T("Mio 不能替你退订，要先在官网完成。标记后不再提醒，记录会留在“已退订”里，随时能恢复。"), choices: choices) }
     }
 

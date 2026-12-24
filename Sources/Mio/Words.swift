@@ -9,7 +9,8 @@ enum Lang: String, CaseIterable {
     }
 }
 
-/// 界面文字。中文原文就是键，其他语言从 Resources/Languages 读，没翻译的显示中文。
+/// 界面文字。简体中文原文就是键，其他语言从 Resources/Languages 读，没翻译的显示中文。
+/// 键后面加 “|1” 的是数量为 1 时的说法，只有英语用得到。
 enum Words {
     private(set) static var lang = Lang.zhHans
     private static var table: [String: String] = [:]
@@ -17,15 +18,21 @@ enum Words {
     /// 已经翻译好的语言
     static var ready: [Lang] { Lang.allCases.filter { $0 == .zhHans || file($0) != nil } }
 
-    /// choice 为空时跟随系统
-    static func use(_ choice: String?) {
-        lang = choice.flatMap(Lang.init) ?? system()
-        table = [:]
-        guard lang != .zhHans, let url = file(lang), let data = try? Data(contentsOf: url), let t = try? JSONDecoder().decode([String: String].self, from: data) else { return }
-        table = t
+    /// remember 为真时告诉系统一声，下次启动后存储面板、右键菜单也用这种语言
+    static func use(_ choice: String, remember: Bool = false) {
+        let pick = Lang(rawValue: choice)
+        if remember, !Shelf.staged { if let pick { UserDefaults.standard.set([pick.rawValue], forKey: "AppleLanguages") } else { UserDefaults.standard.removeObject(forKey: "AppleLanguages") } }
+        lang = pick ?? system()
+        // 英式英语只写和美式不同的
+        table = lang == .enGB ? load(.enUS).merging(load(.enGB)) { $1 } : load(lang)
     }
 
-    static func text(_ key: String) -> String { table[key] ?? key }
+    private static func load(_ l: Lang) -> [String: String] {
+        guard l != .zhHans, let url = file(l), let data = try? Data(contentsOf: url) else { return [:] }
+        return (try? JSONDecoder().decode([String: String].self, from: data)) ?? [:]
+    }
+
+    static func text(_ key: String, count: Int? = nil) -> String { (count == 1 ? table[key + "|1"] : nil) ?? table[key] ?? key }
 
     private static func file(_ l: Lang) -> URL? { Bundle.main.url(forResource: l.rawValue, withExtension: "json", subdirectory: "Languages") }
 
@@ -39,12 +46,12 @@ enum Words {
 }
 
 func T(_ key: String, _ args: any CVarArg...) -> String {
-    args.isEmpty ? Words.text(key) : String(format: Words.text(key), arguments: args)
+    args.isEmpty ? Words.text(key) : String(format: Words.text(key, count: args.lazy.compactMap { $0 as? Int }.first), arguments: args)
 }
 
 /// 日期和周期的说法
 enum Say {
-    private static var english: Bool { Words.lang == .enUS || Words.lang == .enGB }
+    static var english: Bool { Words.lang == .enUS || Words.lang == .enGB }
     private static let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
     static func relative(_ days: Int) -> String {
@@ -97,16 +104,24 @@ enum Say {
         }
     }
 
+    /// 某一刻，例如 14:05；美国习惯写 2:05 PM
     static func clock(_ date: Date) -> String {
         let m = Clock.minute(of: date, in: .current)
-        return String(format: "%d:%02d", m / 60, m % 60)
+        return Words.lang == .enUS ? clock(minute: m) : String(format: "%d:%02d", m / 60, m % 60)
     }
 
+    /// 每天的几点，中文带上午、下午
     static func clock(minute m: Int) -> String {
-        if english { return String(format: "%d:%02d %@", (m / 60 + 11) % 12 + 1, m % 60, m < 720 ? "AM" : "PM") }
-        let part = m < 360 ? "凌晨" : m < 720 ? "上午" : m < 780 ? "中午" : m < 1080 ? "下午" : "晚上"
-        return "\(T(part)) \((m / 60 + 11) % 12 + 1):\(String(format: "%02d", m % 60))"
+        let twelve = "\((m / 60 + 11) % 12 + 1):" + String(format: "%02d", m % 60)
+        switch Words.lang {
+        case .enUS: return "\(twelve) \(m < 720 ? "AM" : "PM")"
+        case .enGB, .ja: return String(format: "%d:%02d", m / 60, m % 60)
+        case .zhHans, .zhHant: return "\(m < 360 ? "凌晨" : m < 720 ? "上午" : m < 780 ? "中午" : m < 1080 ? "下午" : "晚上") \(twelve)"
+        }
     }
+
+    /// 接在名字后面的半句话，英文首字母要小写：“Claude Pro due tomorrow”
+    static func inline(_ s: String) -> String { english ? s.prefix(1).lowercased() + s.dropFirst() : s }
 
     /// 列表里邮件的时间：今天写钟点，昨天写昨天，更早写日期
     static func when(_ date: Date, today: Day) -> String {

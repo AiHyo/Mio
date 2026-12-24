@@ -64,7 +64,7 @@ struct CardView: View {
         .foregroundStyle(Ink.text)
         .scaleEffect(away && !Motion.calm ? 0.35 : 1, anchor: UnitPoint(x: stage.icon / CardMetrics.width, y: 0)).offset(y: away && !Motion.calm ? -30 : 0).opacity(away ? 0 : 1)
         .padding(.top, CardMetrics.top).padding(.horizontal, PanelMetrics.side).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .environment(model)
+        .environment(model).spoken()
     }
 
     @ViewBuilder private func buttons(_ note: Note) -> some View {

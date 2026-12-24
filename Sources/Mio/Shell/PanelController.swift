@@ -7,6 +7,11 @@ final class KeyPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
+extension NSWindow.Level {
+    /// 和系统的下拉菜单同一层。有些工具会在菜单栏下面盖一层透明窗口，比它低就点不到了
+    static let overMenuBar = NSWindow.Level.popUpMenu
+}
+
 /// 打开时才搭界面，关掉就整个拆掉，不在后台占内存
 final class PanelController: NSObject, NSWindowDelegate {
     private let model: Model
@@ -39,7 +44,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         stage.anchor = UnitPoint(x: (icon.midX - left) / PanelMetrics.width, y: 0); stage.limit = height - PanelMetrics.below
 
         let w = KeyPanel(contentRect: NSRect(x: left - side, y: top - height, width: PanelMetrics.width + side * 2, height: height), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        w.isReleasedWhenClosed = false; w.isOpaque = false; w.backgroundColor = .clear; w.hasShadow = false; w.level = .statusBar; w.isFloatingPanel = true; w.hidesOnDeactivate = false
+        w.isReleasedWhenClosed = false; w.isOpaque = false; w.backgroundColor = .clear; w.hasShadow = false; w.isFloatingPanel = true; w.level = .overMenuBar; w.hidesOnDeactivate = false
         w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]; w.animationBehavior = .none; w.title = "Mio"; w.delegate = self
         let host = NSHostingView(rootView: PanelView(model: model, stage: stage) { [weak self] in self?.openPane($0) })
         host.sizingOptions = []

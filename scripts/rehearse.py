@@ -164,7 +164,7 @@ def 编辑后自动保存():
 
 @scene
 def 退订要确认_能恢复():
-    m = Mio([sub('Netflix', '2027-01-20')], now=NOW); m.do('open', 0.7); m.press('Netflix', '标记为已退订'); assert '已经退订 Netflix 了吗' in m.text(); m.press('还没有'); same(one(m, 'Netflix').get('ended'), None, '取消后')
+    m = Mio([sub('Netflix', '2027-01-20')], now=NOW); m.do('open', 0.7); m.press('Netflix', '标记为已退订'); assert '已经退订 Netflix 了吗' in m.text(); m.press('还没退订'); same(one(m, 'Netflix').get('ended'), None, '取消后')
     m.press('标记为已退订', '是，已经退订了'); m.do(0.4); same(one(m, 'Netflix')['ended'], '2026-12-24'); assert '一年少花 $240.00' in m.text()
     m.press('撤销'); same(one(m, 'Netflix').get('ended'), None, '撤销后'); m.press('Netflix', '标记为已退订', '是，已经退订了')
     m.do('window subs', 0.9); m.press('已退订', 'Netflix'); m.do(0.4); m.press('重新启用'); same(one(m, 'Netflix').get('ended'), None, '重新启用后'); m.quit()
@@ -201,6 +201,14 @@ def 备份能导出和导入():
     m = Mio([sub('Claude', '2027-01-20'), sub('ChatGPT', '2027-01-21')], now=NOW, settings={'mailAccount': 'me@example.com'}); f = m.home + '/备份.json'
     m.do(f'export {f}'); assert 'me@example.com' not in Path(f).read_text(), '备份里不该有邮箱地址'; m.do('end Claude', f'import {f}', 0.3); same(one(m, 'Claude').get('ended'), None); same(m.saved()['settings']['mailAccount'], 'me@example.com', '邮箱连接不变')
     assert any(p.name.startswith('before-import') for p in Path(m.home, 'Backups').iterdir()), '导入前没有留一份'; Path(f).write_text('不是备份'); assert '导入失败' in ''.join(m.do(f'import {f}')); same(len(m.saved()['subscriptions']), 2); m.quit()
+
+@scene
+def 换语言马上生效():
+    m = Mio([sub('Claude', '2026-12-30'), sub('Gym', '2027-01-20')], now='2026-12-29T14:00:00', reminded='2026-12-29T05:00:00Z'); m.do('window general', 0.8); assert '登录时打开' in m.text()
+    for lang, word, title in [('en-US', 'Open at login', 'Claude due tomorrow'), ('en-GB', 'Open at login', 'Claude due tomorrow'), ('ja', 'ログイン時に開く', 'Claude 明日支払い'), ('zh-Hant', '登入時打開', 'Claude 明天扣款'), ('zh-Hans', '登录时打开', 'Claude 明天扣款')]:
+        m.do(f'lang {lang}', 0.4); assert word in m.text(), (lang, m.text()); m.do('note 1', 0.7); same(m.state()['卡片'], title, lang); m.do('fold', 0.5)
+    m.do('lang en-GB', 0.3); same(m.saved()['settings']['language'], 'en-GB'); home = m.quit()
+    m = Mio(home=home, now='2026-12-29T15:00:00'); m.do('open', 0.8); assert 'Next 30 days' in m.text() and 'Subscriptions' in m.text(), m.text(); m.quit()
 
 
 # ---- 邮箱，连的是本机的假 Gmail ----

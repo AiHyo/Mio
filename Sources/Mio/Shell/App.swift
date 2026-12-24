@@ -44,6 +44,7 @@ final class App: NSObject, NSApplicationDelegate {
         status.menu = { [weak self] in self?.menu() ?? NSMenu() }
         model.onChange = { [weak self] in self?.updateIcon() }
         model.onEdit = { [weak self] in self?.edited() }
+        model.onLanguage = { [weak self] in MainMenu.install(); self?.system.setCategories() }
         let center = NotificationCenter.default, refresh: @Sendable (Notification) -> Void = { [weak self] _ in MainActor.assumeIsolated { self?.wakeUp() } }
         for name in [Notification.Name.NSCalendarDayChanged, .NSSystemClockDidChange, .NSSystemTimeZoneDidChange] { center.addObserver(forName: name, object: nil, queue: .main, using: refresh) }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main, using: refresh)

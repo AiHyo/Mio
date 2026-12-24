@@ -158,6 +158,8 @@ struct Segments<Value: Hashable>: View {
     let options: [(Value, String)]
     let value: Value
     var badge: [Value: Int] = [:]
+    /// 两边留白少一点，给字长的语言用
+    var tight = false
     let pick: (Value) -> Void
     @Namespace private var space
 
@@ -171,7 +173,7 @@ struct Segments<Value: Hashable>: View {
                         if let n = badge[option], n > 0 { Rolling(text: "\(n)", size: 13, weight: .medium).opacity(0.6) }
                     }
                     .font(.system(size: 13, weight: .medium)).monospacedDigit().lineLimit(1).fixedSize().foregroundStyle(on ? Ink.text : Ink.second)
-                    .padding(.horizontal, 11).frame(height: 25)
+                    .padding(.horizontal, tight ? 8 : 11).frame(height: 25)
                     .background { if on { Capsule().fill(Ink.raised).shadow(color: .black.opacity(0.15), radius: 1.5, y: 1).matchedGeometryEffect(id: "thumb", in: space) } }
                     .contentShape(.capsule)
                 }
@@ -208,6 +210,7 @@ struct Chip: View {
     let title: String
     var on = false
     var glyph: Glyph?
+    var tight = false
     let act: () -> Void
     @State private var hover = false
 
@@ -215,13 +218,16 @@ struct Chip: View {
         Button(action: act) {
             HStack(spacing: 4) { if !title.isEmpty { Text(title) }; if let glyph { GlyphView(glyph: glyph, size: 11, weight: 2.2) } }
                 .font(.system(size: 13, weight: .medium)).lineLimit(1).foregroundStyle(on ? Ink.link : Ink.second)
-                .padding(.horizontal, 10).frame(height: 26).background(on ? Ink.accent.opacity(0.17) : hover ? Ink.fill2 : Ink.fill, in: .capsule).contentShape(.capsule)
+                .padding(.horizontal, tight ? 8 : 10).frame(height: 26).background(on ? Ink.accent.opacity(0.17) : hover ? Ink.fill2 : Ink.fill, in: .capsule).contentShape(.capsule)
         }
         .buttonStyle(Press(scale: 0.92)).onHover { hover = $0 }.animation(.easeOut(duration: 0.18), value: on).accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 
 extension View {
+    /// 同一个汉字，中文和日文的写法不一样，按界面语言选字形
+    func spoken() -> some View { typesettingLanguage(Locale.Language(identifier: Words.lang.rawValue)) }
+
     /// 输入框底色和选中时的蓝圈
     func inputBox(focused: Bool, wrong: Bool = false, radius: CGFloat = 9) -> some View {
         background(Ink.fill, in: .rect(cornerRadius: radius, style: .continuous))

@@ -25,6 +25,39 @@ let brands = Brands(contentsOf: URL(filePath: #filePath).deletingLastPathCompone
         #expect(read("Notion $96 / year renews on Mar 3").cycle == .yearly && read("Notion $96 / year renews on Mar 3").day == Day(2027, 3, 3))
     }
 
+    @Test func 繁体英文日文() {
+        func check(_ s: String, _ name: String, _ amount: Decimal, _ currency: String?, _ cycle: Cycle, _ day: Day?) {
+            let q = read(s)
+            #expect(q.name == name && q.amount == amount && q.currency == currency && q.cycle == cycle && q.day == day, "\(s) → \(q)")
+        }
+        check("健身房 900台幣 每季 1月19日", "健身房", 900, "TWD", .quarterly, Day(2027, 1, 19))
+        check("串流 每3個月 270臺幣 後天", "串流", 270, "TWD", .quarterly, today + 2)
+        check("Gym $30 monthly Jan 19", "Gym", 30, "USD", .monthly, Day(2027, 1, 19))
+        check("Gym £30 monthly 19 Jan", "Gym", 30, "GBP", .monthly, Day(2027, 1, 19))
+        check("Piano lessons 45 dollars every 2 weeks starting tomorrow", "Piano lessons", 45, "USD", Cycle(2, .week), today + 1)
+        check("Storage unit €120 every 6 months on the 3rd", "Storage unit", 120, "EUR", .halfYearly, Day(2027, 1, 3))
+        check("Dollar Shave Club $5 a month in 10 days", "Dollar Shave Club", 5, "USD", .monthly, today + 10)
+        check("Marvel 12", "Marvel", 12, nil, .monthly, nil)
+        check("ジム 3000円 毎月 1月19日", "ジム", 3000, "JPY", .monthly, Day(2027, 1, 19))
+        check("新聞 月額1,490円 3日後", "新聞", 1490, "JPY", .monthly, today + 3)
+        check("倉庫 ３か月ごと 9000円 明後日", "倉庫", 9000, "JPY", .quarterly, today + 2)
+        check("牛乳 2週間ごと 800円 明日", "牛乳", 800, "JPY", Cycle(2, .week), today + 1)
+    }
+
+    /// 搜索框里写的示范，用户照着打必须全部认得出
+    @Test func 示范的写法都认得() throws {
+        let key = "搜索，或直接写“健身房 300元 每季 1月19日”"
+        var samples = [key]
+        for lang in ["zh-Hant", "en-US", "en-GB", "ja"] {
+            let file = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../Resources/Languages/\(lang).json")
+            samples.append(try #require(try JSONDecoder().decode([String: String].self, from: Data(contentsOf: file))[key]))
+        }
+        for s in samples {
+            let q = read(String(s.split(whereSeparator: "“”「」".contains)[1]))
+            #expect(q.name.count < 8 && !q.name.isEmpty && q.amount != nil && q.currency != nil && q.saysCycle && q.day == Day(2027, 1, 19), "\(s) → \(q)")
+        }
+    }
+
     @Test func 分不清的日期留空() {
         #expect(read("Vultr $6 1/8").day == nil && read("Vultr $6 1/15").day == Day(2027, 1, 15) && read("Vultr $6 25/12").day == Day(2026, 12, 25))
     }

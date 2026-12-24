@@ -95,7 +95,7 @@ struct Hero: View {
             guard !model.active.isEmpty else { return (T("订阅"), T("还没有"), Text(T("记下第一个，扣款前会提醒你"))) }
             let totals = Ledger.upcoming(model.active, today: model.today), first = totals.first.map { Money.text($0.amount, $0.currency) } ?? Money.text(0, model.usualCurrency)
             guard totals.count > 1 else { return (T("未来 30 天"), first, Text(T("共 %d 个订阅", model.active.count))) }
-            let rest = totals.dropFirst().map { Money.text($0.amount, $0.currency) }.joined(separator: "、")
+            let rest = totals.dropFirst().map { Money.text($0.amount, $0.currency) }.joined(separator: T("、"))
             return (T("未来 30 天"), first, Text("\(T("另有")) \(Text(rest).font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.text))"))
         }
         let n = model.mail.unread.count

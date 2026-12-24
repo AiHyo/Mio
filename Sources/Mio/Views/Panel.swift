@@ -39,7 +39,7 @@ struct PanelView: View {
         .glassEffect(.regular, in: .rect(cornerRadius: PanelMetrics.corner, style: .continuous))
         .scaleEffect(stage.shown || Motion.calm ? 1 : 0.9, anchor: stage.anchor).offset(y: stage.shown || Motion.calm ? 0 : -10).opacity(stage.shown ? 1 : 0)
         .padding(.horizontal, PanelMetrics.side).frame(maxHeight: .infinity, alignment: .top)
-        .environment(model).environment(nav).environment(flights).environment(\.openPane, openPane)
+        .environment(model).environment(nav).environment(flights).environment(\.openPane, openPane).spoken()
     }
 
     @ViewBuilder private func content(_ page: Nav.Page) -> some View {

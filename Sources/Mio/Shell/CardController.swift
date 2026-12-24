@@ -35,7 +35,7 @@ final class CardController: NSObject {
         let left = min(max(icon.midX - w * 0.72, area.minX + 14), area.maxX - w - 14), height = CardMetrics.room
         let stage = CardStage(note: note, icon: icon.midX - left)
         let p = KeyPanel(contentRect: NSRect(x: left - side, y: top - height, width: w + side * 2, height: height), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        p.isReleasedWhenClosed = false; p.isOpaque = false; p.backgroundColor = .clear; p.hasShadow = false; p.level = .statusBar; p.isFloatingPanel = true; p.hidesOnDeactivate = false; p.becomesKeyOnlyIfNeeded = true
+        p.isReleasedWhenClosed = false; p.isOpaque = false; p.backgroundColor = .clear; p.hasShadow = false; p.isFloatingPanel = true; p.level = .overMenuBar; p.hidesOnDeactivate = false; p.becomesKeyOnlyIfNeeded = true
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]; p.animationBehavior = .none; p.title = T("Mio 通知")
         let host = FirstClickHost(rootView: CardView(model: model, stage: stage, act: { [weak self] in self?.act($0) }))
         host.sizingOptions = []; p.contentView = host
@@ -44,7 +44,7 @@ final class CardController: NSObject {
         p.orderFrontRegardless()
         status.bump()
         DispatchQueue.main.async { stage.drop() }
-        NSAccessibility.post(element: p, notification: .announcementRequested, userInfo: [.announcement: ([note.title] + note.lines).joined(separator: "，"), .priority: NSAccessibilityPriorityLevel.high.rawValue])
+        NSAccessibility.post(element: p, notification: .announcementRequested, userInfo: [.announcement: ([note.title] + note.lines).joined(separator: T("，")), .priority: NSAccessibilityPriorityLevel.high.rawValue])
         countdown()
     }
 

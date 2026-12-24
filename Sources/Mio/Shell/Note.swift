@@ -15,7 +15,7 @@ struct Note: Identifiable {
     /// on 是弹出的那一天，“明天扣款”从它算起
     init(charges list: [Reminder], model: Model, on day: Day) {
         let items = list.compactMap { r in model.sub(r.subscription).map { (r, $0) } }
-        func what(_ c: Charge) -> String { c.trialEnd ? T("%@试用到期", Say.relative(c.day - day)) : T("%@扣款", Say.relative(c.day - day)) }
+        func what(_ c: Charge) -> String { Say.inline(c.trialEnd ? T("%@试用到期", Say.relative(c.day - day)) : T("%@扣款", Say.relative(c.day - day))) }
         kind = .charges(list)
         if items.count == 1, let (r, s) = items.first {
             title = "\(s.name) \(what(r.charge))"

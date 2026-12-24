@@ -45,7 +45,7 @@ struct SubscriptionForm: View {
                 }
                 line
                 row(T("多久扣一次")) {
-                    Segments(options: [(0, T("月")), (1, T("季")), (2, T("半年")), (3, T("年")), (4, T("其他"))], value: custom ? 4 : Cycle.presets.firstIndex(of: sub.cycle) ?? 4) { i in
+                    Segments(options: [(0, T("月")), (1, T("季")), (2, T("半年")), (3, T("年")), (4, T("其他"))], value: custom ? 4 : Cycle.presets.firstIndex(of: sub.cycle) ?? 4, tight: Say.english) { i in
                         custom = i == 4
                         if i < 4 { setCycle(Cycle.presets[i]) } else { count = "\(sub.cycle.count)" }
                     }
@@ -70,7 +70,7 @@ struct SubscriptionForm: View {
 
             group {
                 row(T("提前提醒")) {
-                    Flow { ForEach([14, 7, 3, 1].filter(sub.allows), id: \.self) { d in Chip(title: T("%d 天", d), on: sub.leads.contains(d)) { toggle(d) } } }
+                    Flow { ForEach([14, 7, 3, 1].filter(sub.allows), id: \.self) { d in Chip(title: T("%d 天", d), on: sub.leads.contains(d), tight: Say.english) { toggle(d) } } }
                 }
                 Text(hint).note12().monospacedDigit().frame(maxWidth: .infinity, alignment: .leading).padding(.init(top: 0, leading: 14, bottom: 12, trailing: 14)).fixedSize(horizontal: false, vertical: true)
             }
@@ -85,7 +85,7 @@ struct SubscriptionForm: View {
                     Flow {
                         ForEach(groupNames, id: \.self) { g in Chip(title: g, on: g == sub.group) { edit({ $0.group = $0.group == g ? "" : g }, false) } }
                         if let text = newGroup {
-                            TextField(T("新分组"), text: Binding(get: { text }, set: { newGroup = String($0.prefix(12)) })).textFieldStyle(.plain).focused($focus, equals: .group)
+                            TextField(T("新分组"), text: Binding(get: { text }, set: { newGroup = Model.short($0) })).textFieldStyle(.plain).focused($focus, equals: .group)
                                 .padding(.horizontal, 10).frame(width: 92, height: 26).inputBox(focused: true, radius: 13).onSubmit(saveGroup).onExitCommand { newGroup = nil }
                         } else {
                             Chip(title: "", glyph: .plus) { newGroup = ""; focus = .group }.accessibilityLabel(T("新分组")).help(T("新分组"))
@@ -128,7 +128,7 @@ struct SubscriptionForm: View {
         guard !sub.leads.isEmpty else { return T("不会提醒，只在列表里显示") }
         let days = sub.leads.sorted(by: >).map { next.day - $0 }.filter { $0 > model.today || ($0 == model.today && Clock.minute(of: Now.date, in: .current) < model.settings.remindAt) }
         guard !days.isEmpty else { return T("提醒日已经到了，会直接出现在面板最上面") }
-        return T("会在 %@ %@ 提醒你", days.map { Say.date($0, from: model.today) }.joined(separator: "、"), Say.clock(minute: model.settings.remindAt))
+        return T("会在 %@ %@ 提醒你", days.map { Say.date($0, from: model.today) }.joined(separator: T("、")), Say.clock(minute: model.settings.remindAt))
     }
 
     private func toggle(_ d: Int) { edit({ $0.leads = ($0.leads.contains(d) ? $0.leads.filter { $0 != d } : $0.leads + [d]).sorted(by: >) }, false) }

@@ -21,8 +21,8 @@ public struct Settings: Hashable, Sendable {
     public var muted: [String] = []
     /// Gmail 地址。密码只在钥匙串里。
     public var mailAccount: String?
-    /// 没有选择时跟随系统
-    public var language: String?
+    /// 界面语言，例如 zh-Hans、en-US；“system” 是跟随系统
+    public var language = "zh-Hans"
     /// 打开面板的全局快捷键，存成“修饰键-按键”，空的表示没设
     public var hotkey: String?
     /// “系统通知没开”的提示已经看过了
@@ -48,8 +48,8 @@ extension Settings: Codable {
         remindAt = min(max(read(.remindAt, remindAt), 0), 24 * 60 - 1); quiet = read(.quiet, quiet); noteStyle = read(.noteStyle, noteStyle)
         coat = read(.coat, coat); showCat = read(.showCat, showCat); theme = read(.theme, theme); showCount = read(.showCount, showCount)
         mailDetails = read(.mailDetails, mailDetails); primaryOnly = read(.primaryOnly, primaryOnly); muted = read(.muted, muted)
-        mailAccount = try? c.decodeIfPresent(String.self, forKey: .mailAccount); language = try? c.decodeIfPresent(String.self, forKey: .language); hotkey = try? c.decodeIfPresent(String.self, forKey: .hotkey)
-        hintSeen = read(.hintSeen, hintSeen)
+        mailAccount = try? c.decodeIfPresent(String.self, forKey: .mailAccount); hotkey = try? c.decodeIfPresent(String.self, forKey: .hotkey)
+        hintSeen = read(.hintSeen, hintSeen); language = read(.language, language)
     }
 }
 

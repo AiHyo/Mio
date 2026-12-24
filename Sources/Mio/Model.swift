@@ -66,6 +66,8 @@ enum Tab { case subs, mail }
     @ObservationIgnored var onChange: () -> Void = {}
     /// 用户改了订阅或设置：重新安排提醒
     @ObservationIgnored var onEdit: () -> Void = {}
+    /// 换了语言：系统替我们保管的文字也要换
+    @ObservationIgnored var onLanguage: () -> Void = {}
 
     init(folder: URL) {
         store = Store(folder: folder)
@@ -85,6 +87,8 @@ enum Tab { case subs, mail }
     var active: [Subscription] { subs.filter { $0.ended == nil }.sorted(by: soonest) }
     var ended: [Subscription] { subs.filter { $0.ended != nil }.sorted { ($0.ended!, $0.name) > ($1.ended!, $1.name) } }
     var due: [Subscription] { active.filter { $0.status(on: today).isDue } }
+    /// 分组名别太长：汉字算两格，最多 24 格
+    static func short(_ s: String) -> String { var room = 24; return String(s.prefix { c in room -= c.isASCII ? 1 : 2; return room >= 0 }) }
     var groups: [String] { var seen: [String] = []; for s in subs where !s.group.isEmpty && !seen.contains(s.group) { seen.append(s.group) }; return seen }
     var plan: ReminderPlan { ReminderPlan(remindAt: settings.remindAt, quiet: settings.quiet) }
 
@@ -120,7 +124,7 @@ enum Tab { case subs, mail }
         var new = old; edit(&new)
         guard new != old else { return }
         db.settings = new
-        if new.language != old.language { Words.use(new.language) }
+        if new.language != old.language { Words.use(new.language, remember: true); onLanguage() }
         changed()
     }
 
@@ -246,7 +250,7 @@ enum Tab { case subs, mail }
         var new = try Store.decode(data)
         new.settings.mailAccount = db.settings.mailAccount; new.reminded = Now.date
         try store.keepCopy(db, name: "before-import-\(Int(Now.date.timeIntervalSince1970)).json")
-        db = new; Words.use(db.settings.language); changed()
+        db = new; Words.use(db.settings.language, remember: true); onLanguage(); changed()
     }
 }
 

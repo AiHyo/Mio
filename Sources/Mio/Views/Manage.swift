@@ -31,8 +31,9 @@ struct ManageView: View {
         }
         .overlay(alignment: .bottom) { if let t = nav.toast { ToastView(toast: t, nav: nav).id(t.id) } }
         .overlay { if let a = nav.ask { AskView(ask: a, nav: nav, centered: true).id(a.id).transition(.opacity) } }
+        .id(model.settings.language)
         .background(Ink.window).ignoresSafeArea()
-        .environment(model).environment(nav).environment(flights).environment(\.look, .window)
+        .environment(model).environment(nav).environment(flights).environment(\.look, .window).spoken()
         .onAppear { flights.big = CGRect(x: 24, y: 58, width: 58, height: 58); flights.visible = CGRect(x: 0, y: 84, width: 900, height: 2000) }
     }
 
@@ -153,7 +154,7 @@ private struct SubsPane: View {
         var body: some View {
             HStack(spacing: 6) {
                 if let text = title {
-                    TextField(T("分组名称"), text: Binding(get: { text }, set: { title = String($0.prefix(12)) })).textFieldStyle(.plain).body13(.medium).focused($naming).onSubmit(rename).onExitCommand { title = nil }
+                    TextField(T("分组名称"), text: Binding(get: { text }, set: { title = Model.short($0) })).textFieldStyle(.plain).body13(.medium).focused($naming).onSubmit(rename).onExitCommand { title = nil }
                         .padding(.horizontal, 10).frame(width: 120, height: 26).inputBox(focused: true, radius: 13).onChange(of: naming) { _, on in if !on { rename() } }
                 } else {
                     Text(name.isEmpty ? T("没分组") : name).body13(.semibold).accessibilityAddTraits(.isHeader)
@@ -284,7 +285,7 @@ private struct RemindPane: View {
         Sheet(title: T("提醒")) {
             Title(T("提前多久提醒"), note: T("新建订阅时的默认值"))
             Rows {
-                days("month", T("每月")); days("quarter", T("每季")); days("half", T("每半年")); days("year", T("每年")); days("trial", T("试用到期"))
+                days("month", T("月付")); days("quarter", T("季付")); days("half", T("半年付")); days("year", T("年付")); days("trial", T("试用到期"))
             }
             Title(T("时间"))
             Rows {
@@ -379,7 +380,7 @@ private struct GeneralPane: View {
         Sheet(title: T("通用")) {
             Rows {
                 Line(T("登录时打开")) { Switch(T("登录时打开"), login) { v in if let problem = service.setLogin(v) { nav.say(problem) }; login = service.login } }
-                Line(T("语言")) { Picker(title: T("语言"), options: [("", T("跟随系统"))] + Words.ready.map { ($0.rawValue, $0.title) }, value: s.language ?? "") { v in model.set { $0.language = v.isEmpty ? nil : v } } }
+                Line(T("语言")) { Picker(title: T("语言"), options: Words.ready.map { ($0.rawValue, $0.title) } + [("system", T("跟随系统"))], value: s.language) { v in model.set { $0.language = v } } }
                 Line(T("菜单栏显示")) { Segments(options: [(false, T("只有猫")), (true, T("猫和数量"))], value: s.showCount) { v in model.set { $0.showCount = v } } }
             }
             Title(T("快捷键"))
