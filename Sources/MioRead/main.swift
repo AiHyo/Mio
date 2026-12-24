@@ -10,6 +10,10 @@ if CommandLine.arguments.contains("pick") {
     app.run()
 } else {
     let data = FileHandle.standardInput.readDataToEndOfFile() as CFData
-    guard let source = CGImageSourceCreateWithData(data, nil), let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { exit(4) }
-    await Eye.answer(image)
+    guard let source = CGImageSourceCreateWithData(data, nil), let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any], let w = info[kCGImagePropertyPixelWidth] as? Double, let h = info[kCGImagePropertyPixelHeight] as? Double else { exit(4) }
+    // 特别大的先缩小，不一下子吃掉几百兆内存；四千万像素，是两块 6K 屏幕。手机拍的常常是横着存的，要转正
+    let k = min(1, (40_000_000 / (w * h)).squareRoot()), turned = (info[kCGImagePropertyOrientation] as? Int ?? 1) != 1
+    let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: max(w, h) * k]
+    guard w * h < 400_000_000, let image = k < 1 || turned ? CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) : CGImageSourceCreateImageAtIndex(source, 0, nil) else { exit(4) }
+    await Eye.answer(image, scale: min(3, max(1, (info[kCGImagePropertyDPIWidth] as? Double ?? 72) / 72 * k)))
 }

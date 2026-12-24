@@ -76,7 +76,7 @@ final class Service {
         do { data = try Data(contentsOf: url); new = try Store.decode(data) } catch Store.Problem.newer { nav.say(T("这份备份来自更新版本的 Mio，请先更新")); return } catch { nav.say(T("这不是 Mio 的备份文件")); return }
         Motion.run {
             nav.ask = .init(title: T("用备份替换现在的订阅？"), text: T("备份里有 %d 个，现在有 %d 个。替换前会先把现在的留一份。", new.subscriptions.count, model.subs.count), cat: false, choices: [.init(title: T("取消")) {}, .init(title: T("替换"), kind: .primary) { [model] in
-                do { try model.importData(data); nav.say(T("已导入 %d 个订阅", new.subscriptions.count)) } catch { nav.say(T("没有导入成功：%@", error.localizedDescription)) }
+                do { nav.closeToast(); try model.importData(data); if nav.toast == nil { nav.say(T("已导入 %d 个订阅", new.subscriptions.count)) } } catch { nav.say(T("没有导入成功：%@", error.localizedDescription)) }
             }])
         }
     }

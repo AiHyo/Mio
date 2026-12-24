@@ -26,6 +26,8 @@ struct Moment {
     /// “12 天后”“每月 15 号”，从今天推算出来的
     var counted = false
     var slash = false
+    /// “每月 31 日”里的 31
+    var monthDay: Int?
     /// “从几号到几号”里的头和尾
     var start = false, end = false
     var sure = true
@@ -131,7 +133,7 @@ enum Facts {
         for m in dm.all(in: s) { add(m.range, [coming(number(of: m.groups[2]), Int(m.groups[1]))]) { $0.yearless = true } }
         for m in later.all(in: s) { if let n = m.groups.dropFirst().compactMap({ Int($0) }).first, n < 800 { add(m.range, [today + n]) { $0.counted = true } } }
         for m in monthly.all(in: s) {
-            if let d = m.groups.dropFirst().compactMap({ Int($0) }).first, (1...31).contains(d) { let p = today.parts, this = Day.clamped(p.year, p.month, d); add(m.range, [this < today ? .clamped(p.year, p.month + 1, d) : this]) { $0.counted = true } }
+            if let d = m.groups.dropFirst().compactMap({ Int($0) }).first, (1...31).contains(d) { let p = today.parts, this = Day.clamped(p.year, p.month, d); add(m.range, [this < today ? .clamped(p.year, p.month + 1, d) : this]) { $0.counted = true; $0.monthDay = d } }
         }
         return found.sorted { $0.range.location < $1.range.location }
     }
@@ -141,8 +143,8 @@ enum Facts {
     private static let units: [(Cycle, String)] = [
         (.halfYearly, #"semi-? ?annual(?:ly)?|half-? ?year(?:ly)?|bi-?annual(?:ly)?|(?:6|six)[ -]months?|halbjahr\w*|semestr\w+|(?:6|alti) ay\w*|6 mois|6 meses|[每毎]?半年[付度]?|[6六] ?个月|6 ?[かヶケカ]月"#),
         (.quarterly, #"quarter(?:ly|s)?|(?:3|three)[ -]months?|vierteljahr\w*|quartal\w*|trimestr\w+|(?:3|uc) ay\w*|3 mois|3 meses|kwartaal|[每毎]?季度?[付费]?|包季|[3三] ?个月|3 ?[かヶケカ]月|四半期"#),
-        (.yearly, #"annual(?:ly)?|annum|(?<!new )year(?:ly)?|yr|(?:12|twelve)[ -]months?|yil(?:lik)?|jahr(?:e|es|lich\w*)?|ans?|annee|annuel\w*|ano|anual\w*|anno|annual[ei]|jaar(?:lijks)?|(?:12|on iki) ay\w*|[每毎一包按1] ?年|年[付费度额間]|年払い?|12 ?个月|十二个月|12 ?[かヶケカ]月"#),
-        (.monthly, #"month(?:ly)?|mo|mth|aylik|ay|monat(?:lich\w*)?|mois|mensuel\w*|mes|mensual\w*|mensal\w*|mese|mensile|maand(?:elijks)?|[每毎]个?月|月[付费额々]|月払い?|[包按] ?月|1 ?个月"#),
+        (.yearly, #"annual(?:ly)?|annum|(?<!new )year(?:ly)?|yr|(?:12|twelve)[ -]months?|yil(?:lik)?|jahr(?:e|es|lich\w*)?|par an|/ ?ans?|1 an|un an|chaque annee|annee|annuel\w*|ano|anual\w*|anno|annual[ei]|jaar(?:lijks)?|(?:12|on iki) ay\w*|[每毎一包按1] ?年|年[付费度额間]|年払い?|12 ?个月|十二个月|12 ?[かヶケカ]月"#),
+        (.monthly, #"month(?:ly)?|mo|mth|aylik|ay|monat(?:lich\w*)?|mois|mensuel\w*|al mes|por mes|cada mes|un mes|1 mes|/ ?mes|mensual\w*|mensal\w*|mese|mensile|maand(?:elijks)?|[每毎]个?月|月[付费额々]|月払い?|[包按] ?月|1 ?个月"#),
         (.weekly, #"week(?:ly)?|wk|hafta(?:lik)?|woche|wochentlich\w*|semaine|semana(?:l)?|settiman\w+|[每毎][周週]|周[付费]|按周"#),
     ]
     private static let spans: [(Cycle, Pattern)] = units.map { cycle, source in
@@ -163,7 +165,7 @@ enum Facts {
         for m in both.all(in: s) { list.append(Rhythm(cycle: .monthly, billing: false, range: m.range)) }
         for m in every.all(in: s) { let g = m.groups.filter { !$0.isEmpty }; if g.count >= 3, let n = Int(g[1]) ?? counts[g[1]], n > 0 { add(span(n, g[2]), m.range) } }
         for (cycle, pattern) in spans { for m in pattern.all(in: s) { add(cycle, m.range) } }
-        list.removeAll { r in both.hits(text.substring(with: r.range)) }
+        list.removeAll { r in both.hits(text.substring(with: r.range)) || passing.hits(text.substring(to: r.range.location)) }
         for i in list.indices {
             let r = list[i].range, before = text.substring(to: r.location), rest = text.substring(from: NSMaxRange(r)), own = text.substring(with: r)
             list[i].billing = paying.hits(before) || paid.hits(rest) || Self.own.hits(own) || (cjkPay.hits(before) && Fold.plain(own).count <= 3)
@@ -171,8 +173,10 @@ enum Facts {
         return list.sorted { $0.range.location < $1.range.location }
     }
     private static let both = Pattern("包年包月|包月包年|年付月付|月付年付|monthly(?:/| or | and )(?:annual(?:ly)?|yearly)|(?:annual|yearly)(?:/| or | and )monthly")
+    /// “这个月”“去年”“头一年”说的是日子，不是多久付一次
+    private static let passing = Pattern(#"(?<![a-z])(?:this|last|past|previous|current|next|first|rest of the|earlier this|diesen?|letzte[nrs]?|ce|dernier|este|bu|gecen) $"#)
     private static let paying = Pattern(#"(?<![a-z])(?:billed|bills?|paid|pay|payable|charged|invoiced|renew(?:s|ed|ing)?|facture\w*|factur\w*|cobr\w*|zahl\w*|fatturat\w*)(?: [a-z$€£\d.,]+){0,2} ?$"#)
-    private static let paid = Pattern(#"^(?: olarak)? ?(?:billing|billed|payments?|renewals?|charges?|invoic\w+|installments?|abgerechnet|zahl\w*|abrechnung|faturalandir\w*|odeme\w*|abbuchung)"#), own = Pattern(#"^(?:每?(?:半年|[月季年周])付|[月年]払い?|[包按] ?[月季年周])$"#), cjkPay = Pattern(#"(?:连续|自动续费|按)$"#)
+    private static let paid = Pattern(#"^(?: olarak)? ?(?:billing|billed(?! (?:annual|year|quarter|month|week|every|once|semi|bi))|payments?|renewals?|charges?|invoic\w+|installments?|abgerechnet|zahl\w*|abrechnung|faturalandir\w*|odeme\w*|abbuchung)"#), own = Pattern(#"^(?:每?(?:半年|[月季年周])付|[月年]払い?|[包按] ?[月季年周])$"#), cjkPay = Pattern(#"(?:连续|自动续费|按)$"#)
 
     private static func span(_ n: Int, _ unit: String) -> Cycle {
         let year = Pattern("^(?:y|jahr|an|ano|anno|年)").hits(unit), week = Pattern("^(?:w|hafta|sem|周|週)").hits(unit)

@@ -206,7 +206,10 @@ final class App: NSObject, NSApplicationDelegate {
         let new = model.settings, old = applied
         applied = new
         NSApp.appearance = new.theme.appearance
-        let taken = !hotkey.use(new.hotkey), works = scanKey.use(new.scanKey.isEmpty ? nil : new.scanKey)
+        // 先都放开再登记：两个快捷键对调的时候，不会互相占着
+        let keys = [(hotkey, new.hotkey), (scanKey, new.scanKey.isEmpty ? nil : new.scanKey)]
+        for (key, text) in keys where key.current != text { _ = key.use(nil) }
+        let taken = !hotkey.use(keys[0].1), works = scanKey.use(keys[1].1)
         model.scanner.shortcut = works && !new.scanKey.isEmpty ? Hotkey.title(new.scanKey) : ""
         if taken || !works { model.window.say(T("这个快捷键被别的应用占用了")) }
         if new.primaryOnly != old.primaryOnly { model.mail.show(primaryOnly: new.primaryOnly) }

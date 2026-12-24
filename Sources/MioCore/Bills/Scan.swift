@@ -40,6 +40,12 @@ enum Fold {
     }
 }
 
+extension Fold {
+    /// 拉丁字母的字，系统偶尔认成长得一样的俄文字母：ККВОХ 其实是 KKBOX
+    static func latin(_ s: String) -> String { s.unicodeScalars.contains { (0x400...0x4FF).contains($0.value) } ? String(s.map { twins[$0] ?? $0 }) : s }
+    private static let twins = Dictionary(uniqueKeysWithValues: zip("АВЕКМНОРСТУХаеорсухкі", "ABEKMHOPCTYXaeopcyxki"))
+}
+
 /// 一条写法。查找的都是整理过的文字
 struct Pattern: Sendable {
     struct Match { let range: NSRange; let groups: [String] }

@@ -128,7 +128,7 @@ private struct FromBill: View {
     @Environment(Nav.self) private var nav
 
     var body: some View {
-        if model.scanner.reading { ReadingCard(first: model.scanner.first, stop: model.scanner.cancel).transition(.scale(scale: 0.97).combined(with: .opacity)) } else {
+        if model.scanner.reading, model.scanner.target === nav { ReadingCard(first: model.scanner.first, stop: model.scanner.cancel).transition(.scale(scale: 0.97).combined(with: .opacity)) } else {
             HStack(spacing: 9) {
                 tile(.image, T("粘贴账单截图"), "⌘V") { model.paste(into: nav) }
                 tile(.frame, T("选账单窗口"), model.scanner.shortcut) { model.pickWindow(nav) }
@@ -235,7 +235,7 @@ struct NewPage: View {
                         guard nav.draft != nil else { return }
                         let was = nav.draft!.sub.cycle
                         change(&nav.draft!.sub); if nav.draft!.sub.cycle != was { nav.draft!.cycled = true }
-                    }, setDate: { day in Motion.run { nav.draft?.sub.setDate(day, now: Now.date); nav.draft?.dated = true } }, setCycled: { nav.draft?.cycled = true }, setPriced: { nav.draft?.priced = true }, submit: save)
+                    }, setDate: { day in Motion.run { nav.draft?.sub.setDate(day, now: Now.date); nav.draft?.dated = true } }, setCycled: { nav.draft?.cycled = $0 }, setPriced: { nav.draft?.priced = true }, submit: save)
                 }
             }
         }

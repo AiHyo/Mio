@@ -20,7 +20,7 @@ from gmail import Gmail
 
 # 项目：(预算, 单位, 说明)
 BUDGET = {
-    '安装大小': (5, 'MB'), '启动到能用': (600, '毫秒'), '启动后内存': (20, 'MB'), '用过之后的内存': (40, 'MB'), '再开关 20 次多占': (3, 'MB'), '面板开着时内存': (45, 'MB'), '管理窗口关掉后内存': (48, 'MB'),
+    '安装大小': (5, 'MB'), '启动到能用': (600, '毫秒'), '启动后内存': (14, 'MB'), '用过之后的内存': (25, 'MB'), '再开关 20 次多占': (2, 'MB'), '面板开着时内存': (36, 'MB'), '管理窗口关掉后内存': (34, 'MB'),
     '第一次点开': (200, '毫秒'), '之后点开': (100, '毫秒'), '空闲处理器': (0.01, '%'), '空闲唤醒': (0.2, '次/秒'), '面板开着不动时处理器': (1, '%'), '收一封邮件并弹卡片': (1000, '百万条指令'), '看一张账单截图': (1500, '毫秒'), '看完截图多占': (3, 'MB'),
 }
 
@@ -96,7 +96,8 @@ def main():
         for i in range(20): times.append(clock('clock panel')); m.do(0.35, *(['tab mail', 0.2] if i % 2 else []), 'close', 0.3)
         m.do(1.6); got['之后点开'] = sorted(times)[len(times) // 2]; got['再开关 20 次多占'] = usage(pid)['mem'] - first
 
-        first = usage(pid)['mem']; m.do(f'copy image {bill}', 'open add', 0.8); t = time.time(); m.do('paste'); m.until('填好', lambda s: s['草稿'], 20); got['看一张账单截图'] = (time.time() - t) * 1000
+        # 先手动打开一次“新建订阅”页：第一次用哪一页都要多占一点，不算在看截图头上
+        m.do('open add', 0.8, 'new 甲', 0.8); m.press('返回', '返回'); m.do('close', 1.6); first = usage(pid)['mem']; m.do(f'copy image {bill}', 'open add', 0.8); t = time.time(); m.do('paste'); m.until('填好', lambda s: s['草稿'], 20); got['看一张账单截图'] = (time.time() - t) * 1000
         m.do(0.6); m.press('返回', '返回'); m.do('close', 1.6); got['看完截图多占'] = usage(pid)['mem'] - first; assert subprocess.run(['pgrep', '-P', str(pid)], capture_output=True).returncode, '认账单的小进程没有退出'
 
         a = usage(pid); g.put('Chase <bank@example.com>', '账单', '1 月 18 日还款'); m.do(2.6, 'fold', 1.2); b = usage(pid); got['收一封邮件并弹卡片'] = b['work'] - a['work']  # 不用处理器时间：跑在快核还是慢核上能差一倍，指令数不变

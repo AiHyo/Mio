@@ -4,7 +4,7 @@
     scripts/build.sh debug && scripts/rehearse.py          全部
     scripts/rehearse.py 准点 夜里                           只跑名字里有这些字的
 """
-import calendar, json, os, shutil, subprocess, sys, tempfile, time
+import calendar, json, os, plistlib, shutil, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -31,7 +31,8 @@ class Mio:
         if home is None:
             Path(self.home, 'mio.json').write_text(json.dumps({'subscriptions': list(subs), 'settings': {'theme': 'light', **(settings or {})}}))
         if reader is not None: Path(self.home, 'reader.json').write_text(json.dumps(reader))
-        env = {**os.environ, **({'MIO_READER': str(ROOT / 'scripts/reader.py')} if reader is not None else {}), 'MIO_HOME': self.home, 'MIO_REHEARSE': mode, 'TZ': zone, **({'MIO_NOW': now} if now else {}), **({'MIO_MAIL': str(gmail.port), 'MIO_PASS': gmail.password} if gmail else {}), **({'MIO_LOCKED': '1'} if locked else {}), **({'MIO_NOTES': '1' if notes == 'slow' else '0.02'} if notes else {})}
+        # 从终端直接开的，系统不会带上 Info.plist 里写的环境，这里补上，和平时双击打开的一样
+        env = {**os.environ, **plistlib.loads((Path(APP).parent.parent / 'Info.plist').read_bytes()).get('LSEnvironment', {}), **({'MIO_READER': str(ROOT / 'scripts/reader.py')} if reader is not None else {}), 'MIO_HOME': self.home, 'MIO_REHEARSE': mode, 'TZ': zone, **({'MIO_NOW': now} if now else {}), **({'MIO_MAIL': str(gmail.port), 'MIO_PASS': gmail.password} if gmail else {}), **({'MIO_LOCKED': '1'} if locked else {}), **({'MIO_NOTES': '1' if notes == 'slow' else '0.02'} if notes else {})}
         self.p = subprocess.Popen([APP], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
         time.sleep(wait)
 
@@ -365,11 +366,20 @@ def 不再扣款的先问_看不出来的说清楚():
 
 @scene
 def 小进程不回话就换一个再来():
-    # 等待时间按十分之一算：平常 8 秒，最后一次 150 秒
+    # 等待时间按十分之一算：先等 8 秒，再等 20 秒，最后一次 150 秒
     m = Mio(now=NOW, reader=[[bill('甲')], {'hang': True}, {'hang': True}, [bill('乙')], {'code': 9}, {'after': 1.8, 'bills': [bill('丙')]}]); m.do('open add', 0.7, 'copy image', 'paste'); m.until('第一次', at('add', 'new')); same(m.state()['草稿'], '甲 20 '); m.press('返回')
     m.do('paste'); m.until('第三个回话了', at('add', 'new')); same(m.state()['草稿'], '乙 20 '); same(len(called(m)), 4); same(m.state()['头一次'], False); m.press('返回')
     # 出过一次错，下一次就当没准备过：等久一点，并且说明
     m.do('paste'); m.until('没看成', lambda s: s['提示']); m.do('paste', 1.6); same(m.state()['头一次'], True); assert '第一次用要准备半分钟左右' in m.text(); m.until('还是填好了', at('add', 'new')); same(m.state()['草稿'], '丙 20 '); m.quit()
+
+@scene
+def 选了哪个金额_周期就跟着哪个():
+    both = {**bill('Notion'), 'amount': None, 'cycle': None, 'amounts': [{'amount': 8, 'currency': 'USD', 'cycle': {'count': 1, 'unit': 'month'}}, {'amount': 96, 'currency': 'USD', 'cycle': {'count': 1, 'unit': 'year'}}]}
+    half = {**both, 'amounts': [both['amounts'][0], {'amount': 96, 'currency': 'USD'}]}
+    m = Mio(now=NOW, reader=[[both], [half]]); m.do('open add', 0.7, 'copy image', 'paste'); m.until('认出来', at('add', 'new')); m.do(0.4); assert '还差金额、扣款周期' in m.text(), m.text()
+    m.press('$8.00 每月'); m.do(0.3); assert '一年约 $96.00' in m.text(); m.press('$96.00 每年'); m.do(0.3); t = m.text(); assert '一年约 $96.00' in t and '按截图填好了' in t, t; m.press('返回'); m.do(0.4)
+    # 另一个没写是多久一次：先点了每月的，再换成它，周期要重新选
+    m.do('paste'); m.until('认出来', at('add', 'new')); m.do(0.4); m.press('$8.00 每月'); m.do(0.3); assert '按截图填好了' in m.text(); m.press('$96.00'); m.do(0.3); assert '还差扣款周期' in m.text(), m.text(); m.quit()
 
 @scene
 def 看到一半走开_回来接着填():
@@ -383,6 +393,8 @@ def 看账单时取消或退回去_就不要了():
     slow = {'after': 1, 'bills': [bill('甲')]}
     m = Mio(now=NOW, reader=[slow]); m.do('open add', 0.7, 'copy image', 'paste', 0.4); m.press('取消'); same(m.state()['在看'], False); m.do(1); same(m.state()['停在'], ['add'], '取消')
     m.do('paste', 0.3); m.press('返回'); m.do(1.4); s = m.state(); same((s['停在'], s['草稿']), ([], ''), '退回去')
+    m.do('open add', 0.4, 'paste', 0.3); m.press('返回'); m.do('close', 1.4, 'open', 0.6); s = m.state(); same((s['停在'], s['草稿']), ([], ''), '退回去再收起，下次打开也不出现')
+    m.do('open add', 0.4, 'paste', 0.3); m.press('返回'); m.do('open add', 1.4); same(m.state()['停在'], ['add'], '退回去又进来，旧的不算数'); m.press('返回')
     # 等着的时候自己挑了一个，不会被截图的结果顶掉
     m.do('open add', 0.4, 'paste', 0.3, 'new 自己填的', 1.4); s = m.state(); same((s['停在'], s['草稿']), (['add', 'new'], '自己填的 0 ')); m.quit()
 
@@ -390,6 +402,21 @@ def 看账单时取消或退回去_就不要了():
 def 手填到一半又去截图_两份都在():
     m = Mio(now=NOW, reader=[{}, [bill('截图的')]]); m.do('open', 0.7, 'new 手填的', 0.4, 'scan'); same(m.state()['面板'], False, '给要选的窗口让开'); m.until('选好就亮出来', lambda s: s['面板']); m.until('填好', at('add', 'new')); same(m.state()['草稿'], '截图的 20 '); same(called(m), ['pick', '2026-12-24'])
     time.sleep(0.4); m.press('添加'); m.do(0.4, 'close', 0.6, 'open', 0.7); s = m.state(); same((s['停在'], s['草稿']), (['new'], '手填的 0 ')); m.quit()
+
+@scene
+def 收着时看完两张_一张都不丢():
+    slow = lambda n: {'after': 0.6, 'bills': [bill(n)]}
+    m = Mio(now=NOW, reader=[slow('甲'), slow('乙')]); m.do('open add', 0.7, 'copy image', 'paste', 0.2, 'close'); m.until('甲看完', lambda s: not s['在看']); m.do('open', 0.6, 'close', 0.5, 'open add', 0.5); same(m.state()['草稿'], '甲 20 ')
+    m.press('返回'); m.do('paste', 0.2, 'close'); m.until('乙看完', lambda s: not s['在看']); m.do('open', 0.6); same(m.state()['草稿'], '乙 20 '); m.quit()
+
+@scene
+def 写到一半去选窗口_写的还在():
+    m = Mio(now=NOW, reader=[{}, [bill('截图的')]]); m.do('open add', 0.7, 'type Claude 20', 0.4, 'scan'); m.until('填好', at('add', 'new')); same(m.state()['草稿'], '截图的 20 '); time.sleep(0.4); m.press('添加'); m.do(0.5, 'close', 0.6, 'open', 0.7)
+    same(m.state()['停在'], ['add']); assert 'Claude' in m.text() and '20' in m.text(), m.text(); m.quit()
+
+@scene
+def 一连粘贴两次_只看后一张():
+    m = Mio(now=NOW, reader=[{'after': 0.3, 'bills': [bill('甲')]}, [bill('乙')]]); m.do('open add', 0.7, 'copy image', 'paste', 'paste'); m.until('填好', at('add', 'new')); time.sleep(0.5); assert len(called(m)) <= 2; s = m.state(); same(s['停在'], ['add', 'new']); assert s['草稿'].split()[0] in ('甲', '乙'); m.quit()
 
 @scene
 def 选窗口时点了取消_什么都不发生():
@@ -436,7 +463,10 @@ def 从没问过的_点了打开才去问():
 def 更新后先说明再读密码():
     g = Gmail(); g.put('Chase <bank@example.com>', '账单'); m = Mio([], settings={'mailAccount': 'cat@example.com'}, gmail=g, locked=True)
     s = m.until('先说明', lambda s: s['问'] == 'Mio 更新好了'); same(s['邮箱'], 'locked', '还没去读')
-    m.press('以后再说'); same(m.state()['邮箱'], 'locked'); assert '始终允许' in m.text(); m.press('继续'); m.until('连上', lambda s: s['邮箱'] == 'live' and s['未读'] == 1, 8); m.quit()
+    m.press('以后再说'); same(m.state()['邮箱'], 'locked'); assert '始终允许' in m.text(); m.press('继续'); m.until('连上', lambda s: s['邮箱'] == 'live' and s['未读'] == 1, 8)
+    # 还没让读密码的时候标了已读，连上以后要补给 Gmail，不能变回未读
+    m.do('close', 1.5); home = m.home; m.quit(); g.put('Notion <n@example.com>', '周报'); m = Mio(home=home, gmail=g, locked=True); m.until('先说明', lambda s: s['问'] == 'Mio 更新好了'); m.press('以后再说'); same(m.state()['未读'], 1)
+    m.press('全部已读'); same(m.state()['未读'], 0); m.press('继续'); m.until('连上', lambda s: s['邮箱'] == 'live' and s['未读'] == 1, 8); time.sleep(0.5); same([l.seen for l in g.letters], [True, False], '第一封补标了已读，新来的那封还没读'); m.quit()
 
 @scene
 def 弹过通知后图标还在原位():

@@ -37,7 +37,8 @@ public enum Money {
 
     /// 用户手打的金额。看不懂就返回 nil，不猜。
     public static func parse(_ text: String) -> Decimal? {
-        let half = text.applyingTransform(.fullwidthToHalfwidth, reverse: false) ?? text
+        // 全角的数字和标点换成半角。不用系统的转换：它一用就常驻一张 0.7 MB 的表
+        let half = String(String.UnicodeScalarView(text.unicodeScalars.map { (0xFF01...0xFF5E).contains($0.value) ? Unicode.Scalar($0.value - 0xFEE0)! : $0.value == 0x3000 ? " " : $0 }))
         let clean = half.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: "")
         let parts = clean.split(separator: ".", omittingEmptySubsequences: false)
         guard (1...2).contains(parts.count), !parts[0].isEmpty, parts[0].count <= 12, parts.allSatisfy({ $0.allSatisfy(\.isASCIIDigit) }), parts.count == 1 || parts[1].count <= 2,

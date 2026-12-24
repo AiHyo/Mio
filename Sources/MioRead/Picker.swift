@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 /// 系统自带的“选窗口”界面。用户亲手选了，macOS 才把那个窗口的画面交过来，不需要“屏幕录制”权限
 final class Picker: NSObject {
     static let shared = Picker()
-    private var stream: SCStream?, done = false
+    private var stream: SCStream?, done = false, scale = 1.0
 
     func open() {
         let picker = SCContentSharingPicker.shared; picker.add(self)
@@ -18,7 +18,7 @@ final class Picker: NSObject {
     private func take(_ filter: SCContentFilter) {
         guard !done else { return }
         done = true
-        let c = SCStreamConfiguration(), k = Double(filter.pointPixelScale)
+        let c = SCStreamConfiguration(), k = Double(filter.pointPixelScale); scale = k
         c.width = Int(filter.contentRect.width * k); c.height = Int(filter.contentRect.height * k); c.showsCursor = false
         SCScreenshotManager.captureImage(contentFilter: filter, configuration: c) { image, _ in
             DispatchQueue.main.async { if let image { self.got(image) } else { self.grab(filter, c) } }
@@ -37,7 +37,7 @@ final class Picker: NSObject {
         stream = nil; SCContentSharingPicker.shared.isActive = false
         let data = NSMutableData()
         guard let to = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil) else { exit(6) }
-        CGImageDestinationAddImage(to, image, nil)
+        CGImageDestinationAddImage(to, image, [kCGImagePropertyDPIWidth: 72 * scale, kCGImagePropertyDPIHeight: 72 * scale] as CFDictionary)
         guard CGImageDestinationFinalize(to) else { exit(6) }
         FileHandle.standardOutput.write(data as Data); exit(0)
     }

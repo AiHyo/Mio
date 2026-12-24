@@ -19,14 +19,17 @@ struct Page {
     let today: Day, brands: Brands
     private(set) var cells: [Cell]
     let line: Double
+    /// 这一页上只写了 ¥、$、元的，当作哪种货币。没有把握的不在里面
+    private(set) var marks: [String: String] = [:]
     private let close: [(box: Box, numbers: [Substring])]
 
     init(_ scan: Scan, today: Day, brands: Brands) {
         self.today = today; self.brands = brands
         close = scan.close.map { (Box(x: $0.x, y: $0.y, w: $0.w, h: $0.h), Self.numbers(Fold.plain($0.text))) }
-        cells = Self.unwrap(Self.merge(scan)).map { box, texts in
+        cells = Self.unwrap(Self.merge(Self.sharpen(scan))).map { box, texts in
             // 有中日文的一行只听中文那一遍，拉丁那一遍会把汉字编成别的数；没有的反过来，中文那一遍常把英文拼错。另一遍都只用来核对数字
-            let han = Self.cjk(texts[0]), raw = han || texts[1].isEmpty ? texts[0] : texts[1], other = han || texts[1].isEmpty ? texts[1] : texts[0]
+            let han = Self.cjk(texts[0]), text = han || texts[1].isEmpty ? texts[0] : texts[1], other = han || texts[1].isEmpty ? texts[1] : texts[0]
+            let raw = text.hasPrefix("Cloud+") ? "i" + text : Fold.latin(text)  // 细细的 i 常常漏掉，只有 iCloud+ 会写成这样
             let main = Reading(Fold.plain(raw), today: today), check = Fold.plain(other)
             let reads = han || check.isEmpty || check == main.text ? [main] : [main, Reading(check, today: today)]
             return Cell(box: box, raw: raw, reads: reads, numbers: check.isEmpty ? nil : Self.numbers(check), pitch: reads.contains { Self.pitch.hits($0.text) })
@@ -36,12 +39,23 @@ struct Page {
         for i in cells.indices { gather(i) }
         orderSlashes()
         suggest()
+        marks = guess()
         for i in cells.indices { weigh(i) }
         for i in cells.indices { lend(i) }
         for i in cells.indices { tie(i) }
     }
 
     // MARK: 合成一格一格
+
+    /// 放大再看的那一眼更清楚：数字和原来一样的，字就听它的
+    private static func sharpen(_ scan: Scan) -> Scan {
+        var scan = scan
+        for c in scan.close {
+            let b = Box(x: c.x, y: c.y, w: c.w, h: c.h), own = numbers(Fold.plain(c.text))
+            if let k = scan.han.firstIndex(where: { let o = Box(x: $0.x, y: $0.y, w: $0.w, h: $0.h); return o.rowOverlap(b) > 0.6 && min(o.right, b.right) - max(o.x, b.x) > max(o.w, b.w) * 0.8 && numbers(Fold.plain($0.text)) == own }) { scan.han[k].text = c.text }
+        }
+        return scan
+    }
 
     private static func merge(_ scan: Scan) -> [(Box, [String])] {
         struct Group { var box: Box, scraps: [[Scrap]] }
@@ -144,13 +158,26 @@ struct Page {
             monthFirst = first
         } } }
         if monthFirst == nil {
-            // 以前的扣款日都该在今天之前，而且通常和下一次是同一号
-            let ok = [0, 1].filter { k in let d = loose.map { $0.days[k] }, past = d.filter { $0 <= today }, next = d.filter { $0 > today }; return !past.isEmpty && !next.isEmpty && next.allSatisfy { n in past.contains { $0.parts.day == n.parts.day } } }
+            // 写明了是上次扣款的都该在今天之前，写明了是下次的都在今天之后，而且是同一号
+            var past: [[Day]] = [], next: [[Day]] = []
+            for i in cells.indices { for r in cells[i].reads { for m in r.moments where m.slash && m.days.count == 2 {
+                let role = r.role(m.range) ?? tag(i, money: false).flatMap(label)
+                if role == .past { past.append(m.days) } else if role?.ahead == true { next.append(m.days) }
+            } } }
+            let ok = [0, 1].filter { k in !past.isEmpty && !next.isEmpty && past.allSatisfy { $0[k] <= today } && next.allSatisfy { n in n[k] > today && past.contains { $0[k].parts.day == n[k].parts.day } } }
             if ok.count == 1 { monthFirst = ok[0] == 0 }
+        }
+        // 法语、德语这些页面都是日在前。西班牙语例外：美国的西班牙语页面跟着美国写
+        if monthFirst == nil {
+            let texts = cells.flatMap(\.reads).map(\.text), local = texts.filter { Self.european.hits($0) }.count, spanish = texts.filter { Self.spanish.hits($0) }.count
+            if local + spanish > 2, local + spanish > texts.filter({ Self.english.hits($0) }).count * 2, spanish == 0 || !cells.contains(where: { $0.raw.contains("$") || $0.raw.contains("USD") }) { monthFirst = false }
         }
         guard let monthFirst else { return }
         for i in cells.indices { for k in cells[i].days.indices where cells[i].days[k].value.slash && cells[i].days[k].value.days.count == 2 { cells[i].days[k].value.days = [cells[i].days[k].value.days[monthFirst ? 0 : 1]] } }
     }
+
+    private static let european = Pattern(#"(?<![a-z])(?:abonnements?|prelevements?|prochain[a-z]*|votre|vos|mes|mon|facturation|paiements?|souscription|nachste[a-z]*|zahlung[a-z]*|rechnung[a-z]*|kundigen|ihr[a-z]*|verlanger[a-z]*|konto|abbonament[oi]|pagament[oi]|prossim[oa]|rinnov[a-z]+|assinaturas?|pagamentos?|cobranca|proxima|renovacao|betaling[a-z]*|volgende|abonelik[a-z]*|odeme[a-z]*|yenile[a-z]*|sonraki)(?![a-z])"#)
+    private static let spanish = Pattern(#"(?<![a-z])(?:suscripcion(?:es)?|pagos?|proximo|renovacion|factura[a-z]*|tu|cuenta|cobro|cancelar)(?![a-z])"#), english = Pattern(#"(?<![a-z])(?:your|next|billing|payments?|subscriptions?|renews?|invoices?|account|cancel|due)(?![a-z])"#)
 
     // MARK: 旁边的标签
 
@@ -163,7 +190,7 @@ struct Page {
         guard cells[i].plain, cells[i].raw.count <= 60, let w = cells[i].reads.lazy.compactMap(\.label).first else { return nil }
         return w.good || brief(i) ? w : nil
     }
-    private func brief(_ i: Int) -> Bool { let s = cells[i].raw; return s.count <= (s.unicodeScalars.contains { $0.value > 0x2E7F } ? 14 : 30) && s.last != "." && s.last != "。" }
+    func brief(_ i: Int) -> Bool { let s = cells[i].raw; return s.count <= (s.unicodeScalars.contains { $0.value > 0x2E7F } ? 14 : 30) && s.last != "." && s.last != "。" }
 
     /// 同一行左边最近的那格
     func left(_ i: Int) -> Int? {
@@ -181,6 +208,7 @@ struct Page {
     }
     func gap(_ upper: Int, _ lower: Int) -> Double { cells[lower].box.y - cells[upper].box.bottom }
 
+    static let clock = Pattern(#"^\d{1,2}:\d{2}"#)
     /// 管着这一格的标签在哪一格：左边、正上方、表头，都没有再看正下方
     private func tag(_ i: Int, money: Bool) -> Int? {
         if let l = left(i), label(l) != nil { return l }
@@ -190,6 +218,8 @@ struct Page {
         while let up = above(at), gap(up, at) < line * (steps == 0 && !roomy(up) ? 2.2 : 4), steps < 60 {
             // 一行一行“标签 —— 值”往下排的，上面那个值有自己的标签。自己的标签不认识，也不能借上面的
             if left(i) != nil, let own = left(up), label(own) != nil, !cells[up].plain || !cells[up].beats.isEmpty || cells[up].raw.contains(where: \.isNumber) { break }
+            // 日期下面另起一行写着几点几分的，跳过去
+            if !money, cells[up].reads.contains(where: { Self.clock.hits($0.text) }) { at = up; steps += 1; continue }
             // 一列里都是金额的，往上找表头；“下次付款”下面金额、日期叠着写的，隔着一个也认
             if money ? !cells[up].prices.isEmpty : !cells[up].days.isEmpty { at = up; steps += 1; continue }
             if !cells[up].plain, gap(up, at) < line * 1.3, let top = above(up), gap(top, up) < line * 1.6, label(top)?.good == true { return top }
@@ -213,7 +243,7 @@ struct Page {
             }
         }
     }
-    private static let others = Pattern(#"(?<![a-z])(?:(?:explore |see |compare |view |all )?other plans|more plans|available plans|change (?:your )?plan|upgrade options|you (?:may|might) also like|recommended|diger planlar|weitere (?:tarife|plane)|andere tarife|autres (?:offres|formules)|otros planes|altri piani)(?![a-z])|"# + Fold.plain("其他套餐|更多套餐|更多方案|其他方案|推荐套餐|升级套餐|为你推荐|猜你喜欢|アップグレードの候補|他のプラン|その他のプラン|おすすめ"))
+    private static let others = Pattern(#"(?<![a-z])(?:(?:explore |see |compare |view |all )?other plans|more plans|available plans|change (?:your )?plan|upgrade options|you (?:may|might) also like|recommended|diger planlar|weitere (?:tarife|plane)|andere tarife|autres (?:offres|formules)|otros planes|altri piani|(?:want|need) (?:to |more |an? )(?!cancel|stop|pause|leave|change|update|pay|end)[^?]{1,40}\?)(?![a-z])|"# + Fold.plain("(?:想|需要)(?!.{0,6}(?:取消|退订|解约|暂停|停止|帮助|发票|客服|联系|修改|更换))[^?。]{1,16}[?]$|其他套餐|更多套餐|更多方案|其他方案|推荐套餐|升级套餐|为你推荐|猜你喜欢|アップグレードの候補|他のプラン|その他のプラン|おすすめ"))
 
     // MARK: 是什么、有多可靠
 
@@ -228,6 +258,8 @@ struct Page {
             // “第一笔 1 月 21 日扣”：还没到的第一笔，就是下一笔
             if role == .once, coming { role = .next }
             if spots.contains(where: { reads[$0.read].began($0.range) }) { role = .past }
+            // 银行卡的有效期、推荐的别的套餐，都不是这个订阅的日子
+            if (role == .expiry || role == .due) && plastic(i) || cells[i].pitch { role = .aside }
             // 一段账期：已经开始的，头不算；还没开始的，到开头那天才扣，尾也不算
             if m.start { role = coming ? .expiry : .past }
             if m.end, k > 0, cells[i].days[k - 1].value.start, cells[i].days[k - 1].value.days.contains(where: { $0 > today }) { role = .past }
@@ -247,6 +279,15 @@ struct Page {
             cells[i].prices[k].weight = p.amount == 0 || p.minus || p.other || cells[i].pitch ? 0 : weight(role, cycled: p.cycle != nil, past: past)
         }
     }
+
+    /// 说的是银行卡：自己这格写着卡号，或者旁边、上面那格写着
+    private func plastic(_ i: Int) -> Bool {
+        if cells[i].reads.contains(where: { Self.bankcard.hits($0.text) }) { return !cells[i].reads.contains { Self.about.hits($0.text) } }
+        guard !cells[i].reads.contains(where: { Self.about.hits($0.text) }) else { return false }
+        return ([left(i)] + [above(i).flatMap { gap($0, i) < line * 1.2 ? $0 : nil }]).compactMap(\.self).contains { c in cells[c].raw.count < 60 && cells[c].plain && cells[c].reads.contains { Self.bankcard.hits($0.text) && !Self.about.hits($0.text) } }
+    }
+    private static let bankcard = Pattern(#"(?<![a-z])(?:visa|master ?card|amex|american express|unionpay|union pay|jcb|discover|maestro|(?:credit|debit|bank) card|card (?:ending|number|expir[a-z]*|details|on file)|ending in|kredi karti[a-z]*|banka karti[a-z]*|kreditkarte|carte (?:bancaire|bleue|de credit)|tarjeta(?: de (?:credito|debito))?|cartao de credito|carta di credito)(?![a-z])|[•*·.]{2,} ?\d{4}(?!\d)|"# + Fold.plain("银行卡|信用卡|储蓄卡|借记卡|尾号|卡号|カード番号|クレジットカード|カード有効期限"))
+    private static let about = Pattern(#"(?<![a-z])(?:subscriptions?|plan|membership|service|domain|licen[cs]e|trial|renew[a-z]*|access|abonelik|uyelik|abo|abonnement|suscripcion|assinatura|abbonamento)(?![a-z])|"# + Fold.plain("订阅|会员|套餐|服务|域名|试用|续费|サブスク|会員|プラン"))
 
     /// 同一行里，金额写明了是续费的，旁边那个将来的日子就是续费日
     private mutating func lend(_ i: Int) {
@@ -297,6 +338,9 @@ struct Page {
         guard cells[i].prices.count == 1, cells[i].days.isEmpty else { return nil }
         let b = cells[i].box, next = row(i).filter { cells[$0].box.x >= b.right - line * 0.3 && cells[$0].box.x - b.right < max(line, b.h) }.min { cells[$0].box.x < cells[$1].box.x }
         for c in [next, below(i).flatMap { gap(i, $0) < line * 0.9 ? $0 : nil }].compactMap(\.self) { for r in cells[c].reads { if let u = Facts.unit(after: r.text) { return u } } }
-        return nil
+        // 大字的价格后面，小字的“/ 月”常被认成“1月”“I月”
+        guard let n = next, cells[n].box.h < b.h * 0.85, let m = Self.smudged.first(in: cells[n].reads[0].text) else { return nil }
+        return Facts.unit(after: "/" + m.groups[1])
     }
+    private static let smudged = Pattern(#"^[1il|7ノ丿] ?(月|年|季|周|mo|month|yr|year)$"#)
 }

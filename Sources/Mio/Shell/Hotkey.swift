@@ -7,7 +7,7 @@ final class Hotkey {
     private let id: UInt32
     private var ref: EventHotKeyRef?
     private var handler: EventHandlerRef?
-    private var current: String?
+    private(set) var current: String?
     var onPress: () -> Void = {}
 
     init(id: UInt32) { self.id = id }
@@ -18,7 +18,11 @@ final class Hotkey {
         return mods & (controlKey | optionKey | cmdKey) == 0 ? nil : "\(mods)-\(code)"
     }
 
-    private static func split(_ text: String) -> (mods: UInt32, code: UInt32)? { let p = text.split(separator: "-").compactMap { UInt32($0) }; return p.count == 2 ? (p[0], p[1]) : nil }
+    /// 备份文件里写什么都有可能，不像快捷键的一律当没有
+    private static func split(_ text: String) -> (mods: UInt32, code: UInt32)? {
+        let p = text.split(separator: "-").compactMap { UInt32($0) }, all = UInt32(controlKey | optionKey | shiftKey | cmdKey)
+        return p.count == 2 && p[0] & ~all == 0 && p[0] & ~UInt32(shiftKey) != 0 && p[1] < 128 ? (p[0], p[1]) : nil
+    }
 
     static func title(_ text: String) -> String {
         guard let (mods, code) = split(text) else { return "" }

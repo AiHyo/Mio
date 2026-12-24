@@ -17,7 +17,7 @@ struct SubscriptionForm: View {
     /// 第二个参数为真时表示正在打字，稍等一下再存
     let edit: ((inout Subscription) -> Void, Bool) -> Void
     let setDate: (Day) -> Void
-    var setCycled: () -> Void = {}
+    var setCycled: (Bool) -> Void = { _ in }
     var setPriced: () -> Void = {}
     var submit: () -> Void = {}
 
@@ -52,12 +52,12 @@ struct SubscriptionForm: View {
                         .padding(.horizontal, 10).frame(width: 92, height: 29).inputBox(focused: focus == .amount, wrong: amountWrong).accessibilityLabel(T("金额")).onSubmit(done)
                 }
                 if let b = bill, !b.amounts.isEmpty {
-                    choose(b.amounts.count > 1 ? T("页面上有几个金额，是哪个？") : T("是这个吗？")) { ForEach(b.amounts, id: \.self) { o in let code = o.currency ?? sub.currency; Chip(title: Model.price(o.amount, o.currency), on: sub.amount == o.amount && sub.currency == code) { Motion.run { edit({ $0.amount = o.amount; $0.currency = code }, false); if o.currency != nil { setPriced() } }; amount = o.currency == nil ? typed(o.amount) : Money.plainText(o.amount, code) } } }
+                    choose(b.amounts.count > 1 ? T("页面上有几个金额，是哪个？") : T("是这个吗？")) { ForEach(b.amounts, id: \.self) { o in Chip(title: Model.price(o.amount, o.currency) + (o.cycle.map { " " + Say.every($0) } ?? ""), on: sub.amount == o.amount && sub.currency == o.currency ?? sub.currency) { take(o, of: b.amounts) } } }
                 }
                 line
                 row(T("多久扣一次")) {
                     Segments(options: [(0, T("月")), (1, T("季")), (2, T("半年")), (3, T("年")), (4, T("其他"))], value: custom ? 4 : !cycled ? -1 : Cycle.presets.firstIndex(of: sub.cycle) ?? 4, tight: Say.english) { i in
-                        custom = i == 4; setCycled()
+                        custom = i == 4; setCycled(true)
                         if i < 4 { setCycle(Cycle.presets[i]) } else { count = "\(sub.cycle.count)" }
                     }
                 }
@@ -151,6 +151,13 @@ struct SubscriptionForm: View {
         return T("会在 %@ %@ 提醒你", days.map { Say.date($0, from: model.today) }.joined(separator: T("、")), Say.clock(minute: model.settings.remindAt))
     }
 
+    /// 点了页面上的一个金额。几个金额的周期不一样时，周期跟着它走；它没写周期，就还得自己选
+    private func take(_ o: Bill.Offer, of all: [Bill.Offer]) {
+        let code = o.currency ?? sub.currency
+        Motion.run { edit({ $0.amount = o.amount; $0.currency = code }, false); if o.currency != nil { setPriced() } }
+        if let c = o.cycle { custom = !Cycle.presets.contains(c); setCycle(c); setCycled(true) } else if all.contains(where: { $0.cycle != nil }) { setCycled(false) }
+        amount = o.currency == nil ? typed(o.amount) : Money.plainText(o.amount, code)
+    }
     private func toggle(_ d: Int) { edit({ $0.leads = ($0.leads.contains(d) ? $0.leads.filter { $0 != d } : $0.leads + [d]).sorted(by: >) }, false) }
     private func setCycle(_ c: Cycle) { Motion.run { edit({ $0.setCycle(c, today: model.today, now: Now.date); $0.leads = model.settings.defaultLeads(for: c, trial: $0.trial) }, false) } }
     private func saveGroup() { if let g = newGroup?.trimmingCharacters(in: .whitespaces), !g.isEmpty { edit({ $0.group = g }, false) }; newGroup = nil }
@@ -160,9 +167,14 @@ struct SubscriptionForm: View {
     private func row(_ title: String, @ViewBuilder _ content: () -> some View) -> some View {
         HStack(spacing: 14) { Text(title).fixedSize(); Spacer(minLength: 0); HStack(spacing: 6, content: content) }.padding(.init(top: 7, leading: 14, bottom: 7, trailing: 12)).frame(minHeight: 43)
     }
-    /// 拿不准的，把页面上写的几个摆出来点
+    /// 拿不准的，把页面上写的几个摆出来点。一行放不下就另起一行，不能把“每月”“每年”省略掉
     private func choose(_ title: String, @ViewBuilder _ chips: () -> some View) -> some View {
-        HStack(spacing: 8) { Text(title).note12(); Spacer(minLength: 0); HStack(spacing: 6, content: chips).monospacedDigit() }.padding(.init(top: 0, leading: 14, bottom: 9, trailing: 12))
+        let chips = chips()
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { Text(title).note12().fixedSize(); Spacer(minLength: 0); HStack(spacing: 6) { chips }.fixedSize() }
+            VStack(alignment: .leading, spacing: 7) { Text(title).note12(); Flow { chips }.frame(maxWidth: .infinity, alignment: .trailing) }
+        }
+        .monospacedDigit().padding(.init(top: 0, leading: 14, bottom: 9, trailing: 12))
     }
     private var line: some View { Ink.line.frame(height: 1).padding(.leading, 14) }
 }

@@ -25,19 +25,21 @@ import UniformTypeIdentifiers
     @ObservationIgnored private var ready = !Shelf.staged && UserDefaults.standard.string(forKey: mark) == system { didSet { if !Shelf.staged, ready != oldValue { UserDefaults.standard.set(ready ? Self.system : nil, forKey: Self.mark) } } }
     private static let system = ProcessInfo.processInfo.operatingSystemVersionString, mark = "scanReadyOn"
 
-    func read(_ image: Data, today: Day, for nav: Nav) {
+    /// 图放到后面去取：在访达里复制的文件可能很大，还可能在云盘上
+    func read(_ image: @escaping @Sendable () -> Data?, today: Day, for nav: Nav) {
         cancel(); let mine = turn, known = ready, start = ContinuousClock.now
         first = false; target = nav; Motion.run { reading = true }
         // 没准备过的，过一会儿还没好才说要等
         if !known { DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in if let self, turn == mine { Motion.run { self.first = true } } } }
         Task {
             var bills: [Bill]?
-            // 平常不到一秒。系统的识别服务偶尔不回话，等八秒就换一个进程再来。
+            let image = await Task.detached(priority: .userInitiated) { image() }.value
+            // 平常不到一秒，特别长的截图也就几秒。系统的识别服务偶尔不回话，等八秒就换一个进程再来。
             // 最后一次等久一点：准备好的东西可能被系统清掉了，要重新准备
-            for limit in known ? [8, 8, 150] : [150.0] {
-                let r = await run([today.iso], image, limit: limit)
+            for limit in known ? [8, 20, 150] : [150.0] {
+                let r = await run([today.iso], image, limit: limit, turn: mine)
                 guard turn == mine else { return }
-                bills = try? JSONDecoder().decode([Bill].self, from: r.output)
+                bills = r.output.flatMap { try? JSONDecoder().decode([Bill].self, from: $0) }
                 if bills != nil || !r.late { break }
             }
             // 太快了会一闪而过，至少露半秒
@@ -51,38 +53,46 @@ import UniformTypeIdentifiers
     func pick(today: Day, for nav: Nav) {
         cancel(); let mine = turn
         Task {
-            let r = await run(["pick"], nil, limit: 90)
+            let r = await run(["pick"], nil, limit: 90, turn: mine)
             guard turn == mine else { return }
             // 5 是自己点了取消，或者一直没选
-            guard !r.output.isEmpty else { if r.code != 5, !r.late { onDone(nil, nav) }; return }
-            onShot(nav); read(r.output, today: today, for: nav)
+            guard let shot = r.output, !shot.isEmpty else { if r.code != 5, !r.late { onDone(nil, nav) }; return }
+            onShot(nav); read({ shot }, today: today, for: nav)
         }
     }
 
-    func cancel() { turn += 1; job?.terminate(); job = nil; target = nil; if reading { Motion.run { reading = false } } }
+    func cancel() { turn += 1; if let job { Self.stop(job) }; job = nil; target = nil; if reading { Motion.run { reading = false } } }
 
-    /// 开一个小进程，等它做完。late 是到点还没做完，被叫停的
-    private func run(_ arguments: [String], _ input: Data?, limit: Double) async -> (code: Int32, output: Data, late: Bool) {
-        guard let tool = Shelf.reader ?? Bundle.main.url(forAuxiliaryExecutable: "MioRead") else { return (-1, Data(), false) }
+    /// 直接关掉。它没有要收尾的事，卡住的时候好好说也听不见
+    nonisolated private static func stop(_ p: Process) { if p.isRunning { kill(p.processIdentifier, SIGKILL) } }
+    /// 到点就关。在主线程外面跑，所以要写在这里
+    nonisolated private static func guardian(_ p: Process) -> DispatchWorkItem { DispatchWorkItem { stop(p) } }
+
+    /// 开一个小进程，等它做完。正常做完的才有 output；late 是到点还没做完，被关掉的
+    private func run(_ arguments: [String], _ input: Data?, limit: Double, turn mine: Int) async -> (output: Data?, code: Int32, late: Bool) {
+        // 还没轮到就被取消了的，不用再开
+        guard turn == mine, let tool = Shelf.reader ?? Bundle.main.url(forAuxiliaryExecutable: "MioRead") else { return (nil, -1, false) }
         let p = Process(), out = Pipe(), into = Pipe()
         p.executableURL = tool; p.arguments = arguments; p.standardOutput = out; p.standardInput = into; p.standardError = FileHandle.nullDevice; p.qualityOfService = .userInitiated
-        do { try p.run() } catch { return (-1, Data(), false) }
+        do { try p.run() } catch { return (nil, -1, false) }
         job = p
-        var late = false
-        let limit = Timer.scheduledTimer(withTimeInterval: limit * Shelf.patience, repeats: false) { _ in MainActor.assumeIsolated { late = true; p.terminate() } }
+        // 不用主线程的定时器：开着菜单、拖着东西的时候它不走
+        let over = Self.guardian(p)
+        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + limit * Shelf.patience, execute: over)
         let write = into.fileHandleForWriting, read = out.fileHandleForReading
         // 小进程万一先退出了，写不进去也不能连累这边
         _ = fcntl(write.fileDescriptor, F_SETNOSIGPIPE, 1)
-        let (code, output) = await withCheckedContinuation { done in
+        let output = await withCheckedContinuation { done in
             DispatchQueue.global(qos: .userInitiated).async {
                 if let input { try? write.write(contentsOf: input) }
                 try? write.close()
                 let data = (try? read.readToEnd()) ?? Data()
-                p.waitUntilExit(); done.resume(returning: (p.terminationStatus, data))
+                p.waitUntilExit(); done.resume(returning: data)
             }
         }
-        limit.invalidate(); if job === p { job = nil }
-        return (code, output, late)
+        over.cancel(); if job === p { job = nil }
+        let code = p.terminationStatus, quit = p.terminationReason == .exit
+        return (quit && code == 0 ? output : nil, code, !quit && code == SIGKILL)
     }
 }
 
@@ -99,8 +109,10 @@ enum Clip {
     }
     private static let files: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true, .urlReadingContentsConformToTypes: [UTType.image.identifier]]
 
-    static func image() -> Data? {
+    /// 怎么取到那张图。空着是没给
+    static func image() -> (@Sendable () -> Data?)? {
         // 在访达里复制文件时，剪贴板上还带着文件图标的图，先看文件
-        (board.readObjects(forClasses: [NSURL.self], options: files) as? [URL])?.first.flatMap { try? Data(contentsOf: $0) } ?? board.data(forType: .png) ?? board.data(forType: .tiff)
+        if let file = (board.readObjects(forClasses: [NSURL.self], options: files) as? [URL])?.first { return { try? Data(contentsOf: file) } }
+        return (board.data(forType: .png) ?? board.data(forType: .tiff)).map { data in { data } }
     }
 }

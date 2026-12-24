@@ -281,6 +281,9 @@ private struct RemindPane: View {
     @Environment(Nav.self) private var nav
     let service: Service
 
+    /// 点过几次“去打开”
+    @State private var asked = 0
+
     var body: some View {
         let s = model.settings
         Sheet(title: T("提醒")) {
@@ -302,12 +305,12 @@ private struct RemindPane: View {
         }
     }
 
-    /// 系统通知开没开。没开的时候每秒看一眼，在系统设置里一打开，这里马上变
+    /// 系统通知开没开。刚打开这一页、刚点过“去打开”的三分钟里每秒看一眼，在系统设置里一打开，这里马上变。之后等切回这个窗口再看
     private func permit(_ access: Access, _ style: NoteStyle) -> some View {
         Line(T("允许系统通知"), note: access != .denied ? T("Mio 没开着时，由它提醒你") : style == .system ? T("被关掉了，现在还是由猫来送") : T("被关掉了，Mio 没开着时就没有东西能提醒你")) {
-            if access == .allowed { HStack(spacing: 4) { GlyphView(glyph: .check, size: 14, weight: 2); Text(T("已打开")) }.foregroundStyle(Ink.ok) } else { Button(T("去打开")) { service.openNotes() }.buttonStyle(Pill()) }
+            if access == .allowed { HStack(spacing: 4) { GlyphView(glyph: .check, size: 14, weight: 2); Text(T("已打开")) }.foregroundStyle(Ink.ok) } else { Button(T("去打开")) { asked += 1; service.openNotes() }.buttonStyle(Pill()) }
         }
-        .task(id: access) { while access != .allowed, !Task.isCancelled { try? await Task.sleep(for: .seconds(1)); service.look() } }
+        .task(id: [access.rawValue, "\(asked)"]) { for _ in 0..<180 where access != .allowed && !Task.isCancelled { try? await Task.sleep(for: .seconds(1)); service.look() } }
     }
 
     private func times(_ quiet: Bool) -> [Int] { let all = [420, 450, 480, 510, 540, 600, 660, 720, 840, 960, 1080, 1200, 1260, 1320].filter { !quiet || $0 >= Quiet.end }; return all.contains(model.settings.remindAt) ? all : (all + [model.settings.remindAt]).sorted() }

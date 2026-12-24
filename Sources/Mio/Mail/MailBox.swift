@@ -17,6 +17,8 @@ import Synchronization
     @ObservationIgnored private var lastCheck = Date.distantPast
     @ObservationIgnored private var account: String?
     @ObservationIgnored private var primaryOnly = true
+    /// 还没连上时标过的已读、未读，连上后补给 Gmail
+    @ObservationIgnored private var owed: [(ids: [UInt32], read: Bool)] = []
     /// 刚到的新邮件，要不要弹由外面决定
     @ObservationIgnored var onFresh: ([Letter]) -> Void = { _ in }
     @ObservationIgnored var onChange: () -> Void = {}
@@ -34,7 +36,8 @@ import Synchronization
         self.primaryOnly = primaryOnly
         guard let account else { return }
         self.account = account
-        if let data = try? Data(contentsOf: file), let s = try? JSONDecoder().decode(Mailman.Shelf.self, from: data), s.account == account { shelf = s; letters = s.letters }
+        // 已经读进来的不再读一遍，免得刚标的已读又变回去
+        if shelf.account != account, let data = try? Data(contentsOf: file), let s = try? JSONDecoder().decode(Mailman.Shelf.self, from: data), s.account == account { shelf = s; letters = s.letters }
         state = .connecting
         // 钥匙串可能要等用户点头，放到后面去读，不卡住界面
         Task { [weak self] in
@@ -85,7 +88,7 @@ import Synchronization
     func disconnect() -> Bool {
         dismiss()
         let clean = account.map(Secrets.delete) ?? true
-        account = nil; state = .off; letters = []; shelf = .init()
+        account = nil; state = .off; letters = []; shelf = .init(); owed = []
         saveTimer?.invalidate(); saveTimer = nil
         try? FileManager.default.removeItem(at: file)
         onChange()
@@ -112,7 +115,8 @@ import Synchronization
         let new = Mailman(server: Self.server, account: account, password: password, trusted: trusted, shelf: shelf, primaryOnly: primaryOnly,
             onState: { [weak self] s in DispatchQueue.main.async { MainActor.assumeIsolated { if self?.term == mine { onState(s) } } } },
             onUpdate: { [weak self] shelf, fresh in DispatchQueue.main.async { MainActor.assumeIsolated { if self?.term == mine { self?.update(shelf, fresh) } } } })
-        Task { [leaving] in await leaving?.value; await new.start() }
+        Task { [leaving, owed] in await leaving?.value; for o in owed { await new.mark(o.ids, read: o.read) }; await new.start() }
+        owed = []
         man = new
         return mine
     }
@@ -173,7 +177,7 @@ import Synchronization
 
     func mark(_ ids: [UInt32], unread: Bool) {
         for i in letters.indices where ids.contains(letters[i].id) { letters[i].unread = unread }
-        if let man { Task { await man.mark(ids, read: !unread) } }
+        if let man { Task { await man.mark(ids, read: !unread) } } else { owed.append((ids, !unread)); onChange() }
     }
 
     func show(primaryOnly on: Bool) { primaryOnly = on; if let man { Task { await man.show(primaryOnly: on) } } }

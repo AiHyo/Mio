@@ -14,6 +14,8 @@
 	<key>CFBundleLocalizations</key><array><string>zh-Hans</string><string>zh-Hant</string><string>en</string><string>en-GB</string><string>ja</string></array>
 	<key>LSMinimumSystemVersion</key><string>26.0</string>
 	<key>LSUIElement</key><true/>
+	<!-- 让系统省着分内存：用完的马上还，占用少一半。苹果自己的后台程序都这样设 -->
+	<key>LSEnvironment</key><dict><key>MallocSpaceEfficient</key><string>1</string></dict>
 	<key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
 	<key>NSPrincipalClass</key><string>NSApplication</string>
 	<key>NSSupportsAutomaticTermination</key><false/>

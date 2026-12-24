@@ -3,22 +3,33 @@ import Foundation
 /// 填哪个：只有一个明显胜出的才填，几个都像的列出来，都不像就空着
 extension Page {
     func bills() -> [Bill] {
-        let zones = split()
+        let zones = split(), frame = chrome()
         if zones.count > 1 {
-            let echo = echoes(zones), list = zones.map { decide(in: $0, many: true, echo: echo) }.filter { !$0.stopped && ($0.amount != nil || !$0.amounts.isEmpty) }
-            var seen: [Bill] = []
-            // 同一笔在页面上写了两遍的，算一个
-            for b in list where !seen.contains(where: { $0.amount == b.amount && $0.day == b.day && $0.days == b.days }) { seen.append(b) }
+            let echo = echoes(zones), all = zones.map { (bill: decide(in: $0, many: true, echo: echo, frame: frame), shape: shape($0)) }.filter { !$0.bill.stopped && ($0.bill.amount != nil || !$0.bill.amounts.isEmpty) }
+            var seen: [Bill] = [], shapes: [(dx: Double, dy: Double)?] = []
+            // 同一笔在页面上写了两遍的，算一个。名字不同、排得又一模一样的，是正好同一天扣同样钱的两个
+            for (b, s) in all where !seen.indices.contains(where: { k in
+                let o = seen[k]; guard o.amount == b.amount, o.currency == b.currency, o.day == b.day, o.days == b.days else { return false }
+                guard o.name != b.name, let s, let t = shapes[k] else { return true }
+                return abs(s.dx - t.dx) > line || abs(s.dy - t.dy) > line * 0.5
+            }) { seen.append(b); shapes.append(s) }
             if seen.count > 1 {
-                if seen.allSatisfy({ $0.brand == nil }), let page = brand(cells.indices.filter { !chrome.hidden.contains($0) }, near: nil, many: true) { for i in seen.indices { seen[i].brand = page.key; if seen[i].name.isEmpty { seen[i].name = page.title } } }
+                if seen.allSatisfy({ $0.brand == nil }), let page = brand(cells.indices.filter { !frame.hidden.contains($0) }, near: nil, many: true) { for i in seen.indices { seen[i].brand = page.key; if seen[i].name.isEmpty { seen[i].name = page.title } } }
                 return seen
             }
         }
-        let one = decide(in: Set(cells.indices), many: false)
+        let one = decide(in: Set(cells.indices), many: false, frame: frame)
         return one.isEmpty && one.brand == nil ? [] : [one]
     }
 
-    private func decide(in zone: Set<Int>, many: Bool, echo: [Int: Double] = [:]) -> Bill {
+    /// 这一块里金额和日期隔着多远，用来看几块排得是不是一样
+    private func shape(_ zone: Set<Int>) -> (dx: Double, dy: Double)? {
+        let list = zone.sorted()
+        guard let d = list.first(where: { cells[$0].days.contains { $0.role?.good == true && $0.value.days.contains { $0 >= today } } }), let p = list.first(where: { cells[$0].prices.contains { $0.weight >= 6 } }) else { return nil }
+        return (cells[p].box.x - cells[d].box.x, cells[p].box.mid - cells[d].box.mid)
+    }
+
+    private func decide(in zone: Set<Int>, many: Bool, echo: [Int: Double] = [:], frame: (hidden: Set<Int>, floor: Double)) -> Bill {
         var bill = Bill()
         let inside = zone.sorted(), prices = inside.flatMap { cells[$0].prices }, days = inside.flatMap { cells[$0].days }
         // “赠送的订阅不会自动续费”这类话，抵不过明明白白写着的下次扣款
@@ -39,7 +50,7 @@ extension Page {
             options = Self.unique(options + days.filter { $0.role == nil && !$0.value.yearless && $0.value.days.count == 1 && $0.value.days[0] >= today }.map { $0.value.days[0] })
         }
         if !bill.stopped {
-            if options.count == 1, found.contains(where: { $0.value.sure && $0.value.days == options }) { bill.day = options[0] }
+            if options.count == 1, found.contains(where: { $0.value.sure && $0.value.days == options }) { bill.day = options[0]; bill.monthDay = found.lazy.compactMap(\.value.monthDay).first { $0 != options[0].parts.day } }
             else if !options.isEmpty { bill.days = Array(options.prefix(3)) }
             // 没写明是什么日子的，只当作提示
             else {
@@ -60,7 +71,7 @@ extension Page {
         // 金额
         let live = prices.filter { $0.weight >= 6 }, top = live.map(\.weight).max() ?? 0
         /// “每月 8 美元，按年付”：写的是折算价，不是真正要扣的
-        func folded(_ p: Sum<Price>) -> Bool { p.value.cycle.map { c in billing.count == 1 && billing[0].span > c.span && !same(p, billing[0]) } ?? false }
+        func folded(_ p: Sum<Price>) -> Bool { p.value.cycle.map { c in billing.count == 1 && billing[0].span > c.span } ?? false }
         // 写明了续订价的，旁边那些没写明的就不看了
         let bar = top >= 10 ? top : live.contains { $0.role == .renew && $0.weight == top && !folded($0) } ? top : top - 2
         let real = live.filter { !folded($0) && $0.weight >= bar }
@@ -74,6 +85,8 @@ extension Page {
             if inside.contains(where: { i in cells[i].reads.contains { Self.metered.hits($0.text) } }) { chosen = nil }
             // 写着“+ 税”，下面又有含税的合计，不知道会扣哪个
             if real.contains(where: \.value.plusTax), let sum = prices.filter({ $0.role == .total && $0.value.amount > offers[0].amount && $0.value.amount < offers[0].amount * 2 }).first { offers.append(offer(sum.value)); chosen = nil }
+            // 有个大字写着的价格，选中的却是一句话里顺口提到的：不知道哪个才是，让人点
+            if let c = chosen, c.weight < 9, cells[c.cell].raw.count >= 24, let big = prices.first(where: { p in p.role == nil && p.weight >= 3 && p.value.amount != c.value.amount && cells[p.cell].prices.count == 1 && cells[p.cell].raw.count < 24 && cells[p.cell].box.h > line * 1.6 }) { offers = [offer(big.value), offer(c.value)]; chosen = nil }
         } else if live.isEmpty {
             // 页面上只有付款记录：最近两次一样，就当作下次也一样
             let plain = Self.unique(prices.filter { $0.weight == 3 && $0.value.sure }.map { offer($0.value) })
@@ -100,8 +113,15 @@ extension Page {
         // 两种付法都写着的（按月、按年各一个按钮），看选中的金额后面跟的是哪个
         for list in [own, chosen?.value.cycle.map { [$0] } ?? [], billing.count > 1 && attached.count == 1 && !yearly(inside, but: attached[0]) ? attached : billing, attached, named, past.cycle.map { [$0] } ?? []] where !list.isEmpty { if list.count == 1 { bill.cycle = list[0] }; break }
 
+        // 让人选的几个金额，周期可能不一样：一个写着“每月”，一个写着“每年”，或者没写、但差着三倍六倍十二倍。选了才知道是多久一次
+        if bill.amounts.count > 1 {
+            var each = bill.amounts.map { o in Self.unique(prices.filter { $0.weight > 2 && offer($0.value) == o }.compactMap(\.value.cycle)) }.map { $0.count == 1 ? $0[0] : nil }
+            let written = each
+            for i in each.indices where each[i] == nil { each[i] = written.indices.first { k in let a = bill.amounts[i].amount, b = bill.amounts[k].amount; return written[k] != nil && !(2...13).contains(max(a, b) / min(a, b)) }.flatMap { written[$0] } }
+            if Set(each).count > 1 { bill.cycle = nil; for i in each.indices { bill.amounts[i].cycle = each[i] } }
+        }
         if bill.amount == nil, bill.amounts.isEmpty, bill.day == nil, bill.days.isEmpty { bill.cycle = nil }
-        name(&bill, inside, near: chosen.map(\.cell) ?? found.first?.cell ?? real.first?.cell, many: many, echo: echo)
+        name(&bill, inside, near: chosen.map(\.cell) ?? found.first?.cell ?? real.first?.cell, many: many, echo: echo, frame: frame)
         return bill
     }
 
@@ -134,33 +154,32 @@ extension Page {
     }
     private static let settled = Pattern(#"(?<![a-z])(?:billed|paid|charged|invoiced) (?:annually|yearly|quarterly|monthly|every|once)|按[年季月]付|jahrlich (?:abgerechnet|bezahlt)|facture annuellement"#)
 
-    /// 这笔钱所在的半句话里就写着按这个周期付：“billed annually at $96”
-    private func same(_ p: Sum<Price>, _ cycle: Cycle) -> Bool {
-        p.spots.contains { s in let r = cells[p.cell].reads[s.read], c = r.clause(s.range); return r.rhythms.contains { $0.cycle == cycle && $0.billing && NSIntersectionRange($0.range, c).length > 0 } }
-    }
-
     private static func unique<T: Equatable>(_ list: [T]) -> [T] { list.reduce(into: []) { if !$0.contains($1) { $0.append($1) } } }
 
     // MARK: 货币
 
     /// 只写了 $ 或 ¥ 的，看页面上别的字：有假名的是日元，有简体字的是人民币，英文页面的 $ 当美元
-    private func offer(_ p: Price) -> Bill.Offer { Bill.Offer(amount: p.amount, currency: p.currency ?? twin(p) ?? guess(p.mark)) }
+    private func offer(_ p: Price) -> Bill.Offer { Bill.Offer(amount: p.amount, currency: p.currency ?? twin(p) ?? marks[p.mark]) }
     /// 别处把同一个金额的货币写全了
     private func twin(_ p: Price) -> String? { let all = Set(cells.flatMap(\.prices).filter { $0.value.amount == p.amount }.compactMap(\.value.currency)); return all.count == 1 ? all.first : nil }
-    private func guess(_ mark: String) -> String? {
+    func guess() -> [String: String] {
         let raw = cells.map(\.raw).joined(separator: "\n"), kana = raw.unicodeScalars.filter { (0x3041...0x30FA).contains($0.value) }.count > 3
         let han = raw.unicodeScalars.filter { (0x4E00...0x9FFF).contains($0.value) }.count, folded = raw.applyingTransform(StringTransform("Hant-Hans"), reverse: false) ?? raw
         let traditional = !kana && han > 0 && zip(raw, folded).filter { $0 != $1 }.count > max(2, han / 12)
-        switch mark {
-        case "¥": return kana ? "JPY" : han > 1 ? "CNY" : nil
-        case "元": return traditional ? nil : "CNY"
-        case "$":
-            let named = Set(cells.flatMap(\.prices).compactMap(\.value.currency)).intersection(["USD", "CAD", "AUD", "HKD", "TWD", "NZD", "SGD", "MXN", "BRL"])
-            if named.count == 1 { return named.first }
-            return traditional || !named.isEmpty ? nil : "USD"
-        default: return nil
-        }
+        let named = Set(cells.flatMap(\.prices).compactMap(\.value.currency)).intersection(["USD", "CAD", "AUD", "HKD", "TWD", "NZD", "SGD", "MXN", "BRL"])
+        var list: [String: String] = [:]
+        // 日文账单可以一个假名都没有，简体字和日文汉字又有很多一样的，还会认错一两个字：比一比哪边的多，差不多就不猜
+        let plain = zip(raw, raw.applyingTransform(StringTransform("Hans-Hant"), reverse: false) ?? raw).filter { $0 != $1 }.count, japan = Self.nippon.all(in: raw).count
+        list["¥"] = kana || japan > plain ? "JPY" : plain > japan * 2 ? "CNY" : nil
+        list["元"] = traditional ? nil : "CNY"
+        list["$"] = named.count == 1 ? named.first : traditional || !named.isEmpty || Self.dollars.hits(Fold.plain(raw)) ? nil : "USD"
+        return list
     }
+
+    /// 只有日文里才这样写的字和词
+    private static let nippon = Pattern("[価円込払済総変発売読応関覧検様継権]|次回|請求(?:日|額|書)|決済|月額|年額|契約|予定日")
+    /// 加拿大、澳大利亚、新西兰、新加坡、香港的账单也写 $
+    private static let dollars = Pattern(#"(?<![a-z])(?:gst|hst|qst|abn|acn|canad[a-z]+|australi[a-z]+|new zealand|singapore|hong kong|toronto|vancouver|montreal|sydney|melbourne|auckland)(?![a-z])|\.(?:com\.au|ca|com\.sg|com\.hk|co\.nz)(?:/|$|\s)"#)
 
     // MARK: 周期、记录、停了没有
 
@@ -208,6 +227,13 @@ extension Page {
         guard kinds.contains(where: { k in kinds.filter { $0 == k }.count > 1 }) else { return [] }
         var bands: [[Int]] = []
         for a in anchors { if let k = bands.indices.last, cells[bands[k][0]].box.rowOverlap(cells[a].box) > 0.5 { bands[k].append(a) } else { bands.append([a]) } }
+        // 表格里一行有到期日也有扣款日，钱只写着一个：是同一个订阅，留下更像扣款的那个。每块都有自己的价格才左右分
+        for k in bands.indices where bands[k].count > 1 {
+            let top = bands[k].map { cells[$0].box.y }.min()!, end = bands[k].map { cells[$0].box.bottom }.max()!
+            func role(_ i: Int) -> Int { cells[i].days.compactMap(\.role?.rawValue).min() ?? 99 }
+            let paid = cells.filter { $0.box.bottom > top - line && $0.box.y < end + line && $0.prices.contains { $0.weight >= 6 } }.count, best = bands[k].map(role).min()!
+            if paid < 2, Set(bands[k].map(role)).count > 1 { bands[k] = bands[k].filter { role($0) == best } }
+        }
         // 上下切
         let rows = cells.map(\.box).sorted { $0.y < $1.y }
         func cut(_ from: Double, _ to: Double) -> Double {
@@ -241,7 +267,7 @@ extension Page {
     private static let site = Pattern(#"\.(?:com|net|org|io|dev|app|ai|cn|co|me|xyz|cloud|example|local|jp|uk|de|tr|tw|hk)(?:/|$)"#)
 
     /// 浏览器自己的标签页、书签，上面写着别的网站，不能拿来认名字。floor 是它们的下沿，网页从这里开始
-    private var chrome: (hidden: Set<Int>, floor: Double) {
+    private func chrome() -> (hidden: Set<Int>, floor: Double) {
         let height = cells.map(\.box.bottom).max() ?? 1, top = cells.indices.filter { cells[$0].box.y < max(height * 0.16, line * 8) }
         guard let bar = top.first(where: { i in
             // 地址栏里是网址，上面只会有一排标签页。页面里也会写域名，那上面是网站的大标题
@@ -256,7 +282,7 @@ extension Page {
         let marks = kinds.count > 1 || next.count > 2 && next.allSatisfy { cells[$0].box.h < b.h * 1.3 }
         return (Set(top.filter { cells[$0].box.bottom < b.y + b.h * 0.5 } + (marks ? next : [])), marks ? next.map { cells[$0].box.bottom }.max() ?? b.bottom : b.bottom)
     }
-    private static let dull = Pattern(#"^(?:my |your |the |all |manage |current |active )*(?:plans?|subscriptions?|billing|account|settings|products?|services?|details?|invoices?|payments?|overview|dashboard|membership|orders?|licenses?|usage|general|welcome|home|support|status|active|pricing|history|information|method|summary|cycle|date|due|members?|profile|security|help|name|email|on|off|enabled|disabled|yes|no|paid|unpaid|credit card|and|&|/| )+$|^(?:我的|当前|全部|管理)?(?:已?开启|已?关闭|正常|运行中|生效中|使用中|有效|成功|计划|方案|订阅|订单|账单|帐单|账户|帐户|账号|设置|产品|服务|详情|会员|套餐|续费|自动续费|付款|支付|信息|管理|概览|控制台|首页|中心|个人中心|记录|历史|/| )+$|^(?:アカウント|プラン|お支払い|请求|契约|サブスクリプション|设定|会员|信息|情报|管理| )+$"#)
+    private static let dull = Pattern(#"^(?:my |your |the |all |manage |current |active )*(?:plans?|packages?|subscriptions?|billing|account|settings|products?|services?|details?|invoices?|payments?|overview|dashboard|membership|orders?|licenses?|usage|general|welcome|home|support|status|active|pricing|history|information|method|summary|cycle|date|due|members?|profile|security|help|name|email|on|off|enabled|disabled|yes|no|paid|unpaid|credit card|and|&|/| )+$|^(?:我的|当前|全部|管理)?(?:已?开启|已?关闭|正常|运行中|生效中|使用中|有效|成功|计划|方案|订阅|订单|账单|帐单|账户|帐户|账号|设置|产品|服务|详情|会员|套餐|续费|自动续费|付款|支付|信息|管理|概览|控制台|首页|中心|个人中心|记录|历史|/| )+$|^(?:アカウント|プラン|お支払い|请求|契约|サブスクリプション|设定|会员|信息|情报|管理| )+$"#)
     private static let model = Pattern(#"^(?=[^ ]*[a-z])(?=[^ ]*[\d.-])[a-z0-9][a-z0-9._-]{5,}$"#), order = Pattern(#"^[a-z]{1,4}-?\d{3,}|\d{4}-\d{4}"#)
     /// 自己也是商店、收款方的：页面上还有别的服务时，订的是那个
     private static let hosts: Set<String> = ["apple", "google", "microsoft"]
@@ -291,8 +317,10 @@ extension Page {
         func rank(_ i: Int) -> Double { pull(i, spot) - (spot.map { cells[i].box.y > $0.bottom + line ? 1.5 : 0 } ?? 0) + (many ? (echo[i] ?? 0) * 3 - cells[i].box.x / 2000 - (second(i) ? 1 : 0) : 0) }
         return list.max { rank($0) < rank($1) }.map { Self.bare(of: cells[$0].raw) }
     }
+    /// 并排四五个一样大的短字，是标签页、菜单
+    private func menu(_ i: Int) -> Bool { let all = row(i); return all.count > 2 && all.allSatisfy { cells[$0].plain && brief($0) && abs(cells[$0].box.h - cells[i].box.h) < line * 0.35 } }
     private func telling(_ i: Int) -> Bool {
-        let c = cells[i]; guard c.plain, !c.pitch, (2...40).contains(c.raw.count), c.raw.contains(where: \.isLetter), !c.reads.contains(where: { Self.chore.hits($0.text) }), !cells.indices.contains(where: { $0 != i && cells[$0].raw == c.raw }) else { return false }
+        let c = cells[i]; guard !menu(i), !c.reads.contains(where: { Self.clock.hits($0.text) }), c.plain, !c.pitch, (2...40).contains(c.raw.count), c.raw.contains(where: \.isLetter), !c.reads.contains(where: { Self.chore.hits($0.text) }), !cells.indices.contains(where: { $0 != i && cells[$0].raw == c.raw }) else { return false }
         return !c.reads.contains { Self.dull.hits(Self.bare(of: $0.text)) || !$0.words.isEmpty || !$0.rhythms.isEmpty || Self.turned.hits($0.text) || Self.paidBy.hits($0.text) || Self.address.hits($0.text) || $0.text.contains("@") }
     }
 
@@ -305,21 +333,37 @@ extension Page {
         return list
     }
 
-    private func name(_ bill: inout Bill, _ all: [Int], near: Int?, many: Bool, echo: [Int: Double]) {
-        let frame = chrome, inside = all.filter { !frame.hidden.contains($0) }, spot = near.map { cells[$0].box }, own = brand(inside, near: spot, many: many)
+    private func name(_ bill: inout Bill, _ all: [Int], near: Int?, many: Bool, echo: [Int: Double], frame: (hidden: Set<Int>, floor: Double)) {
+        let inside = all.filter { !frame.hidden.contains($0) }, spot = near.map { cells[$0].box }, own = brand(inside, near: spot, many: many)
         if many {
             bill.brand = own?.key; bill.name = title(inside, near: spot, many: true, echo: echo) ?? own?.title ?? ""
         } else if let own {
             bill.brand = own.key; bill.name = own.title
             // 同一家买了几台服务器时，光写商家分不清，带上型号
             if let m = inside.filter({ cells[$0].box.h > line * 1.15 }).map({ cells[$0].raw }).first(where: { let s = Fold.plain($0); return Self.model.hits(s) && !Self.order.hits(s) && !Self.site.hits(s) && brands.find(in: $0) == nil }) { bill.name += " " + m }
-        } else if near != nil, let t = letter(inside) ?? logo(inside, below: frame.floor) ?? title(inside, near: spot, many: false) { bill.name = t }
+        } else if near != nil, let t = letter(inside) ?? written(inside, Self.naming) ?? logo(inside, below: frame.floor) ?? written(inside, Self.plan) ?? title(inside, near: spot, many: false) { bill.name = t }
     }
+
+    /// “商品名称”“サービス名”旁边写着的
+    private func written(_ list: [Int], _ label: Pattern) -> String? {
+        list.first { i in
+            let c = cells[i], s = Self.bare(of: Fold.plain(c.raw))
+            guard c.plain, !c.pitch, (2...40).contains(c.raw.count), c.raw.contains(where: \.isLetter), !Self.dull.hits(s), !Self.address.hits(s), !Self.model.hits(s), !Self.chore.hits(s), !Self.tier.hits(s) else { return false }
+            return [left(i), above(i).flatMap { gap($0, i) < line * 1.2 ? $0 : nil }].compactMap(\.self).contains { l in cells[l].reads.contains { label.hits(Self.bare(of: $0.text)) } }
+        }.map { Self.bare(of: cells[$0].raw) }
+    }
+    private static let naming = Pattern(#"^(?:product|service|subscription|package|item) name:?$|^(?:urun|hizmet) adi:?$|"# + Fold.plain("^(?:商品|产品|服务|业务|项目|订阅|自动续费)(?:名称?|项目|内容):?$|^(?:サービス|商品)名$"))
+    /// 旁边写的是套餐：别处认不出名字时才用
+    private static let plan = Pattern(#"^(?:product|service|plan|subscription|package|item)(?: name)?:?$|^(?:urun|hizmet|paket|produkt|tarif|bezeichnung|produit|offre|formule|forfait|producto|servicio|prodotto|produto):?$|"# + Fold.plain("^(?:套餐|会员)(?:名称?|类型)?:?$|^(?:ご)?(?:契约|利用)?(?:中の)?プラン(?:名)?$"))
+    /// 光写着“专业版”“Premium”，看不出是什么
+    private static let tier = Pattern(#"^(?:pro|plus|premium|basic|standard|starter|team|business|family|individual|personal|enterprise|max|ultra|gold|silver)(?: plan)?$|^.{1,3}(?:版|会员|套餐|プラン)$"#)
 
     /// 不认识的服务：页面左上角的大字，多半是它的标志
     private func logo(_ list: [Int], below floor: Double) -> String? {
-        let list = list.filter { cells[$0].box.y > floor - line * 0.3 }, top = list.map { cells[$0].box.y }.min() ?? 0, width = cells.map(\.box.right).max() ?? 1
-        let best = list.filter { i in let c = cells[i]; return c.plain && c.box.y < top + line * 5 && c.box.x < width * 0.25 && c.box.h > line * 0.95 && (2...20).contains(c.raw.count) && c.raw.contains(where: \.isLetter) && !c.reads.contains { Self.dull.hits(Self.bare(of: $0.text)) || Self.site.hits($0.text) || Self.chore.hits($0.text) || !$0.words.isEmpty || !$0.rhythms.isEmpty || Self.turned.hits($0.text) } }.min { cells[$0].box.y + cells[$0].box.x * 0.1 < cells[$1].box.y + cells[$1].box.x * 0.1 }
+        let list = list.filter { cells[$0].box.y > floor - line * 0.3 }, top = list.map { cells[$0].box.y }.min() ?? 0
+        // 大屏幕上网页常常居中，从内容的左边算起，不是从图的左边
+        let edge = list.map { cells[$0].box.x }.min() ?? 0, width = (cells.map(\.box.right).max() ?? 1) - edge
+        let best = list.filter { i in let c = cells[i]; return c.plain && c.box.y < top + line * 5 && c.box.x - edge < width * 0.25 && c.box.h > line * 0.95 && (2...20).contains(c.raw.count) && c.raw.contains(where: \.isLetter) && !(menu(i) && left(i) != nil) && !c.reads.contains { Self.dull.hits(Self.bare(of: $0.text)) || Self.site.hits($0.text) || Self.chore.hits($0.text) || !$0.words.isEmpty || !$0.rhythms.isEmpty || Self.turned.hits($0.text) } }.min { cells[$0].box.y + cells[$0].box.x * 0.1 < cells[$1].box.y + cells[$1].box.x * 0.1 }
         guard let best else { return nil }
         let s = Self.bare(of: cells[best].raw)
         return s.count < 2 ? nil : s == s.lowercased() ? s.prefix(1).uppercased() + s.dropFirst() : s
@@ -332,7 +376,7 @@ extension Page {
     /// 中文邮件和短信开头的【喜马拉雅】
     private static let sender = Pattern(#"【(?![^】]*(?:提醒|通知|提示|重要|公告|账单|帳單|优惠|活动|订单|验证))([^】]{2,16})】"#)
     /// 按钮、链接、邮箱里的工具栏、表格里的标签，都不是名字
-    private static let chore = Pattern(#"[›»→>]$|(?:期限|方式|时间|日期|状态|编号|名称|渠道|周期|金额|号码|类型|说明|明细|详情)$|(?<![a-z])(?:date|method|status|type|number|id|period|term|frequency|address|details)$|回复|转发|删除|标记为|收件|发件|写信|草稿|垃圾邮件|(?<![a-z])(?:reply|forward|inbox|compose|drafts|spam|unsubscribe)(?![a-z])"#)
+    private static let chore = Pattern(#"[›»→>]$|(?:期限|方式|时间|日期|状态|编号|名称|渠道|周期|金额|号码|类型|说明|明细|详情|规格|配置|地域|系统|内存|带宽)$|(?<![a-z])(?:date|method|status|type|number|id|period|term|frequency|address|details)$|回复|转发|删除|标记为|收件|发件|写信|草稿|垃圾邮件|(?<![a-z])(?:reply|forward|inbox|compose|drafts|spam|unsubscribe|archive|snooze)(?![a-z])"#)
 }
 
 private extension Cycle {
