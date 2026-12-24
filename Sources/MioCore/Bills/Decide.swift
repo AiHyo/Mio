@@ -81,13 +81,15 @@ extension Page {
         let bar = top >= 10 ? top : live.contains { $0.role == .renew && $0.weight == top && !folded($0) } ? top : top - 2
         let real = live.filter { !folded($0) && $0.weight >= bar }
         var offers = Self.unique(real.map { offer($0.value) })
-        if offers.count > 1, let one = stand(out: real) ?? sum(real, of: prices) ?? nearest(real, to: found, bill.day) { offers = [offer(one.value)] }
-        if offers.count > 3 { offers = Self.unique(real.filter { $0.weight == top }.map { offer($0.value) }) }
+        if offers.count > 1, let one = stand(out: real) ?? sum(real, of: prices) ?? nearest(real, to: found, bill.day), !one.rough { offers = [offer(one.value)] }
+        // 最像的那个是估出来的，旁边明细里的小数目就更不用列了
+        let best = real.filter { $0.weight == top }, guess = !best.isEmpty && best.allSatisfy(\.rough)
+        if offers.count > 3 || guess && !real.contains(where: { $0.weight < top && $0.value.cycle != nil }) { offers = Self.unique(real.filter { $0.weight == top }.map { offer($0.value) }) }
         var chosen: Sum<Price>?
         if offers.count == 1, real.contains(where: { $0.value.sure && offer($0.value) == offers[0] }) {
             chosen = real.first { $0.value.sure && offer($0.value) == offers[0] }
-            // 按用量算的，每期都不一样，只当作参考
-            if inside.contains(where: { i in cells[i].reads.contains { Self.metered.hits($0.text) } }) { chosen = nil }
+            // 按用量算的，每期都不一样；估出来的，也还不是最后的数。都只当作参考
+            if chosen?.rough == true || inside.contains(where: { i in cells[i].reads.contains { Self.metered.hits($0.text) } }) { chosen = nil }
             // 写着“+ 税”，下面又有含税的合计，不知道会扣哪个
             if real.contains(where: \.value.plusTax), let sum = prices.filter({ $0.role == .total && $0.value.amount > offers[0].amount && $0.value.amount < offers[0].amount * 2 }).first { offers.append(offer(sum.value)); chosen = nil }
             // 有个大字写着的价格，选中的却是一句话里顺口提到的：不知道哪个才是，让人点

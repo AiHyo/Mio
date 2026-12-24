@@ -14,7 +14,7 @@ struct Page {
         var pitch = false
     }
     /// 一个金额或日期，和它在各种读法里的位置
-    struct Sum<Value> { var value: Value, spots: [(read: Int, range: NSRange)], role: Word? = nil, weight = 0, cell = 0, trial = false }
+    struct Sum<Value> { var value: Value, spots: [(read: Int, range: NSRange)], role: Word? = nil, weight = 0, cell = 0, trial = false, rough = false }
 
     let today: Day, brands: Brands
     private(set) var cells: [Cell]
@@ -233,7 +233,8 @@ struct Page {
             if steps == 0, let over = above(up), !cells[over].plain, gap(over, up) < gap(up, i) * 0.6, gap(up, i) - gap(over, up) > line * 0.3 { break }
             return up
         }
-        if let d = below(i), label(d) != nil, brief(d), gap(i, d) < max(line, cells[i].box.h) * 0.9 { return d }
+        // “Usage: 1.2 TB”自己带着数，说的是它自己，不是上面这个
+        if let d = below(i), label(d) != nil, brief(d), !cells[d].raw.contains(where: \.isNumber), gap(i, d) < max(line, cells[i].box.h) * 0.9 { return d }
         return nil
     }
 
@@ -281,9 +282,14 @@ struct Page {
             if role == nil { role = near.flatMap(label) }
             if p.cycle == nil { p.cycle = follow(i, k) ?? near.flatMap { cells[$0].beats.count == 1 ? cells[$0].beats[0].cycle : nil } }
             cells[i].prices[k].value = p; cells[i].prices[k].role = role
+            // 自己这半句，或者它的标签，写着是估的
+            cells[i].prices[k].rough = cells[i].prices[k].spots.contains { s in Self.rough.hits((reads[s.read].text as NSString).substring(with: reads[s.read].clause(s.range))) } || near.map { cells[$0].reads.contains { Self.rough.hits($0.text) } } == true
             cells[i].prices[k].weight = p.amount == 0 || p.minus || p.other || cells[i].pitch ? 0 : weight(role, cycled: p.cycle != nil, past: past)
         }
     }
+
+    /// 预估的、到今天为止累计的，最后扣多少还不知道。“预计扣款”不算，那是排好的下一次
+    private static let rough = Pattern(words: #"estimate[ds]?|est\.|projected|forecast(?:ed)?|(?:month|year)-to-date|so far|unbilled|accrued|geschatzt[a-z]*|hochrechnung|estime[es]*|estimad[oa]s?|stimat[oaie]|tahmini"#, "预估|估算|暂估|累计|本月至今|预计(?:费用|账单|总额|支出|消费)|見込み|概算")
 
     /// 说的是银行卡：自己这格写着卡号，或者旁边、上面那格写着
     private func plastic(_ i: Int) -> Bool {

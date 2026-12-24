@@ -708,8 +708,8 @@ def 断线会重连并补上():
 
 @scene
 def 密码失效就停下来说明():
-    g = Gmail(); g.put(); m = linked(g); g.password = 'changedchangedch'; g.drop(); m.until('失效', lambda s: s['邮箱'] == 'broken', 8); n = g.count('AUTHENTICATE'); time.sleep(3); same(g.count('AUTHENTICATE'), n, '不该一直重试')
-    same(m.state()['图标'], '蓝', '邮件停了，要让人看得见'); m.do('open', 0.7, 'tab mail', 0.6); assert '密码失效了' in m.text(); m.do('close', 0.3, 'window mail', 0.9); m.fill('应用专用密码', 'changedchangedch'); m.press('连接'); m.until('重新连上', lambda s: s['邮箱'] == 'live'); m.quit()
+    g = Gmail(); g.put(seen=True); m = linked(g); same(m.state()['图标'], ''); g.password = 'changedchangedch'; g.drop(); m.until('失效', lambda s: s['邮箱'] == 'broken', 8); n = g.count('AUTHENTICATE'); time.sleep(3); same(g.count('AUTHENTICATE'), n, '不该一直重试')
+    same(m.state()['图标'], '蓝', '邮件停了，要让人看得见'); m.do('open', 0.7, 'tab mail', 0.6); assert '密码失效了' in m.text(); m.do('close', 0.3, 'window mail', 0.9); m.fill('应用专用密码', 'changedchangedch'); m.press('连接'); m.until('重新连上，猫又睡了', lambda s: s['邮箱'] == 'live' and s['图标'] == ''); m.quit()
 
 @scene
 def 已读两边同步():

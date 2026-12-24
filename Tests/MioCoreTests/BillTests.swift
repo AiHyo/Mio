@@ -165,9 +165,12 @@ private struct Case: Decodable { var want: Want, scan: Shot }
 
     /// 细笔画挤在一起，billed annually 常被认丢几个字母；看不懂它，就会把折算的月价摆出来让人选
     @Test func 按年付认丢了字母也看得懂() {
-        for s in ["$8/month, bled annuall at $96", "$8 month, billed anally at $96", "$8/montn biled anualy at $96", "$8/month, bitled annuallyar $96", "$8/month, billed annualIy at $96", "$8/month, bil1ed annua1ly at $96"] { let b = read([s, "Renews on Mar 3, 2027"])[0]; #expect(b.amount == 96 && b.cycle == .yearly, "\(s) → \(b)") }
+        for s in ["$8/month, bled annuall at $96", "$8 month, billed anally at $96", "$8/montn biled anualy at $96", "$8/month, bitled annuallyar $96", "$8/month, billed annualIy at $96", "$8/month, bil1ed annua1ly at $96", "$8/month, billed annuallyy at $96"] { let b = read([s, "Renews on Mar 3, 2027"])[0]; #expect(b.amount == 96 && b.cycle == .yearly, "\(s) → \(b)") }
         for s in ["we based and also added a small plan", "cloud-based analytics", "based annually in london", "web-based analysis", "bed and alarm"] { #expect(Fold.mend(s) == s) }
         #expect(read(["Cloud-based analytics", "Next payment: $20 on January 5, 2027"])[0].cycle == nil)
+        // 漏了空格，后面紧跟着的是金额，头一位不能当成字母吃掉
+        for (s, n) in [("billed annual120 usd", "120 usd"), ("billed annual1,200 usd", "1,200 usd"), ("billed annual1.99 usd", "1.99 usd"), ("billed annual1 200 usd", "1 200 usd"), ("billed annually1200 usd", "1200 usd")] { #expect(Fold.mend(s).hasSuffix(n), "\(s) → \(Fold.mend(s))") }
+        #expect(Fold.mend("billed annua1 $96") == "billed annually $96" && Fold.mend("billed annual1 96 usd") == "billed annually 96 usd")
         // 中文那遍数字认错了，放大再看的那一眼和另一遍对得上，就听它们的
         func at(_ t: String, _ y: Double) -> Scrap { Scrap(text: t, x: 40, y: y, w: 260, h: 20) }
         let next = at("Renews on Mar 3, 2027", 90), scan = Scan(width: 800, height: 300, han: [at("$8/month, bXd anX $g6", 40), next], latin: [at("$8 month, bXd anX at $96", 40), next], close: [at("$8/month, billed annually at $96", 40)])
@@ -188,6 +191,23 @@ private struct Case: Decodable { var want: Want, scan: Shot }
         #expect(b.amount == nil || b.amounts.isEmpty, "\(b)"); #expect(b.amount != 120 || b.currency == "EUR"); #expect(!(b.amount == 120 && b.amounts.isEmpty), "两种货币，说不准是哪个：\(b)")
         #expect(read(["Price 10 kr", "Billed annually at ¥120", "Renews on January 5, 2027"])[0].amount == nil, "都看不出是哪国的钱，符号不一样，也不算")
         #expect(read(["HK$ plans available", "$8", "billed annually at $96", "Renews on January 5, 2027"])[0].amount != 8)
+    }
+
+    /// 预估出来的、到今天为止累计的，最后扣多少还不知道：只给参考，不填。旁边明细里的小数目不用列
+    @Test func 预估的金额只当作参考() {
+        for extra in [[], ["Product|Amount", "Droplets (2)|$13.92", "Snapshots|$0.71", "Subtotal|$14.63"]] {
+            let b = read(["Month-to-date usage", "$14.63", "Estimated monthly total: $18.94", "Your next invoice will be issued on January 1, 2027"] + extra)[0]
+            #expect(b.amount == nil && b.amounts.map(\.amount) == [Decimal(string: "18.94")!] && b.cycle == .monthly && b.day == Day(2027, 1, 1), "\(b)")
+        }
+        #expect(read(["本月预估费用合计：¥18.94", "下次扣款日期：2027年1月1日"])[0].amount == nil)
+        #expect(read(["Estimated total", "$18.94", "Next payment on January 1, 2027"])[0].amount == nil, "预估写在上面一行")
+        // 固定的月费不受旁边的用量、预估的税影响；“预计扣款”是排好的下一次，不是估的
+        #expect(read(["Pro plan", "$10/month", "Month-to-date usage: 1.2 TB", "Next payment on January 5, 2027"])[0].amount == 10)
+        #expect(read(["Estimated tax: $0.80", "Total: $10.79", "Next payment on January 5, 2027"])[0].amount == Decimal(string: "10.79"))
+        #expect(read(["预计扣款金额：¥25", "预计扣款日期：2027年1月5日"])[0].amount == 25)
+        // 估的和写死的都有，两个都列，不能只剩估的那个
+        let two = read(["Your plan: $10/month", "# Estimated monthly total: $18.94", "Next payment on January 5, 2027"])[0]
+        #expect(two.amount == nil && two.amounts.contains { $0.amount == 10 }, "\(two)")
     }
 
     /// 不限流量不是按流量计费
