@@ -165,7 +165,10 @@ enum Facts {
         for m in both.all(in: s) { list.append(Rhythm(cycle: .monthly, billing: false, range: m.range)) }
         for m in every.all(in: s) { let g = m.groups.filter { !$0.isEmpty }; if g.count >= 3, let n = Int(g[1]) ?? counts[g[1]], n > 0 { add(span(n, g[2]), m.range) } }
         for (cycle, pattern) in spans { for m in pattern.all(in: s) { add(cycle, m.range) } }
-        list.removeAll { r in both.hits(text.substring(with: r.range)) || (passing.hits(text.substring(to: r.range.location)) && !manner.hits(text.substring(with: r.range))) }
+        list.removeAll { r in
+            let before = text.substring(to: r.range.location), own = text.substring(with: r.range)
+            return both.hits(own) || bygone.hits(before) || (passing.hits(before) && !manner.hits(own))
+        }
         for i in list.indices {
             let r = list[i].range, before = text.substring(to: r.location), rest = text.substring(from: NSMaxRange(r)), own = text.substring(with: r)
             list[i].billing = paying.hits(before) || paid.hits(rest) || Self.own.hits(own) || (cjkPay.hits(before) && Fold.plain(own).count <= 3)
@@ -174,7 +177,9 @@ enum Facts {
     }
     private static let both = Pattern("包年包月|包月包年|年付月付|月付年付|monthly(?:/| or | and )(?:annual(?:ly)?|yearly)|(?:annual|yearly)(?:/| or | and )monthly")
     /// “这个月”“去年”“头一年”说的是日子，不是多久付一次；“下一笔月付”是
-    private static let passing = Pattern(#"(?<![a-z])(?:this|last|past|previous|current|next|first|rest of the|earlier this|diesen?|letzte[nrs]?|ce|dernier|este|bu|gecen) $"#)
+    private static let passing = Pattern(#"(?<![a-z])(?:this|current|next|first|rest of the|diesen?|ce|este|bu) $"#)
+    /// 以前那笔是怎么付的，管不着下一笔
+    private static let bygone = Pattern(#"(?<![a-z])(?:last|past|previous|earlier this|letzte[nrs]?|vorherige[nrs]?|dernier|derniere|ultim[oa]|gecen|onceki) $"#)
     private static let manner = Pattern(#"(?:ly|annual[ei]?|lich\w*|lik|uel\w*|ual\w*|nsal\w*|nsile|lijks|iel\w*|nal[ei]?)$"#)
     private static let paying = Pattern(#"(?<![a-z])(?:billed|bills?|paid|pay|payable|charged|invoiced|renew(?:s|ed|ing)?|facture\w*|factur\w*|cobr\w*|zahl\w*|fatturat\w*)(?: [a-z$€£\d.,]+){0,2} ?$"#)
     private static let paid = Pattern(#"^(?: olarak)? ?(?:billing|billed(?! (?:annual|year|quarter|month|week|every|once|semi|bi))|payments?|renewals?|charges?|invoic\w+|installments?|abgerechnet|zahl\w*|abrechnung|faturalandir\w*|odeme\w*|abbuchung)"#), own = Pattern(#"^(?:每?(?:半年|[月季年周])付|[月年]払い?|[包按] ?[月季年周])$"#), cjkPay = Pattern(#"(?:连续|自动续费|按)$"#)

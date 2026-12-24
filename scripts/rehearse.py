@@ -453,6 +453,16 @@ def 选窗口界面开着_就一直等():
     m.do('scan', 0.8, 'scan'); m.until('再按一次', at('add', 'new')); same(m.state()['草稿'], '乙 20 '); same(subprocess.run(['pgrep', '-P', str(m.p.pid)], capture_output=True, text=True).stdout, '', '不留在后台'); m.quit()
 
 @scene
+def 选窗口跨过零点_按选的那天算():
+    m = Mio(now='2026-12-24T23:59:57', reader=[{'after': 5}, [bill('甲')]]); m.do('scan'); m.until('过了零点才选', at('add', 'new'), 12); same(called(m), ['pick', '2026-12-25']); m.quit()
+
+@scene
+def 自己选的货币_收起再打开还算数():
+    m = Mio(now=NOW, reader=[[{**bill('甲'), 'amount': None, 'currency': None, 'amounts': [{'amount': 15}, {'amount': 1200}]}]]); m.do('open add', 0.7, 'copy image', 'paste'); m.until('认出来', at('add', 'new')); m.do(0.4); m.press('15'); m.do(0.3); assert '还差货币' in m.text(), m.text()
+    m.do('currency CNY', 0.3); assert '还差' not in m.text(), m.text(); m.do('close', 0.6, 'open', 0.7); m.press('1200'); m.do(0.3); assert '还差' not in m.text(), '选过的货币不能丢'
+    m.press('添加'); m.do(0.5); s = one(m, '甲'); same((s['amount'], s['currency']), ('1200', 'CNY')); m.quit()
+
+@scene
 def 选窗口时点了取消_什么都不发生():
     m = Mio(now=NOW, reader=[{'code': 5}, {'code': 6}]); m.do('scan', 1); s = m.state(); same((s['面板'], s['在看'], s['停在']), (False, False, [])); m.do('open', 0.6); same(m.state()['提示'], ''); m.do('close', 0.6)
     m.do('scan', 1, 'open', 0.5); same(m.state()['提示'], '这张图没看成，再试一次', '出了错要说'); m.quit()

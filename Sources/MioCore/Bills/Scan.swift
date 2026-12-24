@@ -13,7 +13,8 @@ extension Scrap {
         func size(_ s: Scrap) -> Double { Double(s.text.reduce(0) { $0 + ($1.isWhitespace ? 0 : 1) }) }
         let same = list.indices.filter { let o = list[$0]; return shared(o) > min(w * h, o.w * o.h) * 0.4 }
         guard same.isEmpty || size(self) > same.reduce(0) { $0 + size(list[$1]) } * 1.4 + 2 else { return nil }
-        return same.filter { let o = list[$0]; return shared(o) > o.w * o.h * 0.7 }
+        // 只压着一小半的，两边都留着，免得丢字
+        return same.filter { let o = list[$0]; return shared(o) > o.w * o.h * 0.5 }
     }
 }
 
@@ -58,9 +59,10 @@ extension Fold {
 }
 
 extension Fold {
-    /// 整理过的一行字里，补回认丢的字母：bled annuall、biled anualy 都是 billed annually。只补这一句，看不懂它会把折算的月价当真
+    /// 整理过的一行字里，补回认丢的字母：bled annuall、biled anualy 都是 billed annually。只补这一句，看不懂它会把折算的月价当真。
+    /// 只认这两个词里本来就有的字母，cloud-based analytics 这样的不能沾边
     static func mend(_ s: String) -> String { s.contains("ed an") ? annual.replace(in: s, with: "billed annually") : s }
-    private static let annual = Pattern(#"(?<![a-z])b[a-z]{1,4}ed an[a-z]*al[a-z]*"#)
+    private static let annual = Pattern(#"(?<![a-z])b[ilt]{1,4}ed an[nu]*al[ly]*(?:a[rt])?(?![a-z])"#)
 }
 
 /// 一条写法。查找的都是整理过的文字

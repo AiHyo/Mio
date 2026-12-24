@@ -48,6 +48,7 @@ private struct Case: Decodable { var want: Want, scan: Shot }
                 for (b, r) in zip(got, rows) {
                     #expect(b.amount == nil || b.amount == r.amount, "\(name)"); #expect(b.day == nil || b.day?.iso == r.day, "\(name)"); #expect(b.cycle == nil || cycle(b) == r.cycle, "\(name)")
                     #expect(([b.currency] + b.amounts.map(\.currency)).allSatisfy { $0 == nil || $0 == r.currency }, "\(name) 货币")
+                    #expect(b.amounts.allSatisfy { $0.amount == r.amount && ($0.cycle == nil || "\($0.cycle!.count) \($0.cycle!.unit.rawValue)" == r.cycle) }, "\(name) 列出来的金额")
                 }
                 continue
             }
@@ -63,6 +64,10 @@ private struct Case: Decodable { var want: Want, scan: Shot }
             check("周期", cycle(b), w.cycle, w.fine?.cycle); for o in b.amounts { check("选项的周期", o.cycle.map { "\($0.count) \($0.unit.rawValue)" }, w.cycle, w.fine?.cycle) }; #expect(!b.trial || w.trial == true || w.fine?.trial == true, "\(name) 不是试用")
             if let days = w.choice?.day { #expect(Set(b.days.map(\.iso)) == Set(days), "\(name) 该让人选日期") }
             if let list = w.choice?.amount { #expect(Set(b.amounts.map { "\($0.amount)" }) == Set(list.compactMap(plain)), "\(name) 该让人选金额") }
+            // 有标准答案的，列出来的只能是它。没有的（按用量算、没写下次多少钱），列页面上的让人自己挑
+            else if let right = plain(w.amount) { for o in b.amounts { check("列出来的金额", "\(o.amount)", right, nil) } }
+            else if let right = plain(w.fine?.amount), !b.amounts.isEmpty { #expect(b.amounts.contains { "\($0.amount)" == right }, "\(name) 列出来的金额里没有对的") }
+            if w.choice?.day == nil { for d in b.days { check("列出来的日期", d.iso, w.day, w.fine?.day) } }
             if w.complete, b.amount != nil, b.currency != nil, b.cycle != nil, b.day != nil, b.trial == (w.trial ?? false) { right += 1 }
         }
         #expect(right >= full, "四项全填对的只有 \(right) 页，以前有 \(full) 页")
@@ -152,6 +157,7 @@ private struct Case: Decodable { var want: Want, scan: Shot }
         let part = at("Next payment", 40, 96), full = at("Next payment: $20 on January 5, 2027", 40, 280)
         #expect(full.replaces(in: [part]) == [0]); #expect(part.replaces(in: [full]) == nil); #expect(full.replaces(in: [full]) == nil); #expect(full.replaces(in: []) == []); #expect(full.replaces(in: [at("别的一行", 40, 80, 130)]) == [])
         #expect(at("Next payment January 5, 2027", 40, 700).replaces(in: [part, at("January 5, 2027", 620, 120)]) == nil, "两栏都有了")
+        #expect(at("Next payment: $120", 0, 118).replaces(in: [at("$12", 100, 30)]) == [0], "只盖住六成，也是同一处")
     }
 
     @Test func 俄文字母认成的名字() { #expect(Fold.latin("ККВОХ") == "KKBOX" && Fold.latin("Яндекс Плюс") != "" && Fold.latin("KKBOX") == "KKBOX") }
@@ -159,11 +165,26 @@ private struct Case: Decodable { var want: Want, scan: Shot }
     /// 细笔画挤在一起，billed annually 常被认丢几个字母；看不懂它，就会把折算的月价摆出来让人选
     @Test func 按年付认丢了字母也看得懂() {
         for s in ["$8/month, bled annuall at $96", "$8 month, billed anally at $96", "$8/montn biled anualy at $96", "$8/month, bitled annuallyar $96"] { let b = read([s, "Renews on Mar 3, 2027"])[0]; #expect(b.amount == 96 && b.cycle == .yearly, "\(s) → \(b)") }
-        #expect(Fold.mend("we based and also added a small plan") == "we based and also added a small plan")
+        for s in ["we based and also added a small plan", "cloud-based analytics", "based annually in london", "web-based analysis", "bed and alarm"] { #expect(Fold.mend(s) == s) }
+        #expect(read(["Cloud-based analytics", "Next payment: $20 on January 5, 2027"])[0].cycle == nil)
         // 中文那遍数字认错了，放大再看的那一眼和另一遍对得上，就听它们的
         func at(_ t: String, _ y: Double) -> Scrap { Scrap(text: t, x: 40, y: y, w: 260, h: 20) }
         let next = at("Renews on Mar 3, 2027", 90), scan = Scan(width: 800, height: 300, han: [at("$8/month, bXd anX $g6", 40), next], latin: [at("$8 month, bXd anX at $96", 40), next], close: [at("$8/month, billed annually at $96", 40)])
         let b = Bill.read(scan, today: Self.today, brands: Self.brands)[0]; #expect(b.amount == 96 && b.cycle == .yearly, "\(b)")
+    }
+
+    /// 以前那笔是年付，不代表下一笔也是
+    @Test func 过去的付款周期不算数() {
+        for old in ["Previous annual payment: $120", "Last annual payment: $120", "Letzte jährliche Zahlung: 120 €"] {
+            let b = read([old, "Next payment: $10/month on January 5, 2027"])[0]; #expect(b.cycle == .monthly && b.amount == 10, "\(old) → \(b)")
+        }
+        #expect(read(["Next annual payment: $120 on January 5, 2027"])[0].cycle == .yearly)
+    }
+
+    /// 正好差十二倍，也得是同一种钱才算折算价
+    @Test func 不同货币不算折算价() {
+        let b = read(["Price $10", "Billed annually at €120", "Renews on January 5, 2027"])[0]
+        #expect(b.amount == nil || b.amounts.isEmpty, "\(b)"); #expect(b.amount != 120 || b.currency == "EUR"); #expect(!(b.amount == 120 && b.amounts.isEmpty), "两种货币，说不准是哪个：\(b)")
     }
 
     @Test func 没写多久一次的不猜() {

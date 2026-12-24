@@ -13,12 +13,15 @@ struct SubscriptionForm: View {
     var priced = true
     /// 从截图里认出来的，有几个选项分不清时，列出来让人点
     var bill: Bill?
+    /// 自己在菜单里选的货币。截图里的金额没写是哪种货币时，只认这个
+    var chosen: String?
     var isNew = false
     /// 第二个参数为真时表示正在打字，稍等一下再存
     let edit: ((inout Subscription) -> Void, Bool) -> Void
     let setDate: (Day) -> Void
     var setCycled: (Bool) -> Void = { _ in }
     var setPriced: (Bool) -> Void = { _ in }
+    var setChosen: (String) -> Void = { _ in }
     var submit: () -> Void = {}
 
     private enum Field { case name, amount, count, card, group }
@@ -30,8 +33,6 @@ struct SubscriptionForm: View {
     @State private var newGroup: String?
     @State private var custom = false
     @State private var picking = false
-    /// 自己在菜单里选的货币。截图里的金额没写是哪种货币时，只认这个
-    @State private var chosen: String?
 
     private var next: Charge { sub.next(from: model.today) }
 
@@ -49,7 +50,7 @@ struct SubscriptionForm: View {
 
             group {
                 row(T("金额")) {
-                    CurrencyMenu(code: sub.currency, known: priced) { code in chosen = code; setPriced(true); edit({ $0.currency = code }, false); amount = Money.plainText(sub.amount, code) }
+                    CurrencyMenu(code: sub.currency, known: priced) { code in setChosen(code); setPriced(true); edit({ $0.currency = code }, false); amount = Money.plainText(sub.amount, code) }
                     TextField("0.00", text: $amount).textFieldStyle(.plain).multilineTextAlignment(.trailing).monospacedDigit().focused($focus, equals: .amount)
                         .padding(.horizontal, 10).frame(width: 92, height: 29).inputBox(focused: focus == .amount, wrong: amountWrong).accessibilityLabel(T("金额")).onSubmit(done)
                 }

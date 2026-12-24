@@ -91,6 +91,7 @@ enum Rehearsal {
                 default: b.setData(data, forType: .png)
                 }
             case "paste": if !model.pasteImage(into: arg == "window" ? model.window : model.panel) { print("没当成图") }
+            case "currency": model.panel.draft?.chosen = arg; model.panel.draft?.priced = true; model.panel.draft?.sub.currency = arg  // 和在菜单里选一样
             case "scan": if let item = status.menu().items.first(where: { $0.title == T("选账单窗口，自动填") }) { _ = item.target?.perform(item.action) }
             case "cursor": model.cursor = pick()
             case "lock": Rehearsal.locked = true

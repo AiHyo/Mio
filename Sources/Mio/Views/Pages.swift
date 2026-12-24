@@ -231,11 +231,11 @@ struct NewPage: View {
             } content: {
                 VStack(spacing: 9) {
                     if d.bill != nil { read(d) }
-                    SubscriptionForm(sub: d.sub, dated: d.dated, cycled: d.cycled, priced: d.priced, bill: d.bill, isNew: true, edit: { change, _ in
+                    SubscriptionForm(sub: d.sub, dated: d.dated, cycled: d.cycled, priced: d.priced, bill: d.bill, chosen: d.chosen, isNew: true, edit: { change, _ in
                         guard nav.draft != nil else { return }
                         let was = nav.draft!.sub.cycle
                         change(&nav.draft!.sub); if nav.draft!.sub.cycle != was { nav.draft!.cycled = true }
-                    }, setDate: { day in Motion.run { nav.draft?.sub.setDate(day, now: Now.date); nav.draft?.dated = true } }, setCycled: { nav.draft?.cycled = $0 }, setPriced: { nav.draft?.priced = $0 }, submit: save)
+                    }, setDate: { day in Motion.run { nav.draft?.sub.setDate(day, now: Now.date); nav.draft?.dated = true } }, setCycled: { nav.draft?.cycled = $0 }, setPriced: { nav.draft?.priced = $0 }, setChosen: { nav.draft?.chosen = $0 }, submit: save)
                 }
             }
         }

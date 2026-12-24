@@ -18,7 +18,8 @@ enum Access: String { case allowed, denied, unasked }
     }
 
     /// 正在新建、还没点“添加”的订阅。dated、cycled、priced 是日期、周期、货币定下来没有；bill 是从账单页上认出来的原样
-    struct Draft { var sub: Subscription; var dated = false, cycled = true, priced = true; var bill: Bill? }
+    /// chosen 是自己在菜单里选的货币。截图里的金额没写是哪种货币时，只认这个
+    struct Draft { var sub: Subscription; var dated = false, cycled = true, priced = true; var bill: Bill?, chosen: String? }
     /// 一张截图里认出来好几个订阅时，一个一个地加
     struct Found: Identifiable { let id = UUID(); let bill: Bill; var added = false }
 

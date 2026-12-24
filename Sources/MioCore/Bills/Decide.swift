@@ -73,20 +73,21 @@ extension Page {
         /// “每月 8 美元，按年付”：写的是折算价，不是真正要扣的
         func folded(_ p: Sum<Price>) -> Bool {
             if let c = p.value.cycle { return billing.count == 1 && billing[0].span > c.span }
-            // 没写周期，但是按年付，而且正好是那个年价的十二分之一
-            return billing == [.yearly] && prices.contains { q in q.value.cycle == .yearly && abs(q.value.amount - p.value.amount * 12) <= q.value.amount * Decimal(0.015) }
+            // 没写周期，但是按年付，而且差不多就是那个年价的十二分之一。得是同一种钱
+            return billing == [.yearly] && live.contains { q in q.value.cycle == .yearly && offer(q.value).currency == offer(p.value).currency && abs(q.value.amount - p.value.amount * 12) <= q.value.amount * Decimal(0.015) }
         }
         // 写明了续订价的，旁边那些没写明的就不看了
         let bar = top >= 10 ? top : live.contains { $0.role == .renew && $0.weight == top && !folded($0) } ? top : top - 2
         let real = live.filter { !folded($0) && $0.weight >= bar }
         var offers = Self.unique(real.map { offer($0.value) })
         if offers.count > 1, let one = stand(out: real) ?? sum(real, of: prices) ?? nearest(real, to: found, bill.day) { offers = [offer(one.value)] }
-        if offers.count > 3 { offers = Self.unique(real.filter { $0.weight == top }.map { offer($0.value) }) }
+        /// 按用量算的，每期都不一样，只当作参考。明细里的小数目就不用列了
+        let metered = inside.contains { i in cells[i].reads.contains { Self.metered.hits($0.text) } }
+        if offers.count > (metered ? 1 : 3) { offers = Self.unique(real.filter { $0.weight == top }.map { offer($0.value) }) }
         var chosen: Sum<Price>?
         if offers.count == 1, real.contains(where: { $0.value.sure && offer($0.value) == offers[0] }) {
             chosen = real.first { $0.value.sure && offer($0.value) == offers[0] }
-            // 按用量算的，每期都不一样，只当作参考
-            if inside.contains(where: { i in cells[i].reads.contains { Self.metered.hits($0.text) } }) { chosen = nil }
+            if metered { chosen = nil }
             // 写着“+ 税”，下面又有含税的合计，不知道会扣哪个
             if real.contains(where: \.value.plusTax), let sum = prices.filter({ $0.role == .total && $0.value.amount > offers[0].amount && $0.value.amount < offers[0].amount * 2 }).first { offers.append(offer(sum.value)); chosen = nil }
             // 有个大字写着的价格，选中的却是一句话里顺口提到的：不知道哪个才是，让人点
@@ -129,7 +130,7 @@ extension Page {
         return bill
     }
 
-    private static let metered = Pattern(#"varies|usage-based|based on (?:your )?usage|pay[- ]as[- ]you[- ]go|metered|按量|后付费|从量|以实际.{0,6}为准"#)
+    private static let metered = Pattern(#"varies|usage-based|based on (?:your )?usage|pay[- ]as[- ]you[- ]go|metered|month-to-date|按量|后付费|从量|以实际.{0,6}为准"#)
 
     /// 几个价格里有一个字号大得多，那是现在订的
     private func stand(out list: [Sum<Price>]) -> Sum<Price>? {

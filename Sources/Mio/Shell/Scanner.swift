@@ -50,7 +50,8 @@ import UniformTypeIdentifiers
         }
     }
 
-    func pick(today: Day, for nav: Nav) {
+    /// 界面可能开了很久才选，今天是哪天，按选的时候算
+    func pick(for nav: Nav, today: @escaping () -> Day) {
         cancel(); let mine = turn
         Task {
             // 这里不掐时间：系统的界面开着，就得有人等着接。再按一次快捷键，新的那个会接过去
@@ -58,7 +59,7 @@ import UniformTypeIdentifiers
             guard turn == mine else { return }
             // 5 是自己点了取消，或者一直没选
             guard let shot = r.output, !shot.isEmpty else { if r.code != 5, !r.late { onDone(nil, nav) }; return }
-            onShot(nav); read({ shot }, today: today, for: nav)
+            onShot(nav); read({ shot }, today: today(), for: nav)
         }
     }
 

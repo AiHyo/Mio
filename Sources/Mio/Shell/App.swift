@@ -187,7 +187,7 @@ final class App: NSObject, NSApplicationDelegate {
     // MARK: 看账单
 
     /// 请系统打开选窗口界面。面板先让开，免得挡着要选的窗口
-    private func scan(for nav: Nav) { panel.close(); model.scanner.pick(today: model.today, for: nav) }
+    private func scan(for nav: Nav) { panel.close(); model.scanner.pick(for: nav) { [unowned self] in model.today } }
 
     /// 从管理窗口里开始的，结果也回到管理窗口
     private func showReading(_ nav: Nav) {

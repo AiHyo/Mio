@@ -54,13 +54,17 @@ final class Hotkey {
         return true
     }
 
-    /// 一起换几个。对调的时候先都放开，免得互相占着；别的时候不放，新的登记不上，原来的还能接着用。返回哪些登记上了
+    /// 一起换几个，返回哪些是照着要求来的。各换各的，登记不上的接着用原来的；
+    /// 要用到别人原来的键时，得先都放开再登记，这时有一个不成就全部退回去，不然有人会两头落空
     static func settle(_ keys: [(key: Hotkey, text: String?)]) -> [Bool] {
         let was = keys.map(\.key.current)
-        if keys.indices.contains(where: { i in keys[i].text != nil && was.indices.contains { $0 != i && was[$0] == keys[i].text } }) { for k in keys { _ = k.key.use(nil) } }
-        let ok = keys.map { $0.key.use($0.text) }
-        for i in keys.indices where !ok[i] && keys[i].key.current == nil { _ = keys[i].key.use(was[i]) }
-        return ok
+        func each(_ texts: [String?]) -> [Bool] { zip(keys, texts).map { $0.key.use($1) } }
+        let want = keys.map(\.text), none = [String?](repeating: nil, count: keys.count)
+        guard want.indices.contains(where: { i in want[i] != nil && was.indices.contains { $0 != i && was[$0] == want[i] } }) else { return each(want) }
+        _ = each(none); let ok = each(want)
+        guard ok.contains(false) else { return ok }
+        _ = each(none); _ = each(was)
+        return zip(want, was).map { $0 == $1 }
     }
 
     private func install() {
