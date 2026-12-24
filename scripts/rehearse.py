@@ -507,7 +507,9 @@ def 从没问过的_点了打开才去问():
 def 更新后先说明再读密码():
     g = Gmail(); g.put('Chase <bank@example.com>', '账单'); m = Mio([], settings={'mailAccount': 'cat@example.com'}, gmail=g, locked=True)
     s = m.until('先说明', lambda s: s['问'] == 'Mio 更新好了'); same(s['邮箱'], 'locked', '还没去读')
-    m.press('以后再说'); same(m.state()['邮箱'], 'locked'); assert '始终允许' in m.text(); m.press('继续'); m.until('连上', lambda s: s['邮箱'] == 'live' and s['未读'] == 1, 8)
+    m.press('以后再说'); same(m.state()['邮箱'], 'locked'); assert '始终允许' in m.text()
+    # 说明被点掉了，邮件还停着，菜单栏的猫不能装作没事
+    m.do('close', 0.5); same(m.state()['图标'], '蓝'); m.do('open', 0.6); assert '邮件' in m.text() and '!' in m.text(), m.text(); m.do('tab mail', 0.5); m.press('继续'); m.until('连上', lambda s: s['邮箱'] == 'live' and s['未读'] == 1, 8)
     # 还没让读密码的时候标了已读，连上以后要补给 Gmail，不能变回未读
     m.do('close', 1.5); home = m.home; m.quit(); g.put('Notion <n@example.com>', '周报'); m = Mio(home=home, gmail=g, locked=True); m.until('先说明', lambda s: s['问'] == 'Mio 更新好了'); m.press('以后再说'); same(m.state()['未读'], 1)
     m.press('全部已读'); same(m.state()['未读'], 0); m.press('继续'); m.until('连上', lambda s: s['邮箱'] == 'live' and s['未读'] == 1, 8); time.sleep(0.5); same([l.seen for l in g.letters], [True, False], '第一封补标了已读，新来的那封还没读'); m.quit()
@@ -707,7 +709,7 @@ def 断线会重连并补上():
 @scene
 def 密码失效就停下来说明():
     g = Gmail(); g.put(); m = linked(g); g.password = 'changedchangedch'; g.drop(); m.until('失效', lambda s: s['邮箱'] == 'broken', 8); n = g.count('AUTHENTICATE'); time.sleep(3); same(g.count('AUTHENTICATE'), n, '不该一直重试')
-    m.do('open', 0.7, 'tab mail', 0.6); assert '密码失效了' in m.text(); m.do('close', 0.3, 'window mail', 0.9); m.fill('应用专用密码', 'changedchangedch'); m.press('连接'); m.until('重新连上', lambda s: s['邮箱'] == 'live'); m.quit()
+    same(m.state()['图标'], '蓝', '邮件停了，要让人看得见'); m.do('open', 0.7, 'tab mail', 0.6); assert '密码失效了' in m.text(); m.do('close', 0.3, 'window mail', 0.9); m.fill('应用专用密码', 'changedchangedch'); m.press('连接'); m.until('重新连上', lambda s: s['邮箱'] == 'live'); m.quit()
 
 @scene
 def 已读两边同步():

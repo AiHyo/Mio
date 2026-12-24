@@ -60,9 +60,9 @@ extension Fold {
 
 extension Fold {
     /// 整理过的一行字里，补回认丢的字母：bled annuall、biled anualy 都是 billed annually。只补这一句，看不懂它会把折算的月价当真。
-    /// 只认这两个词里本来就有的字母，cloud-based analytics 这样的不能沾边
+    /// 只认这两个词里本来就有的字母，和长得像 l 的 i、1、|；cloud-based analytics 这样的不能沾边
     static func mend(_ s: String) -> String { s.contains("ed an") ? annual.replace(in: s, with: "billed annually") : s }
-    private static let annual = Pattern(#"(?<![a-z])b[ilt]{1,4}ed an[nu]*al[ly]*(?:a[rt])?(?![a-z])"#)
+    private static let annual = Pattern(#"(?<![a-z])b[ilt1|]{1,4}ed an[nu]*a[li1|]{1,3}y?(?:a[rt])?(?![a-z])"#)
 }
 
 /// 一条写法。查找的都是整理过的文字

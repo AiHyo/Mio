@@ -8,6 +8,8 @@ import Synchronization
 @Observable final class MailBox {
     /// locked 是密码还在，但要用户在系统弹窗里点头才读得到，通常是刚更新过
     enum State: Equatable { case off, connecting, live, offline, broken, locked }
+    /// 停着，要人处理了才能接着收信：密码失效了，或者更新后还没让读
+    var stuck: Bool { state == .broken || state == .locked }
     private(set) var state = State.off
     private(set) var letters: [Letter] = []
     @ObservationIgnored private var man: Mailman?

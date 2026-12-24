@@ -48,6 +48,7 @@ private struct Case: Decodable { var want: Want, scan: Shot }
                 for (b, r) in zip(got, rows) {
                     #expect(b.amount == nil || b.amount == r.amount, "\(name)"); #expect(b.day == nil || b.day?.iso == r.day, "\(name)"); #expect(b.cycle == nil || cycle(b) == r.cycle, "\(name)")
                     #expect(([b.currency] + b.amounts.map(\.currency)).allSatisfy { $0 == nil || $0 == r.currency }, "\(name) 货币")
+                    #expect(b.days.allSatisfy { $0.iso == r.day }, "\(name) 列出来的日期")
                     #expect(b.amounts.allSatisfy { $0.amount == r.amount && ($0.cycle == nil || "\($0.cycle!.count) \($0.cycle!.unit.rawValue)" == r.cycle) }, "\(name) 列出来的金额")
                 }
                 continue
@@ -164,7 +165,7 @@ private struct Case: Decodable { var want: Want, scan: Shot }
 
     /// 细笔画挤在一起，billed annually 常被认丢几个字母；看不懂它，就会把折算的月价摆出来让人选
     @Test func 按年付认丢了字母也看得懂() {
-        for s in ["$8/month, bled annuall at $96", "$8 month, billed anally at $96", "$8/montn biled anualy at $96", "$8/month, bitled annuallyar $96"] { let b = read([s, "Renews on Mar 3, 2027"])[0]; #expect(b.amount == 96 && b.cycle == .yearly, "\(s) → \(b)") }
+        for s in ["$8/month, bled annuall at $96", "$8 month, billed anally at $96", "$8/montn biled anualy at $96", "$8/month, bitled annuallyar $96", "$8/month, billed annualIy at $96", "$8/month, bil1ed annua1ly at $96"] { let b = read([s, "Renews on Mar 3, 2027"])[0]; #expect(b.amount == 96 && b.cycle == .yearly, "\(s) → \(b)") }
         for s in ["we based and also added a small plan", "cloud-based analytics", "based annually in london", "web-based analysis", "bed and alarm"] { #expect(Fold.mend(s) == s) }
         #expect(read(["Cloud-based analytics", "Next payment: $20 on January 5, 2027"])[0].cycle == nil)
         // 中文那遍数字认错了，放大再看的那一眼和另一遍对得上，就听它们的
@@ -185,6 +186,14 @@ private struct Case: Decodable { var want: Want, scan: Shot }
     @Test func 不同货币不算折算价() {
         let b = read(["Price $10", "Billed annually at €120", "Renews on January 5, 2027"])[0]
         #expect(b.amount == nil || b.amounts.isEmpty, "\(b)"); #expect(b.amount != 120 || b.currency == "EUR"); #expect(!(b.amount == 120 && b.amounts.isEmpty), "两种货币，说不准是哪个：\(b)")
+        #expect(read(["Price 10 kr", "Billed annually at ¥120", "Renews on January 5, 2027"])[0].amount == nil, "都看不出是哪国的钱，符号不一样，也不算")
+        #expect(read(["HK$ plans available", "$8", "billed annually at $96", "Renews on January 5, 2027"])[0].amount != 8)
+    }
+
+    /// 不限流量不是按流量计费
+    @Test func 不限流量的照样填() {
+        #expect(read(["Unmetered bandwidth", "$10/month", "Next payment on January 5, 2027"])[0].amount == 10)
+        #expect(read(["Metered billing", "$10/month", "Next payment on January 5, 2027"])[0].amount == nil)
     }
 
     @Test func 没写多久一次的不猜() {

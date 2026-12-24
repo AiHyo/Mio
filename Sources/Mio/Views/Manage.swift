@@ -117,7 +117,7 @@ private struct SubsPane: View {
             }
             .padding(.init(top: 15, leading: 20, bottom: 6, trailing: 16)).frame(minHeight: 48)
             HStack(spacing: 10) {
-                Segments(options: [(false, T("使用中")), (true, T("已退订"))], value: stage.ended, badge: [false: model.active.count, true: model.ended.count]) { stage.ended = $0 }
+                Segments(options: [(false, T("使用中")), (true, T("已退订"))], value: stage.ended, badge: [false: Segments<Bool>.count(model.active.count), true: Segments<Bool>.count(model.ended.count)]) { stage.ended = $0 }
                 Spacer(minLength: 0)
                 if !all.isEmpty { Text(stage.ended ? T("一年少花 %@", Say.total(Ledger.yearly(all))) : T("一年约 %@", Say.total(Ledger.yearly(all)))).note12().monospacedDigit() }
             }

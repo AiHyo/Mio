@@ -210,13 +210,18 @@ final class App: NSObject, NSApplicationDelegate {
         model.scanner.shortcut = Hotkey.title(ok[1] ? new.scanKey : scanKey.current ?? "")
         if ok.contains(false) {
             model.window.say(T("这个快捷键被别的应用占用了"))
-            // 设置里写着的，要和真正管用的一样
-            if ready { model.set { if !ok[0], let k = hotkey.current { $0.hotkey = k }; if !ok[1], let k = scanKey.current { $0.scanKey = k } } }
+            // 设置里写着的，要和真正管用的一样。没改过、只是一直没登记上的不动，也许下次就能用了
+            if ready {
+                model.set {
+                    if !ok[0], hotkey.current != nil || new.hotkey != old.hotkey { $0.hotkey = hotkey.current }
+                    if !ok[1], scanKey.current != nil || new.scanKey != old.scanKey { $0.scanKey = scanKey.current ?? "" }
+                }
+            }
         }
         if new.primaryOnly != old.primaryOnly { model.mail.show(primaryOnly: new.primaryOnly) }
     }
 
-    private func updateIcon() { status.update(due: model.due.count, unread: model.mail.unread.count, count: model.settings.showCount) }
+    private func updateIcon() { status.update(due: model.due.count, unread: model.mail.unread.count, stuck: model.mail.stuck, count: model.settings.showCount) }
 
     private func menu() -> NSMenu {
         let m = NSMenu()

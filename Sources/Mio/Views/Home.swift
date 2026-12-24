@@ -15,7 +15,7 @@ struct HomePage: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 6) {
-                Segments(options: [(Tab.subs, T("订阅")), (.mail, T("邮件"))], value: model.tab, badge: [.mail: model.mail.unread.count]) { tab in slide = tab == .mail ? 1 : -1; model.tab = tab }
+                Segments(options: [(Tab.subs, T("订阅")), (.mail, T("邮件"))], value: model.tab, badge: [.mail: model.mail.stuck ? "!" : Segments<Tab>.count(model.mail.unread.count)]) { tab in slide = tab == .mail ? 1 : -1; model.tab = tab }
                 Spacer(minLength: 0)
                 if model.tab == .subs {
                     Button { nav.add() } label: { GlyphView(glyph: .plus) }.buttonStyle(RoundButton(primary: true)).keyboardShortcut("n").accessibilityLabel(T("添加订阅")).help(T("添加订阅"))
@@ -87,7 +87,7 @@ struct Hero: View {
     private var pose: Pose {
         if model.joyful { return .joy }
         if model.tab == .subs { return !model.subs.isEmpty && model.due.isEmpty ? .sleep : .awake }
-        switch model.mail.state { case .off: return .awake; case .broken: return .sad; default: return model.mail.unread.isEmpty ? .sleep : .mail }
+        switch model.mail.state { case .off, .locked: return .awake; case .broken: return .sad; default: return model.mail.unread.isEmpty ? .sleep : .mail }
     }
 
     private var text: (String, String, Text) {

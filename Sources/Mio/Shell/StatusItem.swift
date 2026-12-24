@@ -1,11 +1,12 @@
 import AppKit
 
-/// 菜单栏上的猫。没事时闭眼，有事时睁眼并亮一个小点：红色是快扣款，蓝色是只有新邮件。
+/// 菜单栏上的猫。没事时闭眼，有事时睁眼并亮一个小点：红色是快扣款，蓝色是有新邮件，或者邮箱停着等人处理。
 final class StatusItem: NSObject {
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let dot = CALayer()
     private let dotView = NSView(frame: NSRect(x: 0, y: 0, width: 7, height: 7))
-    private var shown: (awake: Bool, dot: Int, count: Int)?
+    /// dot：0 没有，1 蓝，2 红
+    private(set) var shown: (dot: Int, count: Int)?
     var onClick: () -> Void = {}
     var menu: () -> NSMenu = { NSMenu() }
 
@@ -17,7 +18,7 @@ final class StatusItem: NSObject {
         // 系统会记住上次可不可见，每次都明确说一遍
         item.isVisible = !Shelf.quiet
         dotView.wantsLayer = true; dotView.layer?.cornerRadius = 3.5; button.addSubview(dotView)
-        update(due: 0, unread: 0, count: false)
+        update(due: 0, unread: 0, stuck: false, count: false)
     }
 
     @objc private func clicked() {
@@ -25,13 +26,14 @@ final class StatusItem: NSObject {
         if e?.type == .rightMouseDown || e?.modifierFlags.contains(.control) == true { item.menu = menu(); item.button?.performClick(nil); item.menu = nil } else { onClick() }
     }
 
-    func update(due: Int, unread: Int, count: Bool) {
-        let kind = due > 0 ? 2 : unread > 0 ? 1 : 0, n = count ? due + unread : 0
-        guard let button = item.button, shown == nil || shown! != (kind > 0, kind, n) else { return }
-        shown = (kind > 0, kind, n)
+    func update(due: Int, unread: Int, stuck: Bool, count: Bool) {
+        let kind = due > 0 ? 2 : unread > 0 || stuck ? 1 : 0, n = count ? due + unread : 0
+        guard let button = item.button else { return }
+        button.setAccessibilityLabel(T("Mio，%d 项快扣款，%d 封未读邮件", due, unread) + (stuck ? T("、") + T("邮箱停着，等你处理") : ""))
+        guard shown == nil || shown! != (kind, n) else { return }
+        shown = (kind, n)
         button.image = Self.image(awake: kind > 0, notch: kind > 0)
         button.title = n > 0 ? " \(n)" : ""
-        button.setAccessibilityLabel(T("Mio，%d 项快扣款，%d 封未读邮件", due, unread))
         dotView.isHidden = kind == 0
         dotView.layer?.backgroundColor = (kind == 2 ? NSColor.systemRed : .systemBlue).cgColor
         button.needsLayout = true; button.layoutSubtreeIfNeeded()

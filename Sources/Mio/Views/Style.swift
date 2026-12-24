@@ -159,11 +159,14 @@ struct Press: ButtonStyle {
 struct Segments<Value: Hashable>: View {
     let options: [(Value, String)]
     let value: Value
-    var badge: [Value: Int] = [:]
+    var badge: [Value: String] = [:]
     /// 两边留白少一点，给字长的语言用
     var tight = false
     let pick: (Value) -> Void
     @Namespace private var space
+
+    /// 几个。一个都没有就不写
+    static func count(_ n: Int) -> String { n > 0 ? "\(n)" : "" }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -172,7 +175,7 @@ struct Segments<Value: Hashable>: View {
                 Button { Motion.run { pick(option) } } label: {
                     HStack(spacing: 4) {
                         Text(title)
-                        if let n = badge[option], n > 0 { Rolling(text: "\(n)", size: 13, weight: .medium).opacity(0.6) }
+                        if let mark = badge[option], !mark.isEmpty { Rolling(text: mark, size: 13, weight: .medium).opacity(0.6) }
                     }
                     .font(.system(size: 13, weight: .medium)).monospacedDigit().lineLimit(1).fixedSize().foregroundStyle(on ? Ink.text : Ink.second)
                     .padding(.horizontal, tight ? 8 : 11).frame(height: 25)
