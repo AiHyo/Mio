@@ -8,6 +8,9 @@ import json, os, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from gmail import Gmail
+
 ROOT = Path(__file__).resolve().parent.parent
 APP = ROOT / 'build/Mio-dev.app/Contents/MacOS/Mio'
 AX = ROOT / '.build/ax'
@@ -20,11 +23,11 @@ def sub(name, day, leads=(3, 1), **more):
 class Mio:
     """启动一份 Mio，now 是假装的当前时间"""
 
-    def __init__(self, subs=(), now=None, reminded='2026-01-01T00:00:00Z', settings=None, home=None, zone='Asia/Shanghai'):
+    def __init__(self, subs=(), now=None, reminded='2026-01-01T00:00:00Z', settings=None, home=None, zone='Asia/Shanghai', gmail=None):
         self.home = home or tempfile.mkdtemp(prefix='mio-')
         if home is None:
             Path(self.home, 'mio.json').write_text(json.dumps({'subscriptions': list(subs), 'settings': {'theme': 'light', **(settings or {})}, 'reminded': reminded}))
-        env = {**os.environ, 'MIO_HOME': self.home, 'MIO_REHEARSE': 'quiet', 'TZ': zone, **({'MIO_NOW': now} if now else {})}
+        env = {**os.environ, 'MIO_HOME': self.home, 'MIO_REHEARSE': 'quiet', 'TZ': zone, **({'MIO_NOW': now} if now else {}), **({'MIO_MAIL': str(gmail.port), 'MIO_PASS': gmail.password} if gmail else {})}
         self.p = subprocess.Popen([APP], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
         time.sleep(0.5)
 
@@ -46,6 +49,17 @@ class Mio:
             r = subprocess.run([AX, str(self.p.pid), 'press', n], capture_output=True, text=True)
             assert r.returncode == 0, r.stdout.strip() or r.stderr.strip()
             time.sleep(0.45)
+
+    def fill(self, name, text):
+        r = subprocess.run([AX, str(self.p.pid), 'focus', name], capture_output=True, text=True); assert r.returncode == 0, r.stdout.strip(); self.do(0.15, f'retype {text}', 0.15)
+
+    def until(self, what, test, limit=6):
+        """等到某个状态出现，最多等这么多秒"""
+        end = time.time() + limit
+        while time.time() < end:
+            if test(s := self.state()): return s
+            time.sleep(0.1)
+        raise AssertionError(f'等了 {limit} 秒没等到：{what}。现在是 {s}')
 
     def text(self): return subprocess.run([AX, str(self.p.pid), 'tree'], capture_output=True, text=True).stdout
 
@@ -183,6 +197,69 @@ def 备份能导出和导入():
     m = Mio([sub('Claude', '2027-01-20'), sub('ChatGPT', '2027-01-21')], now=NOW, settings={'mailAccount': 'me@example.com'}); f = m.home + '/备份.json'
     m.do(f'export {f}'); assert 'me@example.com' not in Path(f).read_text(), '备份里不该有邮箱地址'; m.do('end Claude', f'import {f}', 0.3); same(one(m, 'Claude').get('ended'), None); same(m.saved()['settings']['mailAccount'], 'me@example.com', '邮箱连接不变')
     assert any(p.name.startswith('before-import') for p in Path(m.home, 'Backups').iterdir()), '导入前没有留一份'; Path(f).write_text('不是备份'); assert '导入失败' in ''.join(m.do(f'import {f}')); same(len(m.saved()['subscriptions']), 2); m.quit()
+
+
+# ---- 邮箱，连的是本机的假 Gmail ----
+
+ME = 'me@example.com'
+def linked(g, home=None, **settings):
+    """已经连好、第一次列完的状态"""
+    if home is None:
+        home = tempfile.mkdtemp(prefix='mio-'); Path(home, 'mio.json').write_text(json.dumps({'subscriptions': [], 'settings': {'theme': 'light', 'mailAccount': ME, **settings}, 'reminded': '2026-01-01T00:00:00Z'}))
+    m = Mio(home=home, now=NOW, gmail=g); m.until('连上', lambda s: s['邮箱'] == 'live'); return m
+
+@scene
+def 第一次连接_列出未读但不弹():
+    g = Gmail(); g.put('Chase <bank@example.com>', '你的 12 月账单已经出来了', '还款截止日是 1 月 18 日。'); g.put(subject='很久以前', age=40 * 86400); g.put('看过的 <a@example.com>', '看过的', seen=True)
+    g.put('商店 <shop@example.com>', '全场五折', category='promotions'); g.put('GitHub <noreply@example.com>', '=?乱=码', None, '<html><style>a{}</style><p>你的&nbsp;密钥</p><p>https://github.com/x 已添加</p>')
+    m = Mio(now=NOW, gmail=g); m.do('window mail', 1); m.fill('Gmail 地址', ME); m.fill('应用专用密码', 'wrong wrong wrong w'); m.press('连接'); m.do(0.6); assert '不是登录密码' in m.text(), m.text(); same(m.state()['邮箱'], 'off')
+    m.fill('应用专用密码', 'abcd efgh ijkl mnop'); m.press('连接'); s = m.until('连上', lambda s: s['邮箱'] == 'live'); m.do(0.8)
+    same(s['信'], [['GitHub', '=?乱=码', '你的 密钥 已添加', '未读'], ['Chase', '你的 12 月账单已经出来了', '还款截止日是 1 月 18 日。', '未读']]); same(m.state()['卡片'], '', '第一次不弹'); assert '连上了' in m.text(); same(m.saved()['settings']['mailAccount'], ME)
+    home = m.quit(); assert not any('abcdefghijklmnop' in p.read_text(errors='ignore') for p in Path(home).rglob('*') if p.is_file()), '密码不该写进文件'
+
+@scene
+def 新邮件马上弹_多封合并():
+    g = Gmail(); m = linked(g); asked = len(g.log); t = time.time(); g.put('Chase <bank@example.com>', '账单', '1 月 18 日还款'); s = m.until('卡片', lambda s: s['卡片']); took = time.time() - t
+    same((s['卡片'], s['内容'], s['未读']), ('Chase', ['账单', '1 月 18 日还款'], 1)); assert took < 2.5, f'太慢了：{took:.1f} 秒'; m.do('fold', 0.6)
+    for i in range(3): g.put(f'店{i} <{i}@example.com>', f'第{i}封'); time.sleep(0.15)
+    s = m.until('合并', lambda s: '3' in s['卡片']); same((s['卡片'], s['内容']), ('来了 3 封新邮件', ['店2、店1、店0'])); m.do('fold', 0.5)
+    n = len(g.log); time.sleep(2.5); same(len(g.log), n, '空闲时不该再去问服务器'); assert g.log[-1] == 'IDLE'; m.quit()
+
+@scene
+def 断线会重连并补上():
+    g = Gmail(); old = g.put(subject='早就有的'); m = linked(g); g.down = True; g.drop(); m.until('断线', lambda s: s['邮箱'] == 'offline'); g.put('Chase <bank@example.com>', '断线时来的'); g.down = False
+    s = m.until('补上', lambda s: s['邮箱'] == 'live' and s['卡片'], 8); same((s['内容'][0], s['未读']), ('断线时来的', 2)); m.do('fold', 0.4)
+    home = m.quit(); g.put('Uber <u@example.com>', '没开 Mio 时来的'); g.letters.remove(old); m = linked(g, home); s = m.until('重启后补上', lambda s: s['卡片']); same((s['卡片'], s['未读']), ('Uber', 2), '重启后只弹新的，归档的也去掉'); m.quit()
+
+@scene
+def 密码失效就停下来说明():
+    g = Gmail(); g.put(); m = linked(g); g.password = 'changedchangedch'; g.drop(); m.until('失效', lambda s: s['邮箱'] == 'broken', 8); n = g.count('AUTHENTICATE'); time.sleep(3); same(g.count('AUTHENTICATE'), n, '不该一直重试')
+    m.do('open', 0.7, 'tab mail', 0.6); assert '密码失效了' in m.text(); m.do('close', 0.3, 'window mail', 0.9); m.fill('应用专用密码', 'changedchangedch'); m.press('连接'); m.until('重新连上', lambda s: s['邮箱'] == 'live'); m.quit()
+
+@scene
+def 已读两边同步():
+    g = Gmail(); a, b, c = g.put(subject='甲'), g.put(subject='乙'), g.put(subject='丙'); m = linked(g); same(m.state()['未读'], 3); g.read(a); m.until('手机上读了', lambda s: s['未读'] == 2); g.archive(b); m.until('手机上归档了', lambda s: s['未读'] == 1 and len(s['信']) == 2)
+    m.do('open', 0.7, 'tab mail', 0.5); m.press('全部已读'); m.do(0.4); same(c.seen, True, '告诉了 Gmail'); m.press('撤销'); m.do(0.4); same(c.seen, False, '撤销'); m.press('丙'); same(m.state()['未读'], 0, '点开就算读了'); m.quit()
+
+@scene
+def 哪些邮件不弹():
+    g = Gmail(); m = linked(g, muted=['shop@example.com']); g.put('商店 <Shop@example.com>', '又来了'); m.until('静音的也列出来', lambda s: s['未读'] == 1); g.put('论坛 <f@example.com>', '回复', category='forums'); time.sleep(1.5); s = m.state(); same((s['卡片'], s['未读']), ('', 1))
+    m.do('open', 0.6, 'tab mail', 0.3); g.put(subject='正看着邮件页'); m.until('直接出现在列表里', lambda s: s['未读'] == 2); same(m.state()['卡片'], ''); m.do('close', 0.4, 'window mail', 0.8); m.press('只提醒主要分类'); m.until('全部分类', lambda s: s['未读'] == 3); same(m.state()['卡片'], '', '切换分类不弹'); m.quit()
+    m = Mio(home=m.home, now='2026-12-24T23:40:00', gmail=g); m.until('连上', lambda s: s['邮箱'] == 'live'); g.put(subject='夜里来的'); m.until('夜里也收', lambda s: s['未读'] == 4); same(m.state()['卡片'], '', '夜里只亮小点'); m.quit()
+
+@scene
+def 锁屏时来的等解锁再说():
+    g = Gmail(); m = linked(g); m.do('lock'); a = g.put('甲 <a@example.com>', '在手机上读了'); g.put('乙 <b@example.com>', '还没读'); m.until('收到', lambda s: s['未读'] == 2); same(m.state()['卡片'], '', '锁屏时'); a.seen = True
+    m.do('unlock'); s = m.until('解锁后', lambda s: s['卡片'], 8); same((s['卡片'], s['未读']), ('乙', 1)); m.quit()
+
+@scene
+def 服务器装死也能恢复():
+    g = Gmail(); m = linked(g); g.dead = True; g.put(subject='装死时来的', quiet=True); m.do('wake'); m.until('发现断了', lambda s: s['邮箱'] == 'offline', 14); g.dead = False; s = m.until('恢复', lambda s: s['邮箱'] == 'live' and s['卡片'], 10); same(s['内容'][0], '装死时来的'); m.quit()
+
+@scene
+def 断开后什么都不留():
+    g = Gmail(); g.put(); m = linked(g); m.do(1.3); assert Path(m.home, 'mail.json').exists(); m.do('window mail', 0.9); m.press('断开', '断开'); m.do(0.5); s = m.state(); same((s['邮箱'], s['未读'], s['信']), ('off', 0, [])); same(m.saved()['settings'].get('mailAccount'), None)
+    g.put(); time.sleep(1.2); same(m.state()['信'], []); assert not Path(m.home, 'mail.json').exists(); same(len(g.live), 0, '连接也断了'); m.quit()
 
 
 def run(item):

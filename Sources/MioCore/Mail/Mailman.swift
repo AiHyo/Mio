@@ -1,0 +1,322 @@
+import Foundation
+import Network
+
+/// 和 Gmail 保持一条连接，平时只是挂着等它通知（IMAP IDLE），不定时去问。
+/// 断了自动重连，并补上中间到的邮件。所有事情排成一队，一件件做。
+public actor Mailman {
+    public struct Server: Sendable {
+        public var host: String, port: UInt16, secure: Bool
+        public init(host: String, port: UInt16, secure: Bool) { self.host = host; self.port = port; self.secure = secure }
+        public static let gmail = Server(host: "imap.gmail.com", port: 993, secure: true)
+    }
+
+    public enum State: Equatable, Sendable { case connecting, live, offline, refused(String) }
+
+    /// 记在本机的进度和摘要
+    public struct Shelf: Codable, Equatable, Sendable {
+        public var account = "", validity: UInt32 = 0, next: UInt32 = 0, letters: [Letter] = []
+        public init(account: String = "") { self.account = account }
+    }
+
+    private enum Signal: Sendable { case opened(Int), blocked(Int), closed(Int), reply(Reply), broken, timeout(Int), nudge, work }
+    private enum Job: Sendable { case mark([UInt32], read: Bool) }
+
+    /// 隔这么久续一次。协议要求不超过 29 分钟。
+    private static let renew = Duration.seconds(24 * 60)
+    /// 只留 30 天；第一次最多列 200 封未读，其中最新的 50 封带一行摘要
+    private static let keepDays = 30, most = 300, firstMost = 200, snippets = 50
+
+    private let server: Server, account: String, password: String
+    private let onState: @Sendable (State) -> Void
+    private let onUpdate: @Sendable (Shelf, _ fresh: [Letter]) -> Void
+    private var shelf: Shelf
+    private var primaryOnly: Bool
+
+    private var queue: [Signal] = []
+    private var waiter: CheckedContinuation<Signal, Never>?
+    private var jobs: [Job] = []
+    private var link: NWConnection?
+    private var reader = ReplyReader()
+    private var epoch = 0, tag = 0, timer = 0
+    private var arrived = false, changed = false, nudged = false, stale = true
+    private var state: State?
+    private var task: Task<Void, Never>?
+    private let monitor = NWPathMonitor()
+    private var online = true
+    private let line = DispatchQueue(label: "mio.mail", qos: .utility)
+
+    public init(server: Server = .gmail, account: String, password: String, shelf: Shelf, primaryOnly: Bool, onState: @escaping @Sendable (State) -> Void, onUpdate: @escaping @Sendable (Shelf, [Letter]) -> Void) {
+        self.server = server; self.account = account; self.password = password; self.primaryOnly = primaryOnly; self.onState = onState; self.onUpdate = onUpdate
+        self.shelf = shelf.account == account ? shelf : Shelf(account: account)
+    }
+
+    // MARK: 外面能做的
+
+    public func start() {
+        guard task == nil else { return }
+        monitor.pathUpdateHandler = { [weak self] p in let ok = p.status == .satisfied; Task { await self?.network(ok) } }
+        monitor.start(queue: line)
+        task = Task { await run() }
+    }
+
+    public func stop() { monitor.cancel(); task?.cancel(); task = nil; hangUp(); post(.broken) }
+
+    /// 刚唤醒、刚换网络、打开了邮件页：看看连接还通不通，顺便核对一遍
+    public func check() { stale = true; post(.nudge) }
+
+    public func mark(_ ids: [UInt32], read: Bool) {
+        for i in shelf.letters.indices where ids.contains(shelf.letters[i].id) { shelf.letters[i].unread = !read }
+        jobs.append(.mark(ids, read: read)); onUpdate(shelf, []); post(.work)
+    }
+
+    public func show(primaryOnly on: Bool) { guard on != primaryOnly else { return }; primaryOnly = on; shelf.letters = []; shelf.next = 0; check() }
+
+    private func network(_ ok: Bool) { let back = ok && !online; online = ok; if back || ok { post(.nudge) } }
+
+    // MARK: 排队
+
+    private func post(_ s: Signal) { if let w = waiter { waiter = nil; w.resume(returning: s) } else { queue.append(s) } }
+    private func take() async -> Signal { if !queue.isEmpty { return queue.removeFirst() }; return await withCheckedContinuation { waiter = $0 } }
+
+    /// 到时间后往队里放一个 timeout。返回编号，只认自己那一个。
+    private func alarm(_ after: Duration) -> (id: Int, task: Task<Void, Never>) {
+        timer += 1
+        let id = timer
+        return (id, Task { [weak self] in if (try? await Task.sleep(for: after, tolerance: after / 20)) != nil { await self?.post(.timeout(id)) } })
+    }
+
+    // MARK: 主循环
+
+    private func run() async {
+        var tries = 0
+        while !Task.isCancelled {
+            if tries == 0 { report(.connecting) }
+            do {
+                try await open(); try await login(); try await select()
+                tries = 0
+                while !Task.isCancelled {
+                    try await work()
+                    if stale { try await sync() } else if arrived { try await fetchNew() } else if changed { try await sync() }
+                    report(.live)
+                    try await idle()
+                }
+            } catch MailError.refused(let why) { hangUp(); report(.refused(why)); return } catch { hangUp() }
+            guard !Task.isCancelled else { return }
+            report(.offline); stale = true; tries += 1
+            await pause(.seconds(min(300, 1 << min(tries, 9))))
+        }
+    }
+
+    private func report(_ s: State) { if s != state { state = s; onState(s) } }
+
+    /// 没网时一直等到有网；有网时等一会儿再试
+    private func pause(_ time: Duration) async {
+        let a = alarm(time); defer { a.task.cancel() }
+        while !Task.isCancelled { switch await take() { case .timeout(a.id) where online: return; case .nudge where online: return; case .broken: return; default: continue } }
+    }
+
+    // MARK: 连接
+
+    private func open() async throws {
+        hangUp(); epoch += 1; reader = ReplyReader(); queue.removeAll { if case .reply = $0 { true } else { false } }
+        let e = epoch, tcp = NWProtocolTCP.Options()
+        // 由系统内核来探测断线，应用不用醒
+        tcp.enableKeepalive = true; tcp.keepaliveIdle = 240; tcp.keepaliveInterval = 30; tcp.keepaliveCount = 4; tcp.connectionTimeout = 20
+        let c = NWConnection(host: .init(server.host), port: .init(rawValue: server.port)!, using: NWParameters(tls: server.secure ? .init() : nil, tcp: tcp))
+        c.stateUpdateHandler = { [weak self] s in
+            switch s { case .ready: Task { await self?.post(.opened(e)) }; case .waiting: Task { await self?.post(.blocked(e)) }; case .failed, .cancelled: Task { await self?.post(.closed(e)) }; default: break }
+        }
+        link = c; c.start(queue: line)
+        let a = alarm(.seconds(25)); defer { a.task.cancel() }
+        wait: while true {
+            switch await take() {
+            case .opened(e): break wait
+            case .blocked(e), .closed(e), .broken: throw MailError.closed
+            case .timeout(a.id): throw MailError.timeout
+            default: continue
+            }
+        }
+        receive(e)
+        // 服务器先打招呼
+        while true { switch await take() { case .reply(.note(let t)): if t.first?.string == "OK" || t.first?.string == "PREAUTH" { return }; throw MailError.closed; case .closed(e), .broken: throw MailError.closed; case .timeout(a.id): throw MailError.timeout; default: continue } }
+    }
+
+    private func receive(_ e: Int) {
+        guard e == epoch, let link else { return }
+        link.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [weak self] data, _, end, error in Task { await self?.got(data, end || error != nil, e) } }
+    }
+
+    /// 处理完这一段才去收下一段，顺序不会乱
+    private func got(_ data: Data?, _ end: Bool, _ e: Int) {
+        guard e == epoch else { return }
+        if let data { reader.feed(data) }
+        do { while let r = try reader.next() { post(.reply(r)) } } catch { post(.closed(e)); return }
+        if end { post(.closed(e)) } else { receive(e) }
+    }
+
+    private func hangUp() { link?.stateUpdateHandler = nil; link?.cancel(); link = nil; epoch += 1 }
+
+    private func write(_ s: String) throws {
+        guard let link else { throw MailError.closed }
+        let e = epoch
+        link.send(content: Data(s.utf8), completion: .contentProcessed { [weak self] error in if error != nil { Task { await self?.post(.closed(e)) } } })
+    }
+
+    // MARK: 命令
+
+    /// 发一条命令，等到它的答复。途中服务器说的别的话一并返回。
+    @discardableResult private func command(_ text: String, limit: Duration = .seconds(40)) async throws -> [Reply] {
+        tag += 1
+        let mine = "M\(tag)"
+        try write("\(mine) \(text)\r\n")
+        return try await answer(mine, limit)
+    }
+
+    private func answer(_ mine: String, _ limit: Duration) async throws -> [Reply] {
+        let a = alarm(limit), e = epoch; defer { a.task.cancel() }
+        var notes: [Reply] = []
+        while true {
+            switch await take() {
+            case .reply(.done(tag: mine, status: "OK", _, _)): return notes
+            case .reply(.done(tag: mine, _, let code, let text)): throw MailError.failed(code + " " + text)
+            case .reply(let r): notes.append(r); notice(r)
+            case .closed(e), .broken: throw MailError.closed
+            case .timeout(a.id): throw MailError.timeout
+            case .nudge: nudged = true
+            default: continue
+            }
+        }
+    }
+
+    /// 服务器随口告诉我们的变化
+    private func notice(_ r: Reply) {
+        switch r.event {
+        case "EXISTS": arrived = true
+        case "EXPUNGE", "VANISHED": changed = true
+        case "FETCH":
+            // 别处读过或标回未读
+            guard let f = r.fetched, let flags = f["FLAGS"]?.items, f["INTERNALDATE"] == nil else { return }
+            guard let uid = f["UID"]?.string.flatMap(UInt32.init) else { changed = true; return }
+            let unread = !flags.contains { $0.string?.lowercased() == "\\seen" }
+            if let i = shelf.letters.firstIndex(where: { $0.id == uid }), shelf.letters[i].unread != unread, !pending.contains(uid) { shelf.letters[i].unread = unread; onUpdate(shelf, []) }
+        default: break
+        }
+    }
+
+    private func login() async throws {
+        do { try await command("AUTHENTICATE PLAIN " + Data("\0\(account)\0\(password)".utf8).base64EncodedString()) } catch MailError.failed(let why) {
+            // 服务器忙之类的稍后再试；密码的问题再试也没用
+            if ["UNAVAILABLE", "SERVERBUG", "INUSE", "LIMIT", "THROTTLED", "OVERQUOTA"].contains(where: why.uppercased().hasPrefix) { throw MailError.failed(why) }
+            throw MailError.refused(why)
+        }
+    }
+
+    private func select() async throws {
+        let r = try await command("SELECT INBOX")
+        let validity = r.lazy.compactMap { $0.code("UIDVALIDITY") }.first ?? 0
+        if shelf.validity != validity { shelf.validity = validity; shelf.next = 0; shelf.letters = [] }
+        upcoming = r.lazy.compactMap { $0.code("UIDNEXT") }.first ?? 0
+        arrived = false; changed = false; stale = true
+    }
+    private var upcoming: UInt32 = 0
+
+    private var filter: String { primaryOnly ? " X-GM-RAW \"category:primary\"" : "" }
+
+    private func work() async throws {
+        while let j = jobs.first {
+            switch j { case .mark(let ids, let read): if !ids.isEmpty { try await command("UID STORE \(list(ids)) \(read ? "+" : "-")FLAGS.SILENT (\\Seen)") } }
+            jobs.removeFirst()
+        }
+    }
+
+    /// 刚在 Mio 里标过、还没告诉服务器的，以 Mio 为准
+    private var pending: Set<UInt32> { Set(jobs.flatMap { j in switch j { case .mark(let ids, _): ids } }) }
+
+    private func list(_ ids: [UInt32]) -> String { ids.map(String.init).joined(separator: ",") }
+
+    /// 核对一遍：哪些没读、哪些在别处读过或归档了、断线期间来了什么
+    private func sync() async throws {
+        stale = false; changed = false; arrived = false
+        let first = shelf.next == 0, p = (Day(Date(), in: .gmt) + -Self.keepDays).parts
+        let month = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][p.month - 1]
+        let unread = Array(try await search("UNSEEN SINCE \(p.day)-\(month)-\(p.year)\(filter)").suffix(Self.firstMost))
+        let known = Set(shelf.letters.map(\.id)), new = unread.filter { !known.contains($0) }, fetched = try await fetch(new)
+        // 以为没读、但服务器没列出来的，再单独问一次
+        let doubt = shelf.letters.filter { $0.unread && !unread.contains($0.id) }.map(\.id)
+        var seen: Set<UInt32> = [], here: Set<UInt32> = []
+        if !doubt.isEmpty {
+            for f in try await command("UID FETCH \(list(doubt)) (UID FLAGS)").compactMap(\.fetched) {
+                guard let id = f["UID"]?.string.flatMap(UInt32.init) else { continue }
+                here.insert(id); if (f["FLAGS"]?.items ?? []).contains(where: { $0.string?.lowercased() == "\\seen" }) { seen.insert(id) }
+            }
+        }
+        shelf.letters.removeAll { doubt.contains($0.id) && !here.contains($0.id) }
+        let mine = pending
+        for i in shelf.letters.indices where !mine.contains(shelf.letters[i].id) { let id = shelf.letters[i].id; if seen.contains(id) { shelf.letters[i].unread = false } else if unread.contains(id) { shelf.letters[i].unread = true } }
+        store(fetched, fresh: first ? [] : fetched.filter { $0.id >= shelf.next })
+    }
+
+    private func fetchNew() async throws {
+        arrived = false
+        let ids = try await search("UID \(max(1, shelf.next)):* UNSEEN\(filter)").filter { $0 >= shelf.next && !shelf.letters.map(\.id).contains($0) }
+        let new = try await fetch(ids)
+        store(new, fresh: new)
+    }
+
+    private func store(_ new: [Letter], fresh: [Letter]) {
+        let oldest = Date().addingTimeInterval(-Double(Self.keepDays) * 86_400)
+        shelf.letters = Array((shelf.letters + new).filter { $0.date > oldest }.sorted { ($0.date, $0.id) > ($1.date, $1.id) }.prefix(Self.most))
+        shelf.next = max(shelf.next, upcoming, (new.map(\.id).max() ?? 0) + 1)
+        onUpdate(shelf, fresh.sorted { $0.id > $1.id })
+    }
+
+    private func search(_ what: String) async throws -> [UInt32] { try await command("UID SEARCH \(what)").compactMap(\.found).flatMap { $0 }.sorted() }
+
+    /// 只取发件人、标题和正文开头一小段。用 PEEK，不会变成已读。
+    private func fetch(_ ids: [UInt32]) async throws -> [Letter] {
+        guard !ids.isEmpty else { return [] }
+        var letters: [UInt32: Letter] = [:], parts: [TextPart: [UInt32]] = [:]
+        for f in try await command("UID FETCH \(list(ids)) (UID FLAGS INTERNALDATE X-GM-THRID BODYSTRUCTURE BODY.PEEK[HEADER.FIELDS (FROM SUBJECT)])").compactMap(\.fetched) {
+            guard let id = f["UID"]?.string.flatMap(UInt32.init), ids.contains(id), let m = Letter(f, uid: id) else { continue }
+            letters[id] = m
+            if ids.suffix(Self.snippets).contains(id), let p = f["BODYSTRUCTURE"].flatMap(TextPart.find) { parts[p, default: []].append(id) }
+        }
+        // 正文位置和编码相同的一起取，少跑几趟
+        for (part, group) in parts {
+            for f in try await command("UID FETCH \(list(group)) (UID BODY.PEEK[\(part.number)]<0.\(part.html ? 12_000 : 2_000)>)").compactMap(\.fetched) {
+                guard let id = f["UID"]?.string.flatMap(UInt32.init), let body = f.first(where: { $0.key.hasPrefix("BODY[") })?.value.data else { continue }
+                letters[id]?.snippet = MIME.snippet(body, encoding: part.encoding, charset: part.charset, html: part.html)
+            }
+        }
+        return ids.compactMap { letters[$0] }
+    }
+
+    // MARK: 等
+
+    private func idle() async throws {
+        guard !arrived, !changed, !stale, jobs.isEmpty else { return }
+        tag += 1
+        let mine = "M\(tag)", e = epoch
+        try write("\(mine) IDLE\r\n")
+        let hello = alarm(.seconds(30)), long = alarm(Self.renew); defer { hello.task.cancel(); long.task.cancel() }
+        nudged = false
+        wait: while true {
+            switch await take() {
+            case .reply(.ready): hello.task.cancel()
+            case .reply(.done(tag: mine, _, _, _)): return
+            case .reply(let r): notice(r); if r.event == "BYE" { throw MailError.closed }; if arrived || changed { break wait }
+            case .closed(e), .broken: throw MailError.closed
+            case .timeout(hello.id): throw MailError.timeout
+            case .timeout(long.id): stale = true; break wait
+            case .nudge, .work: break wait
+            default: continue
+            }
+        }
+        // 一下来好几封时，等一等一起取
+        if arrived { let a = alarm(.milliseconds(900)); loop: while true { switch await take() { case .timeout(a.id): break loop; case .closed(e), .broken: throw MailError.closed; case .reply(let r): notice(r); default: continue } } }
+        try write("DONE\r\n")
+        // 唤醒后连接可能已经死了，十秒没回音就当断了
+        _ = try await answer(mine, .seconds(10))
+    }
+}
+

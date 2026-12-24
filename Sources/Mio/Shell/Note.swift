@@ -47,7 +47,7 @@ struct Note: Identifiable {
 
 /// 人在不在电脑前。都是现问系统，不用一直盯着。
 enum Presence {
-    static var locked: Bool { ((CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool) ?? false }
+    static var locked: Bool { Shelf.locked ?? ((CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool) ?? false }
     /// 多久没碰键盘鼠标
     static var idle: TimeInterval { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!) }
 }

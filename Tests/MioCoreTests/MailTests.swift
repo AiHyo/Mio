@@ -1,0 +1,103 @@
+import Foundation
+import Testing
+@testable import MioCore
+
+private func b(_ s: String) -> [UInt8] { Array(s.utf8) }
+private func gb(_ s: String) -> [UInt8] { Array(s.data(using: String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue))))!) }
+
+@Suite struct 邮件解码 {
+    @Test(arguments: [
+        ("Hello", "Hello"), ("=?UTF-8?B?5L2g5aW9?=", "你好"), ("=?utf-8?Q?Caf=C3=A9_au_lait?=", "Café au lait"), ("Re: =?utf-8?B?5L2g5aW9?= OK", "Re: 你好 OK"),
+        ("=?utf-8?B?5L2g?=\r\n =?utf-8?B?5aW9?=", "你好"), ("=?utf-8?Q?a?= =?utf-8?Q?b?=", "ab"), ("=?utf-8?Q?a?= x =?utf-8?Q?b?=", "a x b"),
+        ("=?gb2312?B?xOO6ww==?=", "你好"), ("=?iso-2022-jp?B?GyRCRnxLXBsoQg==?=", "日本"), ("=?Shift_JIS?B?k/qWew==?=", "日本"), ("=?utf-8*en?Q?hi?=", "hi"),
+        ("=?iso-8859-1?Q?=A35?=", "£5"), ("=?windows-1252?Q?=8020?=", "€20"), ("=?x-unknown?Q?abc?=", "abc"), ("=?utf-8?B?5L2g5aW9", "=?utf-8?B?5L2g5aW9"), ("", ""),
+        ("Long\r\n\tsubject", "Long subject"),
+    ]) func 标题(raw: String, want: String) { #expect(MIME.header(raw) == want) }
+
+    @Test func 一个字被切成两段() {
+        let all = b("你好"), one = Data(all[..<4]).base64EncodedString(), two = Data(all[4...]).base64EncodedString()
+        #expect(MIME.header("=?utf-8?B?\(one)?= =?utf-8?B?\(two)?=") == "你好")
+    }
+
+    @Test func 没有声明编码的国标标题() { #expect(MIME.header(gb("账单已生成")) == "账单已生成") }
+
+    @Test(arguments: [
+        ("GitHub <noreply@github.com>", "GitHub", "noreply@github.com"), ("\"Chase, Inc.\" <A@Chase.com>", "Chase, Inc.", "a@chase.com"), ("<a@b.com>", "a@b.com", "a@b.com"), ("a@b.com", "a@b.com", "a@b.com"),
+        ("a@b.com (Bob Lee)", "Bob Lee", "a@b.com"), ("=?utf-8?B?5L2g5aW9?= <x@y.cn>", "你好", "x@y.cn"), ("\"=?utf-8?B?5L2g5aW9?=\" <x@y.cn>", "你好", "x@y.cn"), ("One <1@a.com>, Two <2@a.com>", "One", "1@a.com"),
+        ("\"O\\\"Neil\" <o@n.com>", "O\"Neil", "o@n.com"), ("", "", ""), ("坏掉 <", "坏掉", ""), ("\"没关上 <a@b.com>", "没关上", "a@b.com"),
+    ]) func 发件人(raw: String, name: String, address: String) { let s = MIME.sender(raw); #expect(s.name == name); #expect(s.address == address) }
+
+    @Test func 取头部字段() {
+        let h = b("Subject: =?utf-8?B?5L2g?=\r\n =?utf-8?B?5aW9?=\r\nFrom: A <a@b.com>\r\n\r\n")
+        #expect(MIME.header(MIME.field("subject", in: h)!) == "你好"); #expect(MIME.sender(MIME.header(MIME.field("From", in: h)!)).address == "a@b.com"); #expect(MIME.field("Date", in: h) == nil)
+    }
+
+    @Test func 摘要() {
+        #expect(MIME.snippet(b("Hi there,\r\n\r\n  your bill is ready.  "), encoding: "7bit", charset: nil, html: false) == "Hi there, your bill is ready.")
+        #expect(MIME.snippet(b("=E4=BD=A0=E5=\r\n=A5=BD=EF=BC=8C=E4=B8=96"), encoding: "QUOTED-PRINTABLE", charset: "UTF-8", html: false) == "你好，世")
+        #expect(MIME.snippet(b(Data(b("你好，世界")).base64EncodedString()), encoding: "BASE64", charset: "utf-8", html: false) == "你好，世界")
+        #expect(MIME.snippet(gb("您的发票已开具"), encoding: "8bit", charset: "gb2312", html: false) == "您的发票已开具")
+        let html = "<html><head><title>x</title><style>.a{color:red}</style></head><body><!-- hi --><div style='display:none'>Pre\u{200C}\u{34F}&zwnj;&nbsp;view</div><p>Tom &amp; Jerry &#39;ok&#x27; &unknown;</p><a href='https://x.com/a?b=c'>Go</a><im"
+        #expect(MIME.snippet(b(html), encoding: "7bit", charset: nil, html: true) == "Pre view Tom & Jerry 'ok' &unknown; Go")
+        #expect(MIME.snippet(b("View: https://t.co/abc?x=1 Hello"), encoding: "7bit", charset: nil, html: false) == "View: Hello")
+        #expect(MIME.snippet(b("<style>.a{"), encoding: "7bit", charset: nil, html: true) == ""); #expect(MIME.snippet([], encoding: "base64", charset: "gbk", html: true) == "")
+    }
+
+    /// 正文只取开头一段，在任何地方切断都不能崩，也不能出现乱码方块
+    @Test(arguments: ["utf-8", "gb18030", "big5", "shift_jis"]) func 从中间切断(charset: String) {
+        let e = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringConvertIANACharSetNameToEncoding(charset as CFString))), whole = Array("日本中文大小日本".data(using: e)!)
+        for n in 0...whole.count { let s = MIME.snippet(Array(whole[..<n]), encoding: "8bit", charset: charset, html: false); #expect("日本中文大小日本".hasPrefix(s)); #expect(!s.contains("\u{FFFD}")) }
+    }
+}
+
+@Suite struct 邮件协议 {
+    private func read(_ chunks: String...) throws -> [Reply] { var r = ReplyReader(), out: [Reply] = []; for c in chunks { r.feed(b(c)); while let x = try r.next() { out.append(x) } }; return out }
+
+    @Test func 普通回复() throws {
+        #expect(try read("* OK Gimap ready\r\nA1 OK [CAPABILITY IMAP4rev1 IDLE] done\r\nA2 NO [AUTHENTICATIONFAILED] Invalid credentials (Failure)\r\n+ idling\r\n+\r\n") == [
+            .note([.atom("OK"), .atom(""), .bytes(b("Gimap ready"))]), .done(tag: "A1", status: "OK", code: "CAPABILITY IMAP4rev1 IDLE", text: "done"),
+            .done(tag: "A2", status: "NO", code: "AUTHENTICATIONFAILED", text: "Invalid credentials (Failure)"), .ready, .ready])
+    }
+
+    @Test func 收件箱状态() throws {
+        let r = try read("* 17 EXISTS\r\n* OK [UIDVALIDITY 6] UIDs valid.\r\n* OK [UIDNEXT 4392] Predicted next UID.\r\n* SEARCH 3 5 8\r\n* SEARCH\r\n* BYE bye\r\n* 5 EXPUNGE\r\n")
+        #expect(r[0].event == "EXISTS"); #expect(r[1].code("UIDVALIDITY") == 6); #expect(r[2].code("UIDNEXT") == 4392); #expect(r[2].code("UIDVALIDITY") == nil)
+        #expect(r[3].found == [3, 5, 8]); #expect(r[4].found == []); #expect(r[5].event == "BYE"); #expect(r[6].event == "EXPUNGE"); #expect(r[0].found == nil)
+    }
+
+    private static let head = "From: Bank (US) <a@b.com>\r\nSubject: =?utf-8?B?5L2g5aW9?=\r\n\r\n"
+    private let mail = "* 12 FETCH (X-GM-THRID 1278455344230334865 UID 4392 INTERNALDATE \"17-Jul-2026 02:44:25 -0700\" FLAGS (\\Flagged) BODYSTRUCTURE ((\"TEXT\" \"PLAIN\" (\"CHARSET\" \"UTF-8\") NIL NIL \"BASE64\" 100 2 NIL NIL NIL)(\"TEXT\" \"HTML\" (\"CHARSET\" \"UTF-8\") NIL NIL \"QUOTED-PRINTABLE\" 200 9 NIL NIL NIL) \"ALTERNATIVE\" (\"BOUNDARY\" \"x\") NIL NIL) BODY[HEADER.FIELDS (FROM SUBJECT)] {\(head.utf8.count)}\r\n\(head))\r\n"
+
+    @Test func 一封信() throws {
+        let f = try #require(try read(mail).first?.fetched), m = try #require(Letter(f, uid: 4392))
+        #expect(m == Letter(id: 4392, thread: 1278455344230334865, from: "Bank", address: "a@b.com", subject: "你好", snippet: "", date: Date(timeIntervalSince1970: 1_784_281_465), unread: true))
+        #expect(TextPart.find(f["BODYSTRUCTURE"]!) == TextPart(number: "1", html: false, charset: "UTF-8", encoding: "BASE64"))
+        #expect(m.url(account: "me+a@example.com")?.absoluteString == "https://mail.google.com/mail/?authuser=me%2Ba@example.com#all/11bdfc5cae0c8191")
+    }
+
+    /// 网络随时会在任何一个字节处断开，分几次到都得拼得回来
+    @Test func 分成任意两段到达() throws {
+        let whole = b(mail), want = try read(mail)
+        for n in 0...whole.count { var r = ReplyReader(), out: [Reply] = []; r.feed(whole[..<n]); while let x = try r.next() { out.append(x) }; r.feed(whole[n...]); while let x = try r.next() { out.append(x) }; #expect(out == want) }
+    }
+
+    /// 内容残缺也不能崩
+    @Test func 残缺的回复() throws {
+        let whole = b(mail)
+        for n in stride(from: 0, to: whole.count, by: 1) { var r = ReplyReader(); r.feed(whole[..<n] + b("\r\n)\r\n\r\n")); while let x = try r.next() { if let f = x.fetched { _ = Letter(f, uid: 1); if let s = f["BODYSTRUCTURE"] { _ = TextPart.find(s) } } } }
+        for s in ["((((((", "* ))) (", "* {99999999999}", "* {5}", "* \"abc", "*", "", "* 1 FETCH", "* 1 FETCH (UID", "* 1 FETCH ((((UID 1) BODY[ x"] { _ = try read(s + "\r\n") }
+        _ = try read("* 1 FETCH " + String(repeating: "(", count: 5000) + "\r\n")
+        #expect(throws: MailError.garbled) { _ = try read("* {99999999}\r\n") }
+    }
+
+    @Test func 找文字部分() {
+        func text(_ kind: String, _ extra: [Token] = []) -> Token { .list([.bytes(b("text")), .bytes(b(kind)), .list([.bytes(b("charset")), .bytes(b("gbk"))]), .atom("NIL"), .atom("NIL"), .bytes(b("base64")), .atom("10"), .atom("1")] + extra) }
+        let picture = Token.list([.bytes(b("image")), .bytes(b("png")), .atom("NIL"), .atom("NIL"), .atom("NIL"), .bytes(b("base64")), .atom("10")])
+        #expect(TextPart.find(text("plain"))?.number == "1"); #expect(TextPart.find(.list([.list([text("html"), text("plain"), .bytes(b("alternative"))]), picture, .bytes(b("mixed"))])) == TextPart(number: "1.2", html: false, charset: "gbk", encoding: "base64"))
+        #expect(TextPart.find(.list([picture, text("html"), .bytes(b("mixed"))]))?.number == "2"); #expect(TextPart.find(picture) == nil)
+        #expect(TextPart.find(.list([text("plain", [.atom("NIL"), .list([.bytes(b("attachment")), .atom("NIL")])]), text("html"), .bytes(b("mixed"))]))?.html == true)
+    }
+
+    @Test(arguments: [("17-Jul-2026 02:44:25 -0700", 1_784_281_465.0), (" 1-Jan-2027 00:00:00 +0000", 1_798_761_600), ("01-Jan-2027 08:00:00 +0800", 1_798_761_600)]) func 时间(s: String, want: Double) { #expect(Letter.date(s)?.timeIntervalSince1970 == want) }
+    @Test(arguments: ["", "abc", "17-Foo-2026 02:44:25 -0700", "17-Jul-2026"]) func 坏时间(s: String) { #expect(Letter.date(s) == nil) }
+}

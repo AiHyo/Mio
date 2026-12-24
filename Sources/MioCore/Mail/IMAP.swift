@@ -1,0 +1,220 @@
+import Foundation
+
+/// 服务器回复里的一个成分
+public indirect enum Token: Equatable, Sendable {
+    case atom(String), bytes([UInt8]), list([Token])
+
+    public var string: String? { switch self { case .atom(let s): s.uppercased() == "NIL" ? nil : s; case .bytes(let b): String(decoding: b, as: UTF8.self); case .list: nil } }
+    public var data: [UInt8]? { switch self { case .atom(let s): s.uppercased() == "NIL" ? nil : Array(s.utf8); case .bytes(let b): b; case .list: nil } }
+    public var items: [Token]? { if case .list(let l) = self { l } else { nil } }
+}
+
+/// 服务器的一条完整回复
+public enum Reply: Equatable, Sendable {
+    /// 对某条命令的答复：OK、NO 或 BAD
+    case done(tag: String, status: String, code: String, text: String)
+    /// 主动告诉我们的事情，例如 “* 12 EXISTS”
+    case note([Token])
+    /// “+”，表示可以继续了
+    case ready
+}
+
+/// 把陆续到达的字节切成一条条完整回复
+public struct ReplyReader: Sendable {
+    private var buffer: [UInt8] = []
+    /// 一条回复最多这么长，超过说明不对劲
+    public static let limit = 2_000_000
+
+    public init() {}
+    public mutating func feed(_ data: some Sequence<UInt8>) { buffer += data }
+
+    /// 太长时抛错，由上层断开重连
+    public mutating func next() throws -> Reply? {
+        var from = 0
+        while true {
+            guard let end = lineEnd(from: from) else { if buffer.count > Self.limit { throw MailError.garbled }; return nil }
+            // 行尾是 {123} 的，后面还跟着 123 个字节的内容
+            if let n = literal(before: end) {
+                guard n <= Self.limit else { throw MailError.garbled }
+                from = end + 2 + n
+                if buffer.count < from { return nil }
+                continue
+            }
+            let line = Array(buffer[..<end]); buffer.removeFirst(end + 2)
+            if buffer.isEmpty { buffer = [] }
+            return Reply(line)
+        }
+    }
+
+    private func lineEnd(from: Int) -> Int? {
+        var i = from
+        while i + 1 < buffer.count { if buffer[i] == 13, buffer[i + 1] == 10 { return i }; i += 1 }
+        return nil
+    }
+
+    private func literal(before end: Int) -> Int? {
+        guard end > 2, buffer[end - 1] == 125 else { return nil }
+        var i = end - 2, digits: [UInt8] = []
+        while i >= 0, (48...57).contains(buffer[i]), digits.count < 9 { digits.append(buffer[i]); i -= 1 }
+        return i >= 0 && buffer[i] == 123 && !digits.isEmpty ? Int(String(decoding: digits.reversed(), as: UTF8.self)) : nil
+    }
+}
+
+public enum MailError: Error, Equatable {
+    /// 密码不对或失效，附带服务器的原话
+    case refused(String)
+    case closed, timeout, garbled
+    case failed(String)
+}
+
+extension Reply {
+    init(_ line: [UInt8]) {
+        var p = Parser(line)
+        switch p.word() {
+        case "+": self = .ready
+        case "*":
+            let list = p.all()
+            // “* OK [UIDNEXT 5] …” 和 “* BYE …” 后面是人话，不拆
+            self = .note(list)
+        case let tag: let status = p.word().uppercased(); let (code, text) = p.rest(); self = .done(tag: tag, status: status, code: code, text: text)
+        }
+    }
+
+    private struct Parser {
+        let b: [UInt8]
+        var i = 0
+        init(_ b: [UInt8]) { self.b = b }
+
+        mutating func skip() { while i < b.count, b[i] == 32 { i += 1 } }
+        mutating func word() -> String { skip(); let s = i; while i < b.count, b[i] != 32 { i += 1 }; return String(decoding: b[s..<i], as: UTF8.self) }
+
+        /// 剩下的是 [代码] 加说明文字
+        mutating func rest() -> (String, String) {
+            skip()
+            let s = String(decoding: b[min(i, b.count)...], as: UTF8.self)
+            guard s.hasPrefix("["), let end = s.firstIndex(of: "]") else { return ("", s) }
+            return (String(s[s.index(after: s.startIndex)..<end]), s[s.index(after: end)...].trimmingCharacters(in: .whitespaces))
+        }
+
+        mutating func all() -> [Token] {
+            var out: [Token] = []
+            let start = i, first = word()
+            if ["OK", "NO", "BAD", "BYE", "PREAUTH"].contains(first.uppercased()) { let (code, text) = rest(); return [.atom(first.uppercased()), .atom(code), .bytes(Array(text.utf8))] }
+            i = start
+            while let t = token(0) { out.append(t) }
+            return out
+        }
+
+        mutating func token(_ depth: Int) -> Token? {
+            skip()
+            guard i < b.count, depth < 60 else { return nil }
+            switch b[i] {
+            case 41: return nil
+            case 40:
+                i += 1
+                var items: [Token] = []
+                while let t = token(depth + 1) { items.append(t) }
+                skip(); if i < b.count, b[i] == 41 { i += 1 } else if depth + 1 >= 60 { i = b.count }
+                return .list(items)
+            case 34:
+                i += 1
+                var s: [UInt8] = []
+                while i < b.count, b[i] != 34 { if b[i] == 92, i + 1 < b.count { i += 1 }; s.append(b[i]); i += 1 }
+                i = min(i + 1, b.count)
+                return .bytes(s)
+            case 123:
+                var j = i + 1, n = 0
+                while j < b.count, (48...57).contains(b[j]), n < 100_000_000 { n = n * 10 + Int(b[j] - 48); j += 1 }
+                if j + 2 < b.count + 1, j < b.count, b[j] == 125, j + 3 <= b.count, j + 3 + n <= b.count { i = j + 3 + n; return .bytes(Array(b[(j + 3)..<(j + 3 + n)])) }
+                fallthrough
+            default:
+                let s = i
+                // BODY[HEADER.FIELDS (FROM)] 方括号里可以有空格和括号
+                while i < b.count, b[i] != 32, b[i] != 41, b[i] != 40 || i == s { if b[i] == 91 { while i < b.count, b[i] != 93 { i += 1 } }; if i < b.count { i += 1 } }
+                return .atom(String(decoding: b[s..<i], as: UTF8.self))
+            }
+        }
+    }
+}
+
+extension Reply {
+    /// “* 12 FETCH (UID 5 FLAGS (\Seen) …)” 里的各项。键一律大写。
+    public var fetched: [String: Token]? {
+        guard case .note(let t) = self, t.count >= 3, t[1].string?.uppercased() == "FETCH", let items = t[2].items else { return nil }
+        var out: [String: Token] = [:], i = 0
+        while i + 1 < items.count { if let k = items[i].string { out[k.uppercased()] = items[i + 1] }; i += 2 }
+        return out
+    }
+
+    /// “* SEARCH 3 5 8”
+    public var found: [UInt32]? {
+        guard case .note(let t) = self, t.first?.string?.uppercased() == "SEARCH" else { return nil }
+        return t.dropFirst().compactMap { $0.string.flatMap(UInt32.init) }
+    }
+
+    /// “* 12 EXISTS” 的 EXISTS；“* BYE …” 的 BYE
+    public var event: String? {
+        guard case .note(let t) = self else { return nil }
+        if t.count >= 2, t[0].string.flatMap(UInt32.init) != nil { return t[1].string?.uppercased() }
+        return t.first?.string?.uppercased()
+    }
+
+    /// “* OK [UIDNEXT 4392]” 里某个代码的数值
+    public func code(_ name: String) -> UInt32? {
+        guard case .note(let t) = self, t.count >= 2, t[0].string == "OK", let c = t[1].string, c.uppercased().hasPrefix(name + " ") else { return nil }
+        return UInt32(c.dropFirst(name.count + 1))
+    }
+}
+
+/// 邮件里最适合拿来做摘要的那一段文字
+public struct TextPart: Hashable, Sendable {
+    public var number: String, html: Bool, charset: String?, encoding: String
+
+    /// 从 BODYSTRUCTURE 里找：先纯文本，再网页；不碰附件
+    public static func find(_ t: Token) -> TextPart? {
+        var plain: TextPart?, html: TextPart?
+        func walk(_ t: Token, _ number: String, _ depth: Int) {
+            guard let items = t.items, let first = items.first, depth < 20 else { return }
+            if first.items != nil {
+                for (i, child) in items.prefix(while: { $0.items != nil }).enumerated() { walk(child, number.isEmpty ? "\(i + 1)" : "\(number).\(i + 1)", depth + 1) }
+                return
+            }
+            guard first.string?.uppercased() == "TEXT", items.count >= 6, let kind = items[1].string?.uppercased(), kind == "PLAIN" || kind == "HTML" else { return }
+            if items.dropFirst(8).contains(where: { $0.items?.first?.string?.uppercased() == "ATTACHMENT" }) { return }
+            var charset: String?
+            if let p = items[2].items { var i = 0; while i + 1 < p.count { if p[i].string?.uppercased() == "CHARSET" { charset = p[i + 1].string }; i += 2 } }
+            let part = TextPart(number: number.isEmpty ? "1" : number, html: kind == "HTML", charset: charset, encoding: items[5].string ?? "7bit")
+            if kind == "PLAIN" { if plain == nil { plain = part } } else if html == nil { html = part }
+        }
+        walk(t, "", 0)
+        return plain ?? html
+    }
+}
+
+extension Letter {
+    /// 从一条 FETCH 回复拼出一封信，摘要另外取
+    init?(_ f: [String: Token], uid: UInt32) {
+        let head = f.first { $0.key.hasPrefix("BODY[HEADER") }?.value.data ?? []
+        let from = MIME.sender(MIME.text(MIME.field("From", in: head) ?? [], charset: nil))
+        self.init(id: uid, thread: f["X-GM-THRID"]?.string.flatMap(UInt64.init) ?? 0, from: from.name, address: from.address, subject: MIME.header(MIME.field("Subject", in: head) ?? []), snippet: "",
+                  date: f["INTERNALDATE"]?.string.flatMap(Self.date) ?? Date(), unread: !(f["FLAGS"]?.items ?? []).contains { $0.string?.lowercased() == "\\seen" })
+    }
+
+    /// “17-Jul-2026 02:44:25 -0700”
+    static func date(_ s: String) -> Date? {
+        let p = s.trimmingCharacters(in: .whitespaces).split(separator: " "), d = p.first?.split(separator: "-") ?? [], t = p.dropFirst().first?.split(separator: ":").compactMap { Int($0) } ?? []
+        guard p.count >= 2, d.count == 3, t.count == 3, let day = Int(d[0]), let year = Int(d[2]), let month = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"].firstIndex(of: d[1].lowercased()) else { return nil }
+        var shift = 0
+        if p.count > 2, let z = Int(p[2].dropFirst()) { shift = (z / 100 * 3600 + z % 100 * 60) * (p[2].first == "-" ? -1 : 1) }
+        return Date(timeIntervalSince1970: Double(Day(year, month + 1, day).number * 86_400 + t[0] * 3600 + t[1] * 60 + t[2] - shift))
+    }
+
+    /// 在浏览器里打开这封信
+    public func url(account: String) -> URL? {
+        var c = URLComponents(string: "https://mail.google.com/mail/")!
+        // 加号要转义，否则会被当成空格
+        c.percentEncodedQuery = "authuser=" + (account.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "@.-_"))) ?? "")
+        c.fragment = thread == 0 ? "inbox" : "all/" + String(thread, radix: 16)
+        return c.url
+    }
+}

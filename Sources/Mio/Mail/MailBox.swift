@@ -1,23 +1,187 @@
-import Foundation
+import AppKit
 import MioCore
 import Observation
+import Security
+import Synchronization
 
-/// 邮箱。收信部分在接入 Gmail 时补上，这里先放界面要用的状态。
+/// 邮箱：界面看这里的状态和列表，收发交给 Mailman
 @Observable final class MailBox {
     enum State: Equatable { case off, connecting, live, offline, broken }
     private(set) var state = State.off
     private(set) var letters: [Letter] = []
-    @ObservationIgnored private let folder: URL
+    @ObservationIgnored private var man: Mailman?
+    @ObservationIgnored private var shelf = Mailman.Shelf()
+    @ObservationIgnored private let file: URL
+    @ObservationIgnored private var saveTimer: Timer?
+    @ObservationIgnored private var lastCheck = Date.distantPast
+    @ObservationIgnored private var account: String?
+    /// 刚到的新邮件，要不要弹由外面决定
+    @ObservationIgnored var onFresh: ([Letter]) -> Void = { _ in }
+    @ObservationIgnored var onChange: () -> Void = {}
 
-    init(folder: URL) { self.folder = folder }
-
-    /// 连接成功返回空，失败返回给用户看的原因
-    func connect(_ address: String, password: String) async -> String? { T("还没做好") }
-    func disconnect() { state = .off; letters = [] }
-    func open(_ letter: Letter) {}
-    func mark(_ ids: [UInt32], unread: Bool) { for i in letters.indices where ids.contains(letters[i].id) { letters[i].unread = unread } }
-    /// 只给界面演示和测试用
-    func preview(_ list: [Letter], state: State) { letters = list; self.state = state }
+    init(folder: URL) { file = folder.appending(path: "mail.json") }
 
     var unread: [Letter] { state == .off ? [] : letters.filter(\.unread) }
+
+    // MARK: 连接
+
+    /// 启动时调用。以前连过的，从钥匙串里取密码接着连。
+    func start(_ account: String?, primaryOnly: Bool) {
+        guard let account else { return }
+        self.account = account
+        if let data = try? Data(contentsOf: file), let s = try? JSONDecoder().decode(Mailman.Shelf.self, from: data), s.account == account { shelf = s; letters = s.letters }
+        state = .connecting
+        // 钥匙串可能会先问用户同不同意，放到后面等，不卡住界面
+        Task { [weak self] in
+            let password = await Task.detached { Secrets.read(account) }.value
+            guard let self, self.account == account, man == nil else { return }
+            guard let password else { state = .broken; onChange(); return }
+            man = hire(account, password, primaryOnly) { [weak self] in self?.settle($0) }
+        }
+    }
+
+    /// 连接成功返回空，失败返回给用户看的原因。成功了才把密码存进钥匙串。
+    func connect(_ address: String, password: String, primaryOnly: Bool) async -> String? {
+        await man?.stop(); man = nil
+        let old = account, (states, feed) = AsyncStream.makeStream(of: Mailman.State.self)
+        if old != address { shelf = .init(); letters = [] }
+        let new = hire(address, password, primaryOnly) { feed.yield($0) }
+        var problem: String? = T("连不上 Google，检查一下网络再试")
+        let limit = Task { try await Task.sleep(for: .seconds(30)); feed.finish() }
+        wait: for await s in states {
+            switch s {
+            case .live: problem = nil; break wait
+            case .refused(let why): problem = Self.explain(why); break wait
+            case .offline: break wait
+            case .connecting: continue
+            }
+        }
+        limit.cancel()
+        if problem == nil, !Secrets.save(password, for: address) { problem = T("密码没能存进钥匙串") }
+        if let problem { term += 1; await new.stop(); if state != .off, old != nil { state = .broken }; onChange(); return problem }
+        man = new; account = address; state = .live
+        // 之后的状态变化直接反映到界面
+        Task { [weak self] in for await s in states { self?.settle(s) } }
+        onChange()
+        return nil
+    }
+
+    func disconnect() {
+        if let man { Task { await man.stop() } }
+        if let account { Secrets.delete(account) }
+        term += 1; man = nil; account = nil; state = .off; letters = []; shelf = .init()
+        saveTimer?.invalidate(); saveTimer = nil
+        try? FileManager.default.removeItem(at: file)
+        onChange()
+    }
+
+    /// 第几任。已经断开的那一任，晚到的消息不再理会。
+    @ObservationIgnored private var term = 0
+
+    private func hire(_ account: String, _ password: String, _ primaryOnly: Bool, _ onState: @escaping @MainActor @Sendable (Mailman.State) -> Void) -> Mailman {
+        term += 1
+        let mine = term
+        let man = Mailman(server: Self.server, account: account, password: password, shelf: shelf, primaryOnly: primaryOnly,
+            onState: { [weak self] s in DispatchQueue.main.async { MainActor.assumeIsolated { if self?.term == mine { onState(s) } } } },
+            onUpdate: { [weak self] shelf, fresh in DispatchQueue.main.async { MainActor.assumeIsolated { if self?.term == mine { self?.update(shelf, fresh) } } } })
+        Task { await man.start() }
+        return man
+    }
+
+    private static var server: Mailman.Server {
+        #if DEBUG || REHEARSAL
+        // 演练时连本机的假服务器；正式版没有这个入口，密码只会发给 Google
+        if let p = ProcessInfo.processInfo.environment["MIO_MAIL"].flatMap(UInt16.init) { return .init(host: "127.0.0.1", port: p, secure: false) }
+        #endif
+        return .gmail
+    }
+
+    private func settle(_ s: Mailman.State) {
+        guard state != .off else { return }
+        state = switch s { case .connecting: .connecting; case .live: .live; case .offline: .offline; case .refused: .broken }
+        onChange()
+    }
+
+    private func update(_ new: Mailman.Shelf, _ fresh: [Letter]) {
+        shelf = new
+        if letters != new.letters { Motion.run { letters = new.letters } }
+        onChange()
+        if !fresh.isEmpty { onFresh(fresh) }
+        // 攒一秒再写，来一批邮件只写一次
+        saveTimer?.invalidate()
+        saveTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.save() } }
+    }
+
+    func save() {
+        guard saveTimer != nil, account != nil else { return }
+        saveTimer?.invalidate(); saveTimer = nil
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if let data = try? JSONEncoder().encode(shelf) { try? data.write(to: file, options: .atomic); try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path) }
+    }
+
+    /// 服务器的原话变成能照着做的提示
+    private static func explain(_ why: String) -> String {
+        let s = why.lowercased()
+        if s.contains("application-specific") { return T("这里要填 16 位的应用专用密码，不是 Google 登录密码") }
+        if s.contains("web browser") || s.contains("webalert") { return T("Google 要你先在浏览器里登录一次这个账号，再回来连接") }
+        if s.contains("authenticationfailed") || s.contains("invalid credentials") { return T("地址或密码不对。密码是 Google 生成的那 16 位，不是登录密码") }
+        return T("Google 没有接受：%@", why)
+    }
+
+    // MARK: 操作
+
+    /// 唤醒、换网络、打开邮件页时核对一遍；太频繁就跳过
+    func check(force: Bool = false) {
+        guard let man, force || Date().timeIntervalSince(lastCheck) > 45 else { return }
+        lastCheck = Date(); Task { await man.check() }
+    }
+
+    func mark(_ ids: [UInt32], unread: Bool) {
+        for i in letters.indices where ids.contains(letters[i].id) { letters[i].unread = unread }
+        if let man { Task { await man.mark(ids, read: !unread) } }
+    }
+
+    func show(primaryOnly on: Bool) { if let man { Task { await man.show(primaryOnly: on) } } }
+
+    /// 在浏览器里打开。网页打开后 Gmail 自己会标成已读。
+    func open(_ letter: Letter) {
+        for i in letters.indices where letters[i].id == letter.id { letters[i].unread = false }
+        if let account, let url = letter.url(account: account), !Shelf.quiet { NSWorkspace.shared.open(url) }
+        onChange()
+    }
+
+    /// 只给界面演示和测试用
+    func preview(_ list: [Letter], state: State) { letters = list; self.state = state }
+}
+
+/// 钥匙串。邮箱密码只放在这里。
+nonisolated enum Secrets {
+    private static let service = "Mio Gmail"
+    /// 演练时不碰真的钥匙串
+    private static let fake = Mutex<[String: String]>([:])
+    private static var rehearsing: Bool {
+        #if DEBUG || REHEARSAL
+        ProcessInfo.processInfo.environment["MIO_REHEARSE"] == "quiet"
+        #else
+        false
+        #endif
+    }
+
+    private static func query(_ account: String) -> [CFString: Any] { [kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: account] }
+
+    static func read(_ account: String) -> String? {
+        if rehearsing { return fake.withLock { $0[account] } ?? ProcessInfo.processInfo.environment["MIO_PASS"] }
+        var q = query(account), out: CFTypeRef?
+        q[kSecReturnData] = true
+        return SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess ? (out as? Data).map { String(decoding: $0, as: UTF8.self) } : nil
+    }
+
+    static func save(_ password: String, for account: String) -> Bool {
+        if rehearsing { fake.withLock { $0[account] = password }; return true }
+        let value = [kSecValueData: Data(password.utf8)], status = SecItemUpdate(query(account) as CFDictionary, value as CFDictionary)
+        if status == errSecItemNotFound { return SecItemAdd(query(account).merging(value) { $1 }.merging([kSecAttrLabel: "Mio" as Any, kSecAttrAccessible: kSecAttrAccessibleAfterFirstUnlock]) { $1 } as CFDictionary, nil) == errSecSuccess }
+        return status == errSecSuccess
+    }
+
+    static func delete(_ account: String) { if rehearsing { fake.withLock { $0[account] = nil } } else { SecItemDelete(query(account) as CFDictionary) } }
 }

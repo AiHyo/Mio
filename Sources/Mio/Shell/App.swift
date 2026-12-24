@@ -49,17 +49,34 @@ final class App: NSObject, NSApplicationDelegate {
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main, using: refresh)
         DistributedNotificationCenter.default().addObserver(forName: .init("com.apple.screenIsUnlocked"), object: nil, queue: .main, using: refresh)
         NSApp.appearance = model.settings.theme.appearance
+        model.mail.onChange = { [weak self] in self?.updateIcon() }
+        model.mail.onFresh = { [weak self] in self?.newMail($0) }
+        model.mail.start(model.settings.mailAccount, primaryOnly: model.settings.primaryOnly)
         ready = true; updateIcon(); alarm.check(); askOnce()
         #if DEBUG || REHEARSAL
         Rehearsal.start(.init(model: model, panel: panel, status: status, cards: cards, alarm: alarm, window: window))
         #endif
     }
 
-    func applicationWillTerminate(_ notification: Notification) { model.save() }
+    func applicationWillTerminate(_ notification: Notification) { model.save(); model.mail.save() }
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
 
     /// 换了一天、改了时钟、唤醒、解锁：重新算今天，再看有没有该提醒的
-    private func wakeUp() { model.refreshDay(); alarm.check() }
+    private func wakeUp() {
+        model.refreshDay(); alarm.check(); model.mail.check(force: true)
+        // 等三秒，让在手机上读过的先核对掉
+        if !held.isEmpty, !Presence.locked { let list = held; held = []; DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.newMail(list) } }
+    }
+
+    /// 锁屏时来的新邮件，先留着，解锁后一起说
+    private var held: [Letter] = []
+
+    /// 夜里、面板正开着邮件页、或者发件人设成了不提醒，都只亮小点
+    private func newMail(_ letters: [Letter]) {
+        let list = letters.filter { m in !model.settings.muted.contains(m.address) && model.mail.letters.first { $0.id == m.id }?.unread != false }
+        guard !list.isEmpty, !(model.settings.quiet && Quiet.contains(Now.date, in: .current)), !(panel.isOpen && model.tab == .mail) else { return }
+        if Presence.locked { held += list } else { service.deliver(list) }
+    }
 
     /// 打开面板就等于看到了
     private func seen() { cards.close(all: true); model.reminded(); system.clearDelivered(); system.refresh() }

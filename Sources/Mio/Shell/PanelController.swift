@@ -41,7 +41,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         host.sizingOptions = []
         w.contentView = host
         window = w; self.stage = stage; closing = false
-        model.refreshDay(); onOpen()
+        model.refreshDay(); onOpen(); model.mail.check()
         Shelf.present(w)
         status.highlight(true); if !Shelf.quiet { watch() }
         DispatchQueue.main.async { Motion.run { stage.shown = true } }

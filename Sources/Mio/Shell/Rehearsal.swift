@@ -8,6 +8,7 @@ import MioCore
 enum Rehearsal {
     static let mode = ProcessInfo.processInfo.environment["MIO_REHEARSE"]
     static let quiet = mode == "quiet"
+    static var locked = false
 
     static func start(_ stage: Stage) {
         guard mode != nil else { return }
@@ -28,7 +29,8 @@ enum Rehearsal {
         /// 给自动检查看的：卡片标题、几条该处理、下一次几点醒、面板开着没有
         private func state() -> String {
             let f = DateFormatter(); f.locale = Money.plain; f.dateFormat = "MM-dd HH:mm:ss"
-            let all: [String: Any] = ["卡片": cards.showing?.title ?? "", "内容": cards.showing?.lines ?? [], "待处理": model.due.count, "下次": alarm.next.map(f.string) ?? "", "面板": panel.isOpen, "订阅": model.active.count]
+            let all: [String: Any] = ["卡片": cards.showing?.title ?? "", "内容": cards.showing?.lines ?? [], "待处理": model.due.count, "下次": alarm.next.map(f.string) ?? "", "面板": panel.isOpen, "订阅": model.active.count,
+                "邮箱": "\(model.mail.state)", "未读": model.mail.unread.count, "信": model.mail.letters.map { [$0.from, $0.subject, $0.snippet, $0.unread ? "未读" : "已读"] }]
             return String(decoding: (try? JSONSerialization.data(withJSONObject: all, options: .sortedKeys)) ?? Data(), as: UTF8.self)
         }
 
@@ -50,6 +52,7 @@ enum Rehearsal {
             case "window": window.open(Pane(rawValue: arg) ?? .subs)
             case "shut": window.close()
             case "type": (NSApp.windows.lazy.compactMap { $0.firstResponder as? NSTextView }.first)?.insertText(arg, replacementRange: NSRange(location: NSNotFound, length: 0))
+            case "retype": if let t = NSApp.windows.lazy.compactMap({ $0.firstResponder as? NSTextView }).first { t.selectAll(nil); t.insertText(arg, replacementRange: t.selectedRange()) }
             case "backdrop": Backdrop.show(dark: arg == "dark")
             case "shot": Camera.shoot(arg)
             case "group": let p = arg.split(separator: " ").map(String.init); if p.count > 1 { model.rename(group: p[0], to: p[1]) } else { model.dissolve(group: arg, in: model.window) }
@@ -60,6 +63,9 @@ enum Rehearsal {
             case "at": model.set { $0.remindAt = Int(arg) ?? 540 }
             case "end": if let id = pick() { model.unsubscribe(id, in: model.panel) }
             case "state": print("状态 " + state())
+            case "lock": Rehearsal.locked = true
+            case "unlock": Rehearsal.locked = false; NotificationCenter.default.post(name: .NSSystemClockDidChange, object: nil)
+            case "wake": NotificationCenter.default.post(name: .NSSystemClockDidChange, object: nil)
             case "hit":
                 let n = arg.split(separator: " ").compactMap { Double($0) }
                 if let w = NSApp.windows.first(where: { $0.title == "Mio" && $0.isVisible }), let root = w.contentView?.superview { print("点到", root.hitTest(NSPoint(x: n[0], y: w.frame.height - n[1])).map { String(describing: type(of: $0)) } ?? "空") }
@@ -126,6 +132,15 @@ enum Shelf {
         Rehearsal.quiet
         #else
         false
+        #endif
+    }
+
+    /// 演练时锁没锁屏听剧本的，不看真的
+    static var locked: Bool? {
+        #if DEBUG || REHEARSAL
+        Rehearsal.quiet ? Rehearsal.locked : nil
+        #else
+        nil
         #endif
     }
 
