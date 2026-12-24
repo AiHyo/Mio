@@ -15,7 +15,7 @@ final class App: NSObject, NSApplicationDelegate {
     private var service: Service!
     private var window: WindowController!
     private let hotkey = Hotkey()
-    private var ready = false, started = false
+    private var ready = false
     /// 已经生效的设置，和它比才知道哪几项变了
     private var applied = Settings()
 
@@ -45,7 +45,7 @@ final class App: NSObject, NSApplicationDelegate {
         system.onOpen = { [weak self] in self?.openPanel(mail: $0) }
         panel.onOpen = { [weak self] in self?.seen() }
         // 在别的页面时到点的，收起面板再弹
-        panel.onClose = { [weak self] in guard let self, started else { return }; alarm.check() }
+        panel.onClose = { [weak self] in self?.alarm.check() }
         status.onClick = { [weak self] in self?.panel.toggle() }
         status.menu = { [weak self] in self?.menu() ?? NSMenu() }
         model.onChange = { [weak self] in self?.updateIcon() }
@@ -61,10 +61,7 @@ final class App: NSObject, NSApplicationDelegate {
         model.mail.start(model.settings.mailAccount, primaryOnly: model.settings.primaryOnly)
         apply(); ready = true; updateIcon()
         // 先弄清系统替我们弹过哪些，再看有没有该提醒的，免得同一条说两遍
-        Task {
-            let shown = await system.begin()
-            started = true; model.reminded(model.plan.covered(model.plan.due(model.subs, now: Now.date), by: shown)); alarm.check(); askOnce()
-        }
+        Task { await alarm.start(); askOnce() }
         // 第一次打开时直接亮出面板，让人知道它在哪；等图标先在菜单栏里站好
         if model.fresh, !Shelf.staged { DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in self?.panel.open() } }
         #if DEBUG || REHEARSAL
@@ -74,7 +71,7 @@ final class App: NSObject, NSApplicationDelegate {
 
     /// 手上还有没送出去的提醒，先留给系统再退出
     func applicationShouldTerminate(_ app: NSApplication) -> NSApplication.TerminateReply {
-        guard started, system.allowed, alarm.waiting else { return .terminateNow }
+        guard let alarm, alarm.started, alarm.waiting, system.allowed else { return .terminateNow }
         Task { await alarm.leave(); app.reply(toApplicationShouldTerminate: true) }
         // 不管出什么岔子，到点就走，不能退不掉
         RunLoop.main.add(Timer(timeInterval: 6.5, repeats: false) { _ in MainActor.assumeIsolated { NSApp.reply(toApplicationShouldTerminate: true) } }, forMode: .common)
@@ -124,7 +121,6 @@ final class App: NSObject, NSApplicationDelegate {
 
     /// 换了一天、改了时钟、唤醒、解锁：重新算今天，再看有没有该提醒的
     private func wakeUp() {
-        guard started else { return }
         alarm.check(); model.mail.check(force: true)
         // 等三秒，让在手机上读过的先核对掉
         if !held.isEmpty, !Presence.locked { let list = held; held = []; DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.newMail(list) } }
@@ -160,8 +156,8 @@ final class App: NSObject, NSApplicationDelegate {
 
     /// 打开面板，卡片就收起来。扣款要首页露出来了，才算看到
     private func seen() {
-        cards.close(all: true); system.refresh()
-        if model.atHome { model.reminded(); system.clear(.charges, .mail) } else { system.clear(.mail) }
+        cards.close(all: true); system.refresh(); system.clear(.mail)
+        if model.atHome { alarm.seen() }
     }
 
     /// 打开窗口时面板自动收起
@@ -169,7 +165,7 @@ final class App: NSObject, NSApplicationDelegate {
 
     private func openPanel(mail: Bool) { panel.open { if mail { model.tab = .mail } } }
 
-    private func edited() { guard ready else { return }; apply(); if started { alarm.check() }; askOnce() }
+    private func edited() { guard ready else { return }; apply(); alarm.check(); if alarm.started { askOnce() } }
 
     /// 让变了的设置生效。在窗口里改、导入备份，走的都是这里。
     private func apply() {

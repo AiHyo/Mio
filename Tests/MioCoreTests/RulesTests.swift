@@ -239,6 +239,13 @@ func sub(_ name: String, cycle: Cycle = .monthly, _ day: Day, leads: [Int] = [3,
         #expect(s == before)
     }
 
+    @Test func 补弹过的_当天不再弹第二条() {
+        // 三天前那条没弹成，前一天早上八点半才补上；九点那条就不用了。只在面板里看到的，九点照常弹
+        let s = sub(Day(2026, 12, 25)), r = plan.due([s], now: at(today, 8, 30))[0]
+        #expect(r.date == at(Day(2026, 12, 22), 9))
+        for (popped, count) in [(true, 0), (false, 1)] { var one = s; plan.tell(&one, r, now: at(today, 8, 30), popped: popped); #expect(plan.due([one], now: at(today, 9)).count == count) }
+    }
+
     @Test func 系统替我们弹过的不再弹_新的提醒日照常() {
         let s = sub(Day(2026, 12, 25)), other = sub("另一个", Day(2026, 12, 25)), due = plan.due([s, other], now: at(today, 14))
         func shown(_ day: Day, _ due: Day = Day(2026, 12, 25)) -> [Shown] { [Shown(id: s.id, due: due, at: at(day, 9, 1))] }

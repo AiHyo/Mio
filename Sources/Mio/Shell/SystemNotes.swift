@@ -86,6 +86,8 @@ final class SystemNotes: NSObject, UNUserNotificationCenterDelegate {
         let c = content(note, at: Now.date), id = note.id.uuidString
         let ok = await Once<Bool?>.wait(or: nil) { done in center.add(id, c, at: nil) { done($0) } }
         if ok == nil { center.withdraw(id) }
+        // 没收下，多半是用户刚在系统设置里关掉了
+        if ok == false { refresh() }
         return ok ?? false
     }
 

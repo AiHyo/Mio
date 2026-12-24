@@ -14,7 +14,7 @@ final class CardController: NSObject {
     private var watcher: Any?
     private(set) var showing: Note?
     var onOpen: (_ mail: Bool) -> Void = { _ in }
-    /// 扣款卡片展开了，看得见了。正要弹的、排着队的都不算
+    /// 扣款卡片看得见了。正要弹的、排着队的都不算
     var onShown: ([Reminder]) -> Void = { _ in }
     /// 刚才扣款的没轮到，现在空出来了
     var onFree: () -> Void = {}
@@ -30,7 +30,7 @@ final class CardController: NSObject {
         let up = stage.phase != .shrink && stage.phase != .gone
         if up, now.demo || (!note.demo && now.isMail == note.isMail) {
             let new = now.demo ? note : merge(now, note)
-            showing = new; Motion.run { stage.note = new }; countdown(); if stage.phase == .open { tell() }
+            showing = new; Motion.run { stage.note = new }; countdown(); stage.settle()
             return true
         }
         // 扣款的不排队，轮到时再算该弹什么：等的工夫可能已经处理了
@@ -72,7 +72,7 @@ final class CardController: NSObject {
         host.sizingOptions = []; p.contentView = host
         window = p; self.stage = stage; showing = note
         stage.onLeave = { [weak self] in if self?.timer == nil { self?.countdown(2) } }
-        stage.onOpen = { [weak self] in self?.tell() }
+        stage.onSeen = { [weak self] in self?.tell() }
         if Shelf.quiet { p.level = Shelf.behind }
         p.orderFrontRegardless()
         status.bump()

@@ -64,6 +64,10 @@ class Mio:
             time.sleep(0.1)
         raise AssertionError(f'等了 {limit} 秒没等到：{what}。现在是 {s}')
 
+    def told(self, name='Claude', on='2026-12-29'):
+        """等到记下“提醒过了”。字都滑出来了才会记，比卡片出现晚半秒"""
+        self.until(f'记下 {name}', lambda s: next(x for x in self.saved()['subscriptions'] if x['name'] == name).get('told', {}).get('on') == on, 3)
+
     def text(self): return subprocess.run([AX, str(self.p.pid), 'tree'], capture_output=True, text=True).stdout
 
     def saved(self): return json.loads(Path(self.home, 'mio.json').read_text())
@@ -87,7 +91,7 @@ def scene(f): SCENES[f.__name__] = f; return f
 def 准点弹出_重启不重复():
     m = Mio([sub('Claude', '2026-12-30', **told('2026-12-30', '2026-12-27'))], now='2026-12-29T08:59:57')
     s = m.state(); same(s['卡片'], '', '9 点前'); same(s['下次'], '12-29 09:00:00', '下次醒来')
-    time.sleep(3.6); s = m.state(); same(s['卡片'], 'Claude 明天扣款', '9 点整'); same(s['内容'], ['$20.00'])
+    time.sleep(3.6); s = m.state(); same(s['卡片'], 'Claude 明天扣款', '9 点整'); same(s['内容'], ['$20.00']); m.told()
     home = m.quit(); m = Mio(home=home, now='2026-12-29T09:05:00'); time.sleep(0.4)
     same(m.state()['卡片'], '', '重启之后'); m.quit()
 
@@ -133,14 +137,14 @@ def 打开面板就算看到了():
 def 换个时区也按当地九点():
     for zone in ['America/New_York', 'Pacific/Auckland', 'Asia/Kolkata']:
         m = Mio([sub('Claude', '2026-12-30', **told('2026-12-30', '2026-12-27'))], now='2026-12-29T08:59:58', zone=zone)
-        same(m.state()['卡片'], '', zone); time.sleep(2.6); same(m.state()['卡片'], 'Claude 明天扣款', zone); m.quit()
+        same(m.state()['卡片'], '', zone); time.sleep(2.6); same(m.state()['卡片'], 'Claude 明天扣款', zone); m.told(); m.quit()
     # 从上海飞到纽约，当地又到了同一天，不再说一遍
     home = m.home; m = Mio(home=home, now='2026-12-29T09:30:00', zone='America/New_York'); time.sleep(0.4); same(m.state()['卡片'], '', '往西飞'); m.quit()
 
 @scene
 def 没有屏幕时先留着():
     m = Mio([sub('Claude', '2026-12-30', **told('2026-12-30', '2026-12-27'))], now='2026-12-29T08:59:58'); m.do('blind'); time.sleep(3.2); same(m.state()['卡片'], ''); m.do('note 1'); same(m.state()['卡片'], '')
-    m.do('see', 0.4); same(m.state()['卡片'], 'Claude 明天扣款', '接上屏幕'); same(one(m, 'Claude')['told']['on'], '2026-12-29'); m.quit()
+    m.do('see', 0.4); same(m.state()['卡片'], 'Claude 明天扣款', '接上屏幕'); m.told(); m.quit()
 
 @scene
 def 锁屏时压着_解锁再弹():
@@ -163,7 +167,7 @@ def 时钟拨错又拨回来_试用到期日还在():
 @scene
 def 面板停在别的页面时到点_收起再弹():
     subs = [sub('Claude', '2026-12-30', **told('2026-12-30', '2026-12-27'))]; m = Mio(subs, now='2026-12-29T08:50:00'); m.do('open', 0.6, 'tab mail', 0.3, 'jump 660', 'wake', 0.3); same((m.state()['卡片'], one(m, 'Claude')['told']['on']), ('', '2026-12-27'), '正看着邮件页')
-    m.do('close', 0.6); same((m.state()['卡片'], one(m, 'Claude')['told']['on']), ('Claude 明天扣款', '2026-12-29'), '收起之后'); m.quit()
+    m.do('close', 0.6); same(m.state()['卡片'], 'Claude 明天扣款', '收起之后'); m.told(); m.quit()
     m = Mio(subs, now='2026-12-29T08:50:00'); m.do('open', 0.6, 'jump 660', 'wake', 0.3); same(one(m, 'Claude')['told']['on'], '2026-12-29', '首页开着就算看到了'); m.do('close', 0.8); same(m.state()['卡片'], ''); m.quit()
 
 @scene
@@ -178,12 +182,18 @@ def 排着队就退出_重启后补弹():
 
 @scene
 def 卡片还没展开就被收走_不算提醒过():
-    m = Mio(claude(), now='2026-12-29T08:50:00'); m.do('jump 660', 'wake', 'open mail', 0.6); same((m.state()['卡片'], one(m, 'Claude')['told']['on']), ('', '2026-12-27'), '正要弹就打开了邮件页'); m.do('close', 0.8); same((m.state()['卡片'], one(m, 'Claude')['told']['on']), ('Claude 明天扣款', '2026-12-29'), '收起之后'); m.quit()
+    m = Mio(claude(), now='2026-12-29T08:50:00'); m.do('jump 660', 'wake', 'open mail', 0.6); same((m.state()['卡片'], one(m, 'Claude')['told']['on']), ('', '2026-12-27'), '正要弹就打开了邮件页'); m.do('close', 0.6); same(m.state()['卡片'], 'Claude 明天扣款', '收起之后'); m.told(); m.quit()
+    m = Mio(claude(), now='2026-12-29T08:50:00'); m.do('jump 660', 'wake', 0.25, 'open mail', 0.6); same(one(m, 'Claude')['told']['on'], '2026-12-27', '字还没出来就打开了邮件页'); m.quit()
+    m = Mio(claude(), now='2026-12-29T08:50:00', notes=True); m.do('jump 600', 'wake', 'open', 0.6); same((one(m, 'Claude')['told']['on'], m.state()['系统排着'][0]), ('2026-12-29', '01-27 09:00:45'), '正要弹就打开了首页，后备也撤掉'); m.quit()
     m = Mio(claude(), now='2026-12-29T08:50:00'); m.do('jump 660', 'wake'); home = m.quit(); m = Mio(home=home, now='2026-12-29T09:02:00'); m.do(0.4); same(m.state()['卡片'], 'Claude 明天扣款', '正要弹就退出了'); m.quit()
 
 @scene
 def 邮件让位的空档里再来一次_也只弹一张():
-    m = Mio(claude(), now='2026-12-29T08:50:00'); m.do('letter 1', 0.8, 'jump 660', 'wake', 0.5, 'wake', 0.3); same(m.state()['卡片'], 'Claude 明天扣款'); m.do('fold', 1.3); same(m.state()['卡片'], 'GitHub', '接着说邮件，不是再说一遍扣款'); m.do('fold', 1.2); same(m.state()['卡片'], ''); m.quit()
+    m = Mio(claude(), now='2026-12-29T08:50:00'); m.do('letter 1', 0.8, 'jump 660', 'wake', 0.5, 'wake', 0.3); same(m.state()['卡片'], 'Claude 明天扣款'); m.told(); m.do('fold', 1.3); same(m.state()['卡片'], 'GitHub', '接着说邮件，不是再说一遍扣款'); m.do('fold', 1.2); same(m.state()['卡片'], ''); m.quit()
+
+@scene
+def 补弹过的_当天不再弹第二条():
+    m = Mio([sub('Claude', '2026-12-31')], now='2026-12-30T08:29:57'); time.sleep(3.6); m.do(0.5); s = m.state(); same((s['卡片'], s['下次']), ('Claude 明天扣款', '01-28 09:00:00')); m.quit()
 
 @scene
 def 正收起面板时到点_照样弹():
@@ -208,12 +218,13 @@ def 没开着时系统替弹_启动后不重复():
 @scene
 def 睡醒时后备先弹了_只留一条():
     m = Mio(claude(), now='2026-12-29T08:50:00', settings=SYS, notes=True); m.do('jump 900', 'wake', 0.4); s = m.state(); same((s['系统弹了'], s['卡片']), (['Claude 明天扣款'], '')); same(one(m, 'Claude')['told']['on'], '2026-12-29'); m.quit()
-    m = Mio(claude(), now='2026-12-29T08:50:00', notes=True); m.do('jump 900', 'wake', 0.4); s = m.state(); same((s['系统弹了'], s['卡片']), ([], 'Claude 明天扣款'), '猫送来时换成卡片'); m.quit()
+    m = Mio(claude(), now='2026-12-29T08:50:00', notes=True); m.do('jump 900', 'wake'); m.told(); m.do(0.1); s = m.state(); same((s['系统弹了'], s['卡片']), ([], 'Claude 明天扣款'), '猫送来时换成卡片'); m.quit()
 
 @scene
 def 系统没收下就由猫来送():
-    m = Mio(claude(), now='2026-12-29T08:50:00', settings=SYS, notes=True); m.do('refuse', 'jump 620', 'wake', 0.4); same(m.state()['卡片'], 'Claude 明天扣款'); same(one(m, 'Claude')['told']['on'], '2026-12-29'); m.quit()
+    m = Mio(claude(), now='2026-12-29T08:50:00', settings=SYS, notes=True); m.do('refuse', 'jump 620', 'wake'); m.told(); same(m.state()['卡片'], 'Claude 明天扣款'); m.quit()
     m = Mio(claude(), now='2026-12-29T08:50:00', settings=SYS, notes=True); m.do('refuse', 'blind', 'jump 620', 'wake', 0.4); same((m.state()['卡片'], one(m, 'Claude')['told']['on']), ('', '2026-12-27'), '也没有屏幕'); m.do('see', 0.4); same(m.state()['卡片'], 'Claude 明天扣款', '接上屏幕'); m.quit()
+    m = Mio(claude(), now='2026-12-29T08:50:00', settings=SYS, notes=True); m.do('refuse', 'letter 1', 0.8, 'jump 600', 'wake'); m.until('邮件让开', lambda s: s['卡片'] == 'Claude 明天扣款'); m.do(2); same(m.state()['卡片'], 'Claude 明天扣款', '不会和邮件挤来挤去'); m.do('fold', 1.3); same(m.state()['卡片'], 'GitHub'); m.quit()
 
 @scene
 def 锁屏和夜里后备也不弹():
@@ -245,6 +256,9 @@ def 退出时手上没送完的_留给系统():
     def again(home, what): m = Mio(home=home, now='2026-12-29T09:05:00', notes=True); m.do(0.4); s = m.state(); same((s['系统弹了'], s['卡片']), (['Claude 明天扣款'], ''), f'{what}，再打开'); m.quit()
     for what, steps in {'正问着系统': ['jump 600', 'wake'], '刚交给系统': ['jump 600', 'wake', 1.3], '锁着屏': ['lock', 'jump 600', 'wake', 0.3]}.items(): home = slow(*steps).quit(); same(left(home), [('Claude 明天扣款', '12-29 09:00')], what); again(home, what)
     m = Mio([sub('Claude', '2026-12-30')], now='2026-12-29T23:30:00', settings=SYS, notes=True); home = m.quit(); same(left(home), [('Claude 今天扣款', '12-30 08:30')], '夜里压着的，早上弹')
+    m = Mio([sub('Claude', '2026-12-31')], now='2026-12-29T23:30:00', settings={**SYS, 'remindAt': 510}, notes=True); home = m.quit(); same(left(home), [('Claude 明天扣款', '12-30 08:30')], '第二天早上本来就有一条的，并成一条')
+    m = Mio(home=home, now='2026-12-29T23:40:00', notes='slow', wait=1.6); home = m.quit(); same(left(home), [('Claude 明天扣款', '12-30 08:30')], '夜里又打开，还没准备好就退出')
+    m = Mio(claude(), now='2026-12-29T08:50:00', notes=True); m.do('lock', 'jump 900', 'wake', 0.3); home = m.quit(); same(left(home), [('Claude 明天扣款', '12-29 09:00')], '睡过了头又锁着屏，系统弹过的不再弹')
     home = Mio(claude(), now='2026-12-29T08:50:00', notes=True).quit(); home = Mio(home=home, now='2026-12-29T08:52:00', notes='slow', wait=0.3).quit(); same(left(home), [('Claude 明天扣款', '12-29 09:00')], '刚打开就退出，上次留下的还在')
     m = slow('lock', 'jump 600', 'wake', 0.2); m.p.stdin.write('quit\n'); m.p.stdin.flush(); m.p.wait(9)  # 无论如何都退得掉
 

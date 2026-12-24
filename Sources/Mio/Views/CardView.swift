@@ -12,22 +12,25 @@ enum CardMetrics { static let width: CGFloat = 384, room: CGFloat = 260, corner:
     let icon: CGFloat
     @ObservationIgnored var hover = false { didSet { if oldValue, !hover { onLeave() } } }
     @ObservationIgnored var onLeave: () -> Void = {}
-    /// 展开了，内容看得见了
-    @ObservationIgnored var onOpen: () -> Void = {}
+    /// 字都滑进来了，看得见了
+    @ObservationIgnored var onSeen: () -> Void = {}
 
     init(note: Note, icon: CGFloat) { self.note = note; self.icon = icon }
 
     func drop() {
         // 还没掉下来就被收走了
         guard phase == .hidden else { return }
-        if Motion.calm { withAnimation(.easeOut(duration: 0.15)) { phase = .open }; onOpen(); return }
+        if Motion.calm { withAnimation(.easeOut(duration: 0.15)) { phase = .open }; settle(); return }
         withAnimation(.timingCurve(0.3, 0.7, 0.4, 1, duration: 0.13)) { phase = .bead }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.11) { [weak self] in
             guard let self, phase == .bead else { return }
             withAnimation(Motion.base.swiftUI) { self.phase = .open }
-            onOpen()
+            settle()
         }
     }
+
+    /// 换了内容也再等一会儿。中途被收走的不算看见
+    func settle() { DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in if self?.phase == .open { self?.onSeen() } } }
 
     func leave() {
         if Motion.calm { withAnimation(.easeOut(duration: 0.15)) { phase = .gone }; return }
