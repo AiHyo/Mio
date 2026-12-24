@@ -15,7 +15,9 @@ final class App: NSObject, NSApplicationDelegate {
     private var service: Service!
     private var window: WindowController!
     private let hotkey = Hotkey()
-    private var ready = false
+    private var ready = false, started = false
+    /// 已经生效的设置，和它比才知道哪几项变了
+    private var applied = Settings()
 
     static var folder: URL {
         if let path = ProcessInfo.processInfo.environment["MIO_HOME"] { return URL(filePath: path, directoryHint: .isDirectory) }
@@ -23,7 +25,10 @@ final class App: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        model = Model(folder: Self.folder)
+        takeOver()
+        let store = Store(folder: Self.folder), (saved, from) = store.load()
+        if from == .newer || from == .stuck { refuse(from, store.file); return }
+        model = Model(store: store, saved: saved, from: from)
         status = StatusItem()
         panel = PanelController(model: model, status: status)
         cards = CardController(model: model, status: status)
@@ -35,7 +40,6 @@ final class App: NSObject, NSApplicationDelegate {
         window = WindowController(model: model, service: service)
         panel.openPane = { [weak self] in self?.openWindow($0) }
         hotkey.onPress = { [weak self] in self?.panel.toggle() }
-        _ = hotkey.use(model.settings.hotkey)
         MainMenu.install()
         cards.onOpen = { [weak self] in self?.openPanel(mail: $0) }
         system.onOpen = { [weak self] in self?.openPanel(mail: $0) }
@@ -49,11 +53,16 @@ final class App: NSObject, NSApplicationDelegate {
         for name in [Notification.Name.NSCalendarDayChanged, .NSSystemClockDidChange, .NSSystemTimeZoneDidChange] { center.addObserver(forName: name, object: nil, queue: .main, using: refresh) }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main, using: refresh)
         DistributedNotificationCenter.default().addObserver(forName: .init("com.apple.screenIsUnlocked"), object: nil, queue: .main, using: refresh)
-        NSApp.appearance = model.settings.theme.appearance
+        center.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.screenBack() } }
         model.mail.onChange = { [weak self] in self?.updateIcon() }
         model.mail.onFresh = { [weak self] in self?.newMail($0) }
         model.mail.start(model.settings.mailAccount, primaryOnly: model.settings.primaryOnly)
-        ready = true; updateIcon(); alarm.check(); askOnce()
+        apply(); ready = true; updateIcon()
+        // 先弄清系统替我们弹过哪些，再看有没有该提醒的，免得同一条说两遍
+        system.begin { [weak self] shown in
+            guard let self else { return }
+            started = true; model.reminded(model.plan.covered(model.plan.due(model.subs, now: Now.date), by: shown)); alarm.check(); askOnce()
+        }
         // 第一次打开时直接亮出面板，让人知道它在哪；等图标先在菜单栏里站好
         if model.fresh, !Shelf.staged { DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in self?.panel.open() } }
         #if DEBUG || REHEARSAL
@@ -61,40 +70,79 @@ final class App: NSObject, NSApplicationDelegate {
         #endif
     }
 
-    func applicationWillTerminate(_ notification: Notification) { model.save(); model.mail.save() }
+    func applicationWillTerminate(_ notification: Notification) { model?.save(); model?.mail.save() }
+
+    /// 已经有一份 Mio 开着（比如旧版本），让它先存好退出，免得两份抢同一个数据文件。同时打开的，后开的留下。
+    private func takeOver() {
+        guard !Shelf.staged, let id = Bundle.main.bundleIdentifier else { return }
+        func order(_ a: NSRunningApplication) -> (Date, pid_t) { (a.launchDate ?? .distantPast, a.processIdentifier) }
+        let others = NSRunningApplication.runningApplications(withBundleIdentifier: id).filter { $0 != .current && order($0) < order(.current) }
+        guard !others.isEmpty else { return }
+        others.forEach { $0.terminate() }
+        let limit = Date() + 3
+        while others.contains(where: { !$0.isTerminated }), Date() < limit { RunLoop.current.run(until: Date() + 0.05) }
+        others.filter { !$0.isTerminated }.forEach { $0.forceTerminate() }
+    }
+
+    /// 数据动不得时说清楚就退出，不冒险覆盖
+    private func refuse(_ why: Store.Source, _ file: URL) {
+        let title = why == .newer ? T("数据来自更新版本的 Mio") : T("数据文件读不出来")
+        let text = why == .newer ? T("这一版读不全，怕弄丢内容，所以没有动它。请打开新版的 Mio。") : T("文件坏了，又没法改名保留，所以没有动它。检查一下这个文件夹的权限，再打开 Mio。")
+        if Shelf.staged { print("打不开：\(title)") } else {
+            let a = NSAlert()
+            a.messageText = title; a.informativeText = text; a.addButton(withTitle: T("退出")); a.addButton(withTitle: T("在访达中显示"))
+            NSApp.activate()
+            if a.runModal() == .alertSecondButtonReturn { NSWorkspace.shared.activateFileViewerSelecting([file]) }
+        }
+        NSApp.terminate(nil)
+    }
+
     /// 图标被挤掉或被别的工具挡住时，再打开一次 Mio 就能看到面板
-    func applicationShouldHandleReopen(_ app: NSApplication, hasVisibleWindows: Bool) -> Bool { if !window.isOpen { panel.open() } else { window.open(nil) }; return false }
+    func applicationShouldHandleReopen(_ app: NSApplication, hasVisibleWindows: Bool) -> Bool { guard ready else { return false }; if !window.isOpen { panel.open() } else { window.open(nil) }; return false }
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
 
     /// 换了一天、改了时钟、唤醒、解锁：重新算今天，再看有没有该提醒的
     private func wakeUp() {
-        model.refreshDay(); alarm.check(); model.mail.check(force: true)
+        guard started else { return }
+        alarm.check(); model.mail.check(force: true)
         // 等三秒，让在手机上读过的先核对掉
         if !held.isEmpty, !Presence.locked { let list = held; held = []; DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.newMail(list) } }
     }
+
+    /// 屏幕有变化：之前没地方放的，现在送
+    private func screenBack() { cards.next(); if alarm.waiting || !held.isEmpty { wakeUp() } }
 
     /// 锁屏时来的新邮件，先留着，解锁后一起说
     private var held: [Letter] = []
 
     /// 夜里、面板正开着邮件页、或者发件人设成了不提醒，都只亮小点
     private func newMail(_ letters: [Letter]) {
-        let list = letters.filter { m in !model.settings.muted.contains(m.address) && model.mail.letters.first { $0.id == m.id }?.unread != false }
+        let list = letters.filter { m in !model.settings.muted.contains(m.address) && model.mail.letters.contains { $0.id == m.id && $0.thread == m.thread && $0.unread } }
         guard let newest = list.first, !(model.settings.quiet && Quiet.contains(Now.date, in: .current)) else { return }
         if Presence.locked { held += list; return }
-        guard panel.isOpen else { service.deliver(list); return }
+        guard panel.isOpen else { if !service.deliver(list) { held += list }; return }
         // 面板开着就在面板里说一声，不再叠一张卡片
         if model.tab == .subs, model.panel.toast?.undo == nil { model.panel.say(list.count > 1 ? T("来了 %d 封新邮件", list.count) : model.settings.mailDetails ? T("%@ 发来新邮件", newest.from) : T("来了一封新邮件")) }
     }
 
     /// 打开面板就等于看到了
-    private func seen() { cards.close(all: true); model.reminded(); system.clearDelivered(); system.refresh() }
+    private func seen() { cards.close(all: true); model.reminded(); system.clearDelivered(mail: true); system.refresh() }
 
     /// 打开窗口时面板自动收起
     private func openWindow(_ pane: Pane?) { panel.close(); window.open(pane) }
 
     private func openPanel(mail: Bool) { panel.open(); if mail { model.tab = .mail } }
 
-    private func edited() { NSApp.appearance = model.settings.theme.appearance; if ready { alarm.edited(); askOnce() } }
+    private func edited() { guard ready else { return }; apply(); alarm.edited(); askOnce() }
+
+    /// 让变了的设置生效。在窗口里改、导入备份，走的都是这里。
+    private func apply() {
+        let new = model.settings, old = applied
+        applied = new
+        NSApp.appearance = new.theme.appearance
+        if !hotkey.use(new.hotkey) { model.window.say(T("这个快捷键被别的应用占用了")) }
+        if new.primaryOnly != old.primaryOnly { model.mail.show(primaryOnly: new.primaryOnly) }
+    }
 
     /// 有了要提醒的订阅，才向系统要通知权限
     private func askOnce() { if model.active.contains(where: { !$0.leads.isEmpty }) { system.ask() } }

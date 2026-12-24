@@ -10,7 +10,8 @@ enum CardMetrics { static let width: CGFloat = 384, room: CGFloat = 260, corner:
     var note: Note
     /// 菜单栏图标在卡片里的横坐标
     let icon: CGFloat
-    @ObservationIgnored var hover = false
+    @ObservationIgnored var hover = false { didSet { if oldValue, !hover { onLeave() } } }
+    @ObservationIgnored var onLeave: () -> Void = {}
 
     init(note: Note, icon: CGFloat) { self.note = note; self.icon = icon }
 

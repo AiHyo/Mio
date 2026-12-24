@@ -69,15 +69,16 @@ enum Tab { case subs, mail }
     /// 换了语言：系统替我们保管的文字也要换
     @ObservationIgnored var onLanguage: () -> Void = {}
 
-    init(folder: URL) {
-        store = Store(folder: folder)
-        let (saved, from) = store.load()
-        db = saved; fresh = from == .fresh
+    init(store: Store, saved: Database, from: Store.Source) {
+        self.store = store; db = saved; fresh = from == .fresh
         today = Day(Now.date, in: .current)
         brands = Brands(contentsOf: Bundle.main.url(forResource: "brands", withExtension: "json") ?? URL(filePath: "/dev/null"))
-        mail = MailBox(folder: folder)
-        if db.reminded == .distantPast { db.reminded = Now.date }
+        mail = MailBox(folder: store.folder)
         Words.use(db.settings.language)
+        // 下次打开面板时告诉用户，数据是从备份里找回来的
+        if case .backup(let name) = from, let day = Day(iso: String(name.dropFirst(4).dropLast(5))) {
+            panel.ask = .init(title: T("数据文件坏了，已用备份恢复"), text: T("用的是%@那份，之后改过的内容要再看一眼。坏的文件也留着。", Say.date(day, from: today)), cat: false, choices: [.init(title: T("知道了"), kind: .primary) {}])
+        }
     }
 
     // MARK: 读
@@ -110,7 +111,15 @@ enum Tab { case subs, mail }
     // MARK: 写
 
     /// 日期变了、唤醒了、换时区了
-    func refreshDay() { let d = Day(Now.date, in: .current); if d != today { today = d }; onChange() }
+    func refreshDay() {
+        let d = Day(Now.date, in: .current)
+        if d != today { today = d }
+        // 试用早就转成正常扣款的，从下一期起当普通订阅
+        var all = subs
+        for i in all.indices { let c = all[i].cycle; _ = all[i].graduate(on: today, from: settings.defaultLeads(for: c, trial: true), to: settings.defaultLeads(for: c, trial: false)) }
+        if all != subs { db.subscriptions = all; save() }
+        onChange()
+    }
 
     func change(_ id: UUID, soon: Bool = false, _ edit: (inout Subscription) -> Void) {
         guard let i = db.subscriptions.firstIndex(where: { $0.id == id }) else { return }
@@ -128,11 +137,12 @@ enum Tab { case subs, mail }
         changed()
     }
 
-    /// 到现在为止该提醒的都提醒过了。打开面板、正在编辑，也都算看到了。
-    func reminded(save now: Bool = true) {
-        let any = !plan.due(subs, after: db.reminded, now: Now.date).isEmpty
-        db.reminded = max(db.reminded, Now.date)
-        if any, now { save() }
+    /// 这些提醒送到了。不写是哪些，就是现在该弹的全部：打开面板、正在编辑，都算看到了。
+    func reminded(_ list: [Reminder]? = nil, save now: Bool = true) {
+        let plan = plan
+        var all = subs
+        for r in list ?? plan.due(all, now: Now.date) { if let i = all.firstIndex(where: { $0.id == r.subscription }) { plan.tell(&all[i], r) } }
+        if all != subs { db.subscriptions = all; if now { save() } }
     }
 
     private func changed(soon: Bool = false) {
@@ -146,13 +156,13 @@ enum Tab { case subs, mail }
         do { try store.save(db, today: today) } catch { panel.say(T("没有存上：%@", error.localizedDescription)) }
     }
 
-    /// 撤销只恢复这几条订阅，之后加的新东西不受影响
-    private func undo(_ ids: [UUID]) -> () -> Void {
+    /// 撤销只把这几条订阅的这几项改回去，中间变过的别的内容不受影响
+    private func undo(_ ids: [UUID], _ put: @escaping (_ now: inout Subscription, _ old: Subscription) -> Void) -> () -> Void {
         let before = subs.filter { ids.contains($0.id) }
         return { [weak self] in
             guard let self else { return }
             Motion.run {
-                for old in before { if let i = self.db.subscriptions.firstIndex(where: { $0.id == old.id }) { self.db.subscriptions[i] = old } }
+                for old in before { if let i = self.db.subscriptions.firstIndex(where: { $0.id == old.id }) { put(&self.db.subscriptions[i], old) } }
                 self.changed()
             }
         }
@@ -161,7 +171,7 @@ enum Tab { case subs, mail }
     /// due 是通知所属的那一期；日期后来改过的，旧通知就不再起作用
     func handle(_ id: UUID, due: Day? = nil, in nav: Nav?) {
         guard let s = sub(id), s.ended == nil, due == nil || due == s.next(from: today).day else { return }
-        let back = undo([id])
+        let back = undo([id]) { $0.handled = $1.handled; $0.snooze = $1.snooze }
         Motion.run { change(id) { $0.handled = $0.next(from: today).day; $0.snooze = nil } }
         smile()
         nav?.say(s.next(from: today).trialEnd ? T("试用到期前不再提醒") : T("这一期不再提醒"), undo: back)
@@ -169,7 +179,7 @@ enum Tab { case subs, mail }
 
     func snooze(_ id: UUID, due: Day? = nil, until: Date, in nav: Nav?) {
         guard let s = sub(id), s.ended == nil, due == nil || due == s.next(from: today).day else { return }
-        let back = undo([id]), day = Day(until, in: .current)
+        let back = undo([id]) { $0.snooze = $1.snooze }, day = Day(until, in: .current)
         Motion.run { change(id) { $0.snooze = .init(due: s.next(from: today).day, until: until) } }
         nav?.say(T("%@ %@ 再提醒", Say.relative(day - today), Say.clock(until)), undo: back)
     }
@@ -177,7 +187,7 @@ enum Tab { case subs, mail }
     /// 新建订阅的起点：默认货币、默认提前天数
     func draft(name: String = "", icon: String? = nil, from line: QuickLine? = nil) -> Nav.Draft {
         var s = Subscription(name: name, currency: line?.currency ?? usualCurrency, cycle: line?.cycle ?? .monthly, anchor: line?.day ?? today)
-        s.icon = icon ?? line?.brand; s.amount = line?.amount ?? 0; s.leads = settings.defaultLeads(for: s.cycle, trial: false)
+        s.icon = icon ?? line?.brand; s.amount = line?.amount ?? 0; s.monthDay = line?.monthDay; s.leads = settings.defaultLeads(for: s.cycle, trial: false)
         return Nav.Draft(sub: s, dated: line?.day != nil)
     }
 
@@ -193,14 +203,14 @@ enum Tab { case subs, mail }
 
     func unsubscribe(_ id: UUID, in nav: Nav) {
         guard let s = sub(id) else { return }
-        let back = undo([id])
+        let back = undo([id]) { $0.ended = $1.ended; $0.snooze = $1.snooze }
         Motion.run { change(id) { $0.ended = today; $0.snooze = nil }; nav.pages.removeAll { $0 == .edit(id) } }
         smile(1.9); nav.say(T("一年少花 %@", Money.text(s.perYear, s.currency)), undo: back)
     }
 
     func revive(_ id: UUID, in nav: Nav) {
         guard let s = sub(id) else { return }
-        let back = undo([id])
+        let back = undo([id]) { $0.ended = $1.ended; $0.handled = $1.handled; $0.snooze = $1.snooze; $0.told = $1.told; $0.since = $1.since }
         Motion.run { change(id) { $0.revive(now: Now.date) }; nav.pages.removeAll { $0 == .edit(id) } }
         smile(); nav.say(T("%@ 已重新启用", s.name), undo: back)
     }
@@ -214,12 +224,25 @@ enum Tab { case subs, mail }
     func rename(group: String, to name: String) { for i in db.subscriptions.indices where db.subscriptions[i].group == group { db.subscriptions[i].group = name }; changed() }
 
     func dissolve(group: String, in nav: Nav) {
-        let back = undo(subs.filter { $0.group == group }.map(\.id))
+        let back = undo(subs.filter { $0.group == group }.map(\.id)) { $0.group = $1.group }
         Motion.run { rename(group: group, to: "") }
         nav.say(T("已解散“%@”", group), undo: back)
     }
 
     // MARK: 邮件
+
+    /// 连上了才记下地址。返回给用户看的问题，没问题就是空
+    func link(_ address: String, _ password: String) async -> String? {
+        if let problem = await mail.connect(address, password: password, primaryOnly: settings.primaryOnly) { return problem }
+        set { $0.mailAccount = address }; smile(1.9)
+        return nil
+    }
+
+    func unlink(in nav: Nav) {
+        let clean = mail.disconnect()
+        set { $0.mailAccount = nil }
+        if !clean { nav.say(T("密码没删掉，请到“钥匙串访问”里删掉“Mio”")) }
+    }
 
     func open(_ letter: Letter) { mail.open(letter) }
     func mark(_ letter: Letter, unread: Bool) { Motion.run { mail.mark([letter.id], unread: unread) }; onChange() }
@@ -248,8 +271,10 @@ enum Tab { case subs, mail }
     /// 导入会替换现有订阅和设置；邮箱连接保持不变
     func importData(_ data: Data) throws {
         var new = try Store.decode(data)
-        new.settings.mailAccount = db.settings.mailAccount; new.reminded = Now.date
+        new.settings.mailAccount = db.settings.mailAccount
         try store.keepCopy(db, name: "before-import-\(Int(Now.date.timeIntervalSince1970)).json")
+        // 真的存进去了，才换掉现在的
+        try store.save(new, today: today)
         db = new; Words.use(db.settings.language, remember: true); onLanguage(); changed()
     }
 }

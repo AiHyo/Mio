@@ -283,5 +283,15 @@
  "每 %d 周": "every %d weeks",
  "每 %d 个月": "every %d months",
  "每 %d 年": "every %d years",
- "昨天": "Yesterday"
+ "昨天": "Yesterday",
+ "数据来自更新版本的 Mio": "This data is from a newer version of Mio",
+ "这一版读不全，怕弄丢内容，所以没有动它。请打开新版的 Mio。": "This version can’t read all of it, so nothing was changed. Please open the newer Mio.",
+ "数据文件读不出来": "Mio can’t read its data file",
+ "文件坏了，又没法改名保留，所以没有动它。检查一下这个文件夹的权限，再打开 Mio。": "The file is damaged and couldn’t be set aside, so nothing was changed. Check the permissions of its folder, then open Mio again.",
+ "退出": "Quit",
+ "在访达中显示": "Show in Finder",
+ "数据文件坏了，已用备份恢复": "Your data file was damaged, so Mio restored a backup",
+ "用的是%@那份，之后改过的内容要再看一眼。坏的文件也留着。": "It’s the copy from %@. Check anything you changed after that. The damaged file is still there too.",
+ "密码没删掉，请到“钥匙串访问”里删掉“Mio”": "Couldn’t delete the password. Remove “Mio” in Keychain Access",
+ "这份备份来自更新版本的 Mio，请先更新": "This backup is from a newer Mio. Update first"
 }

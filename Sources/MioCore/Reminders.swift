@@ -34,6 +34,12 @@ public struct Reminder: Hashable, Sendable {
     public init(subscription: UUID, charge: Charge, date: Date) { self.subscription = subscription; self.charge = charge; self.date = date }
 }
 
+/// 系统通知已经弹过的一条：哪个订阅、哪一期、什么时候弹的
+public struct Shown: Hashable, Sendable {
+    public let id: UUID, due: Day, at: Date
+    public init(id: UUID, due: Day, at: Date) { self.id = id; self.due = due; self.at = at }
+}
+
 public enum Later: Hashable, Sendable { case twoHours, tomorrow }
 
 /// 什么时候提醒、提醒什么。只算，不计时，也不弹通知。
@@ -46,32 +52,43 @@ public struct ReminderPlan: Sendable {
         self.remindAt = remindAt; self.quiet = quiet; self.zone = zone
     }
 
-    /// 那一天的提醒时刻，落在夜间的顺延到早上
+    /// 那一天的提醒时刻。夜里不打扰时，太早的等到八点半，太晚的提前到十一点之前，总归是同一天
     private func morning(_ day: Day) -> Date {
-        let date = day.date(atMinute: remindAt, in: zone)
-        return quiet ? Quiet.after(date, in: zone) : date
+        day.date(atMinute: !quiet ? remindAt : remindAt >= Quiet.start ? Quiet.start - 1 : max(remindAt, Quiet.end), in: zone)
     }
 
-    /// 某一期的所有提醒时刻，已经处理或正在“稍后”的不算
+    /// 某一期还没送到的提醒时刻，已经处理或正在“稍后”的不算
     private func moments(_ s: Subscription, _ charge: Charge) -> [Date] {
         guard s.ended == nil, s.handled != charge.day else { return [] }
-        let regular = s.leads.map { morning(charge.day - $0) }.filter { $0 > s.since }
+        let told = s.told.flatMap { $0.due == charge.day ? $0.on : nil }
+        let regular = s.leads.map { charge.day - $0 }.filter { d in told.map { d > $0 } ?? true }.map(morning).filter { $0 > s.since }
         guard let snooze = s.snooze, snooze.due == charge.day else { return regular }
         return regular.filter { $0 > snooze.until } + [snooze.until]
     }
 
-    /// 从 last 到 now 之间该弹出的提醒，每个订阅最多一条。已经过了扣款日的不补。
-    public func due(_ all: [Subscription], after last: Date, now: Date) -> [Reminder] {
+    /// 现在该弹出的提醒，每个订阅最多一条。已经过了扣款日的不补。
+    public func due(_ all: [Subscription], now: Date) -> [Reminder] {
         let today = Day(now, in: zone)
         return all.compactMap { s in
             let charge = s.next(from: today)
-            guard let date = moments(s, charge).filter({ $0 > last && $0 <= now }).max() else { return nil }
-            return Reminder(subscription: s.id, charge: charge, date: date)
+            return moments(s, charge).filter { $0 <= now }.max().map { Reminder(subscription: s.id, charge: charge, date: $0) }
         }.sorted { ($0.charge.day, $0.date) < ($1.charge.day, $1.date) }
     }
 
-    /// 之后的提醒，按时间排好，同一时刻的放在一起
-    public func upcoming(_ all: [Subscription], after now: Date, days: Int = 62, limit: Int = 60) -> [(date: Date, items: [Reminder])] {
+    /// 该弹的里面，系统通知已经替我们弹过的。之后又到了新的提醒日，就不算
+    public func covered(_ due: [Reminder], by shown: [Shown]) -> [Reminder] {
+        due.filter { r in shown.contains { $0.id == r.subscription && $0.due == r.charge.day && $0.at >= r.date } }
+    }
+
+    /// 送到了：记下这一期提醒到哪一天，到点的“稍后”也用掉了
+    public func tell(_ s: inout Subscription, _ r: Reminder) {
+        let reached = s.leads.map { r.charge.day - $0 }.filter { morning($0) <= r.date }.max()
+        if let reached, s.told.map({ $0.due != r.charge.day || $0.on < reached }) ?? true { s.told = .init(due: r.charge.day, on: reached) }
+        if let z = s.snooze, z.due == r.charge.day, z.until <= r.date { s.snooze = nil }
+    }
+
+    /// 之后的提醒，按时间排好，同一时刻的放在一起。看一年多，年付的也排得进来
+    public func upcoming(_ all: [Subscription], after now: Date, days: Int = 400, limit: Int = 60) -> [(date: Date, items: [Reminder])] {
         let today = Day(now, in: zone), end = today + days
         var groups: [Date: [Reminder]] = [:]
         for s in all where s.ended == nil {

@@ -63,10 +63,20 @@ let brands = Brands(contentsOf: URL(filePath: #filePath).deletingLastPathCompone
     }
 
     @Test func 货币() {
-        for (text, code) in [("NT$300", "TWD"), ("A$12", "AUD"), ("CA$12", "CAD"), ("HK$38", "HKD"), ("€9.99", "EUR"), ("£8", "GBP"), ("1200日元", "JPY"), ("30块", "CNY"), ("￥25", "CNY"), ("12美金", "USD"), ("100 TL", "TRY")] {
+        for (text, code) in [("NT$300", "TWD"), ("A$12", "AUD"), ("CA$12", "CAD"), ("HK$38", "HKD"), ("€9.99", "EUR"), ("£8", "GBP"), ("1200日元", "JPY"), ("30块", "CNY"), ("￥25", "CNY"), ("12美金", "USD"), ("100 TL", "TRY"), ("20美元", "USD"), ("美元 20", "USD"), ("30元", "CNY"), ("30人民币", "CNY"), ("9欧元", "EUR"), ("38港元", "HKD"), ("12加元", "CAD"), ("12澳元", "AUD"), ("8英镑", "GBP"), ("80里拉", "TRY")] {
             #expect(read("某服务 \(text)").currency == code, "\(text)")
             #expect(read("某服务 \(text)").name == "某服务", "\(text)")
         }
+    }
+
+    @Test func 每月三十一号_二月也记得住() {
+        let q = QuickLine("健身房 300元 每月31号", today: Day(2027, 2, 10), brands: brands)
+        #expect(q?.day == Day(2027, 2, 28) && q?.monthDay == 31 && q?.name == "健身房")
+        #expect(read("健身房 300元 每月31号").monthDay == nil && read("健身房 300元 每月31号").day == Day(2026, 12, 31))
+    }
+
+    @Test func 别的文字里的数字不会崩() {
+        #expect(read("健身房 ٣天后").day == today + 3 && read("ジム ３０００円").amount == 3000 && read("test ۱۲月۳۰日 ५").amount == 5)
     }
 
     @Test func 没写的不编造() {
@@ -98,7 +108,7 @@ let brands = Brands(contentsOf: URL(filePath: #filePath).deletingLastPathCompone
     @Test func 存了再读完全一样() throws {
         let store = temporary(); defer { try? FileManager.default.removeItem(at: store.folder) }
         var db = sample(3); db.subscriptions[0].handled = Day(2026, 12, 25); db.subscriptions[1].snooze = .init(due: Day(2026, 12, 25), until: Date(timeIntervalSince1970: 1_800_000_000))
-        db.settings.hotkey = "768-46"; db.settings.hintSeen = true; db.settings.coat = .calico; db.settings.muted = ["a@example.com"]; db.reminded = Date(timeIntervalSince1970: 1_790_000_000)
+        db.settings.hotkey = "768-46"; db.settings.hintSeen = true; db.settings.coat = .calico; db.settings.muted = ["a@example.com"]; db.subscriptions[2].told = .init(due: Day(2026, 12, 25), on: Day(2026, 12, 24))
         try store.save(db, today: Day(2026, 12, 24))
         #expect(store.load().0 == db && store.load().1 == .file)
         let mode = try FileManager.default.attributesOfItem(atPath: store.file.path)[.posixPermissions] as? Int
@@ -115,6 +125,36 @@ let brands = Brands(contentsOf: URL(filePath: #filePath).deletingLastPathCompone
         let (db, from) = store.load()
         #expect(db.subscriptions.count == 1 && from == .backup("mio-2026-12-24.json"))
         #expect(try FileManager.default.contentsOfDirectory(atPath: store.folder.path).contains { $0.hasPrefix("mio-damaged-") })
+    }
+
+    @Test func 更新版本写的只看不动() throws {
+        let store = temporary(); defer { try? FileManager.default.removeItem(at: store.folder) }
+        try store.save(sample(1), today: Day(2026, 12, 23))
+        for text in [#"{"version":2,"subscriptions":[{"anchor":"2026-12-25","name":"新"}],"tags":[1]}"#, #"{"version":9,"items":{}}"#] {
+            try Data(text.utf8).write(to: store.file)
+            #expect(store.load().1 == .newer)
+            #expect(try String(contentsOf: store.file, encoding: .utf8) == text, "原来的文件不能动")
+            #expect(throws: Store.Problem.newer) { _ = try Store.decode(Data(text.utf8)) }
+        }
+    }
+
+    @Test func 读不出来又挪不开时只看不动() throws {
+        let store = temporary(), fm = FileManager.default
+        defer { try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: store.folder.path); try? fm.removeItem(at: store.folder) }
+        try store.save(sample(1), today: Day(2026, 12, 23)); try store.save(sample(2), today: Day(2026, 12, 24))
+        try fm.setAttributes([.posixPermissions: 0o000], ofItemAtPath: store.file.path)
+        try fm.setAttributes([.posixPermissions: 0o500], ofItemAtPath: store.folder.path)
+        let (db, from) = store.load()
+        #expect(from == .stuck && db.subscriptions.count == 1)
+    }
+
+    @Test func 离谱的数字收到合理范围() throws {
+        let wild = #"{"subscriptions":[{"id":"00000000-0000-0000-0000-000000000001","anchor":"2026-12-25","amount":"-5","leads":[-9223372036854775808,9223372036854775807,3,3,1],"monthDay":77,"cycle":{"count":9223372036854775807,"unit":"year"}},{"id":"00000000-0000-0000-0000-000000000001","anchor":"2026-12-25","amount":"NaN","leads":[40],"cycle":{"count":-3,"unit":"month"}}]}"#
+        let all = try Store.decode(Data(wild.utf8)).subscriptions, today = Day(2026, 12, 24)
+        #expect(all[0].leads == [3, 1] && all[0].amount == 0 && all[0].monthDay == nil && all[0].cycle.count == 99 && all[1].cycle.count == 1 && all[1].leads == [] && all[1].amount == 0)
+        #expect(all[0].id != all[1].id, "编号不能重复")
+        _ = ReminderPlan(zone: .gmt).upcoming(all, after: Date(timeIntervalSince1970: 1_798_000_000)); _ = Ledger.upcoming(all, today: today); _ = Ledger.yearly(all)
+        #expect(throws: (any Error).self) { _ = try Store.decode(Data(#"{"subscriptions":[{"anchor":"99999999999-01-01"}]}"#.utf8)) }
     }
 
     @Test func 备份只留最近七份() throws {

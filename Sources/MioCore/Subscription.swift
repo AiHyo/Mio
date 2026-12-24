@@ -48,6 +48,13 @@ public struct Subscription: Identifiable, Hashable, Sendable {
         public init(due: Day, until: Date) { self.due = due; self.until = until }
     }
 
+    /// 某一期已经提醒到哪一天。按日历日记，换时区、改时钟都不会重复，也不会漏。
+    public struct Told: Hashable, Codable, Sendable {
+        public var due: Day
+        public var on: Day
+        public init(due: Day, on: Day) { self.due = due; self.on = on }
+    }
+
     public var id = UUID()
     public var name = ""
     /// 内置图标的键
@@ -68,6 +75,7 @@ public struct Subscription: Identifiable, Hashable, Sendable {
     /// 点过“知道了”的那一期
     public var handled: Day?
     public var snooze: Snooze?
+    public var told: Told?
     /// 标记为已退订的日期
     public var ended: Day?
     /// 新建、改日期或重新启用的时间。更早的提醒不补发。
@@ -79,26 +87,28 @@ public struct Subscription: Identifiable, Hashable, Sendable {
 }
 
 extension Subscription: Codable {
-    private enum Key: String, CodingKey { case id, name, icon, amount, currency, cycle, anchor, monthDay, trial, leads, card, group, handled, snooze, ended, since }
+    private enum Key: String, CodingKey { case id, name, icon, amount, currency, cycle, anchor, monthDay, trial, leads, card, group, handled, snooze, told, ended, since }
 
-    /// 除了日期都可以缺，旧文件和手改过的文件也读得进来
+    /// 除了日期都可以缺，旧文件和手改过的文件也读得进来。离谱的数字收到合理范围，免得后面一算就崩
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Key.self)
         anchor = try c.decode(Day.self, forKey: .anchor)
         id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
         name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
         icon = try c.decodeIfPresent(String.self, forKey: .icon)
-        amount = Decimal(string: try c.decodeIfPresent(String.self, forKey: .amount) ?? "0", locale: Money.plain) ?? 0
+        let money = Decimal(string: try c.decodeIfPresent(String.self, forKey: .amount) ?? "0", locale: Money.plain) ?? 0
+        amount = money.isFinite && money > 0 ? money : 0
         currency = try c.decodeIfPresent(String.self, forKey: .currency) ?? "USD"
         let raw = try c.decodeIfPresent(Cycle.self, forKey: .cycle) ?? .monthly
-        cycle = Cycle(raw.count, raw.unit)
-        monthDay = try c.decodeIfPresent(Int.self, forKey: .monthDay)
+        cycle = Cycle(min(raw.count, 99), raw.unit)
+        monthDay = try c.decodeIfPresent(Int.self, forKey: .monthDay).flatMap { (1...31).contains($0) ? $0 : nil }
         trial = try c.decodeIfPresent(Bool.self, forKey: .trial) ?? false
-        leads = try c.decodeIfPresent([Int].self, forKey: .leads) ?? []
+        leads = Set(try c.decodeIfPresent([Int].self, forKey: .leads) ?? []).filter { $0 >= 0 && allows(lead: $0) }.sorted(by: >)
         card = try c.decodeIfPresent(String.self, forKey: .card) ?? ""
         group = try c.decodeIfPresent(String.self, forKey: .group) ?? ""
         handled = try c.decodeIfPresent(Day.self, forKey: .handled)
         snooze = try c.decodeIfPresent(Snooze.self, forKey: .snooze)
+        told = try c.decodeIfPresent(Told.self, forKey: .told)
         ended = try c.decodeIfPresent(Day.self, forKey: .ended)
         since = try c.decodeIfPresent(Date.self, forKey: .since) ?? .distantPast
     }
@@ -109,7 +119,7 @@ extension Subscription: Codable {
         try c.encode(NSDecimalNumber(decimal: amount).description(withLocale: Money.plain), forKey: .amount)
         try c.encode(currency, forKey: .currency); try c.encode(cycle, forKey: .cycle); try c.encode(anchor, forKey: .anchor)
         try c.encodeIfPresent(monthDay, forKey: .monthDay); try c.encode(trial, forKey: .trial); try c.encode(leads, forKey: .leads); try c.encode(card, forKey: .card); try c.encode(group, forKey: .group)
-        try c.encodeIfPresent(handled, forKey: .handled); try c.encodeIfPresent(snooze, forKey: .snooze); try c.encodeIfPresent(ended, forKey: .ended)
+        try c.encodeIfPresent(handled, forKey: .handled); try c.encodeIfPresent(snooze, forKey: .snooze); try c.encodeIfPresent(told, forKey: .told); try c.encodeIfPresent(ended, forKey: .ended)
         if since != .distantPast { try c.encode(since, forKey: .since) }
     }
 }
@@ -204,15 +214,25 @@ extension Subscription {
         restart(now: now)
     }
 
-    /// 把起点挪到下一次扣款日，同时记住最初选的是几号
+    /// 试用早就转成正常扣款了：从下一期起当普通订阅。提醒天数还是试用默认值的，换成 paid。
+    /// 刚过扣款日的 7 天里还要显示“已过预计扣款日”，先不动。
+    public mutating func graduate(on today: Day, from trialLeads: [Int], to paid: [Int]) -> Bool {
+        guard trial, ended == nil, next(from: today).index > 0 else { return false }
+        if case .passed = status(on: today) { return false }
+        rebase(on: today)
+        if leads == trialLeads { leads = paid }
+        return true
+    }
+
+    /// 把起点挪到下一次扣款日，同时记住最初选的是几号。按周算的没有“几号”，以下一次的日子为准
     private mutating func rebase(on today: Day) {
         let next = next(from: today)
         guard next.index > 0 else { return }
-        let original = monthDay ?? anchor.parts.day
+        let original = cycle.unit == .week ? next.day.parts.day : monthDay ?? anchor.parts.day
         anchor = next.day
         monthDay = original == next.day.parts.day ? nil : original
         trial = false
     }
 
-    private mutating func restart(now: Date) { handled = nil; snooze = nil; since = now }
+    private mutating func restart(now: Date) { handled = nil; snooze = nil; told = nil; since = now }
 }

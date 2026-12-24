@@ -47,6 +47,12 @@ final class WindowController: NSObject, NSWindowDelegate {
         window = nil; model.save(); model.window.reset()
         w.delegate = nil
         // 等关闭动画走完再拆
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { w.contentView = nil; if !Shelf.quiet { NSApp.setActivationPolicy(.accessory) }; Memory.trim() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+            w.contentView = nil
+            // 刚关又马上打开的，程序坞图标要留着
+            guard self?.window == nil else { return }
+            if !Shelf.quiet { NSApp.setActivationPolicy(.accessory) }
+            Memory.trim()
+        }
     }
 }

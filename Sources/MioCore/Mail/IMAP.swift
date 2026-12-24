@@ -35,8 +35,8 @@ public struct ReplyReader: Sendable {
             guard let end = lineEnd(from: from) else { if buffer.count > Self.limit { throw MailError.garbled }; return nil }
             // 行尾是 {123} 的，后面还跟着 123 个字节的内容
             if let n = literal(before: end) {
-                guard n <= Self.limit else { throw MailError.garbled }
                 from = end + 2 + n
+                guard from <= Self.limit else { throw MailError.garbled }
                 if buffer.count < from { return nil }
                 continue
             }
@@ -61,10 +61,29 @@ public struct ReplyReader: Sendable {
 }
 
 public enum MailError: Error, Equatable {
-    /// 密码不对或失效，附带服务器的原话
-    case refused(String)
+    case refused(Refusal)
     case closed, timeout, garbled
-    case failed(String)
+    /// 服务器对一条命令说不行
+    case failed(code: String, text: String)
+}
+
+/// 登录为什么被拒绝
+public enum Refusal: Equatable, Sendable {
+    case wrongPassword, needsAppPassword, needsBrowser
+    /// 其他原因，附带服务器的原话
+    case other(String)
+
+    /// 明确是账号或密码的问题才算拒绝。服务器忙、限流、连接太多，返回空，过一会儿再试
+    public static func judge(code: String, text: String) -> Refusal? {
+        let code = code.uppercased(), s = text.lowercased()
+        func says(_ words: String...) -> Bool { words.contains(where: s.contains) }
+        if ["UNAVAILABLE", "INUSE", "LIMIT", "OVERQUOTA", "THROTTLED", "SERVERBUG"].contains(where: code.hasPrefix) { return nil }
+        if says("application-specific") { return .needsAppPassword }
+        if code.hasPrefix("WEBALERT") || says("web browser", "web login") { return .needsBrowser }
+        if code.hasPrefix("AUTHENTICATIONFAILED") || says("invalid credentials", "not accepted") { return .wrongPassword }
+        if ["AUTHORIZATIONFAILED", "EXPIRED", "CONTACTADMIN", "PRIVACYREQUIRED"].contains(where: code.hasPrefix) || says("not enabled", "disabled") { return .other(text) }
+        return nil
+    }
 }
 
 extension Reply {
@@ -203,9 +222,9 @@ extension Letter {
     /// “17-Jul-2026 02:44:25 -0700”
     static func date(_ s: String) -> Date? {
         let p = s.trimmingCharacters(in: .whitespaces).split(separator: " "), d = p.first?.split(separator: "-") ?? [], t = p.dropFirst().first?.split(separator: ":").compactMap { Int($0) } ?? []
-        guard p.count >= 2, d.count == 3, t.count == 3, let day = Int(d[0]), let year = Int(d[2]), let month = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"].firstIndex(of: d[1].lowercased()) else { return nil }
+        guard p.count >= 2, d.count == 3, t.count == 3, let day = Int(d[0]), let year = Int(d[2]), (1...31).contains(day), (1970...2999).contains(year), (0...23).contains(t[0]), (0...59).contains(t[1]), (0...60).contains(t[2]), let month = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"].firstIndex(of: d[1].lowercased()) else { return nil }
         var shift = 0
-        if p.count > 2, let z = Int(p[2].dropFirst()) { shift = (z / 100 * 3600 + z % 100 * 60) * (p[2].first == "-" ? -1 : 1) }
+        if p.count > 2, let z = Int(p[2].dropFirst()), (0...1500).contains(z) { shift = (z / 100 * 3600 + z % 100 * 60) * (p[2].first == "-" ? -1 : 1) }
         return Date(timeIntervalSince1970: Double(Day(year, month + 1, day).number * 86_400 + t[0] * 3600 + t[1] * 60 + t[2] - shift))
     }
 

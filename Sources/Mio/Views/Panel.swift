@@ -7,7 +7,7 @@ enum PanelMetrics {
 
 enum Pane: String, CaseIterable { case subs, mail, remind, look, general }
 
-private struct OpenPaneKey: EnvironmentKey { nonisolated(unsafe) static let defaultValue: @MainActor (Pane?) -> Void = { _ in } }
+private struct OpenPaneKey: EnvironmentKey { nonisolated static let defaultValue: @MainActor (Pane?) -> Void = { _ in } }
 extension EnvironmentValues { var openPane: @MainActor (Pane?) -> Void { get { self[OpenPaneKey.self] } set { self[OpenPaneKey.self] = newValue } } }
 
 /// 面板出现和消失的开关，由外面的窗口控制

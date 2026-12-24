@@ -10,7 +10,7 @@ public actor Mailman {
         public static let gmail = Server(host: "imap.gmail.com", port: 993, secure: true)
     }
 
-    public enum State: Equatable, Sendable { case connecting, live, offline, refused(String) }
+    public enum State: Equatable, Sendable { case connecting, live, offline, refused(Refusal) }
 
     /// 记在本机的进度和摘要
     public struct Shelf: Codable, Equatable, Sendable {
@@ -25,6 +25,10 @@ public actor Mailman {
     private static let renew = Duration.seconds(24 * 60)
     /// 只留 30 天；第一次最多列 200 封未读，其中最新的 50 封带一行摘要
     private static let keepDays = 30, most = 300, firstMost = 200, snippets = 50
+    /// 一条命令最多收这么多字节，超过说明不对劲
+    private static let flood = 24_000_000
+    /// Gmail 说来了新邮件，搜索有时要过几秒才搜得到，所以隔一会儿再找两次
+    private static let again = [Duration.seconds(5), .seconds(25)]
 
     private let server: Server, account: String, password: String
     private let onState: @Sendable (State) -> Void
@@ -37,18 +41,28 @@ public actor Mailman {
     private var jobs: [Job] = []
     private var link: NWConnection?
     private var reader = ReplyReader()
-    private var epoch = 0, tag = 0, timer = 0
+    private var epoch = 0, tag = 0, timer = 0, intake = 0
     private var arrived = false, changed = false, stale = true
+    /// 收件箱里有几封；还要再找几次新邮件，各隔多久
+    private var count: UInt32 = 0, looks: [Duration] = []
+    /// 换过几次筛选条件；换之前问到的结果不要
+    private var era = 0
+    /// 核对期间，服务器又单独说过已读未读的，以后说的为准
+    private var noted: Set<UInt32> = []
+    /// 列表变了，还没告诉界面。攒到手头的消息都看完再说，一次标很多封也只更新一次
+    private var dirty = false
     private var state: State?
     private var task: Task<Void, Never>?
     private let monitor = NWPathMonitor()
     private var online = true, way = ""
     /// 密码不对，已经停下来了
     private var over = false
+    /// 这个密码以前登录成功过
+    private var trusted: Bool
     private let line = DispatchQueue(label: "mio.mail", qos: .utility)
 
-    public init(server: Server = .gmail, account: String, password: String, shelf: Shelf, primaryOnly: Bool, onState: @escaping @Sendable (State) -> Void, onUpdate: @escaping @Sendable (Shelf, [Letter]) -> Void) {
-        self.server = server; self.account = account; self.password = password; self.primaryOnly = primaryOnly; self.onState = onState; self.onUpdate = onUpdate
+    public init(server: Server = .gmail, account: String, password: String, trusted: Bool, shelf: Shelf, primaryOnly: Bool, onState: @escaping @Sendable (State) -> Void, onUpdate: @escaping @Sendable (Shelf, [Letter]) -> Void) {
+        self.server = server; self.account = account; self.password = password; self.trusted = trusted; self.primaryOnly = primaryOnly; self.onState = onState; self.onUpdate = onUpdate
         self.shelf = shelf.account == account ? shelf : Shelf(account: account)
     }
 
@@ -71,7 +85,7 @@ public actor Mailman {
         jobs.append(.mark(ids, read: read)); onUpdate(shelf, []); post(.work)
     }
 
-    public func show(primaryOnly on: Bool) { guard on != primaryOnly else { return }; primaryOnly = on; shelf.letters = []; shelf.next = 0; check() }
+    public func show(primaryOnly on: Bool) { guard on != primaryOnly else { return }; primaryOnly = on; era += 1; shelf.letters = []; shelf.next = 0; looks = []; check() }
 
     /// 系统连 Wi-Fi 信号强弱变了都会来报一声，只有断网恢复、换了网卡或网关才需要动
     private func network(_ ok: Bool, _ now: String) {
@@ -83,7 +97,7 @@ public actor Mailman {
     // MARK: 排队
 
     private func post(_ s: Signal) { if over { return }; if let w = waiter { waiter = nil; w.resume(returning: s) } else { queue.append(s) } }
-    private func take() async -> Signal { if !queue.isEmpty { return queue.removeFirst() }; return await withCheckedContinuation { waiter = $0 } }
+    private func take() async -> Signal { if !queue.isEmpty { return queue.removeFirst() }; if dirty { dirty = false; onUpdate(shelf, []) }; return await withCheckedContinuation { waiter = $0 } }
 
     /// 到时间后往队里放一个 timeout。返回编号，只认自己那一个。
     private func alarm(_ after: Duration) -> (id: Int, task: Task<Void, Never>) {
@@ -95,20 +109,27 @@ public actor Mailman {
     // MARK: 主循环
 
     private func run() async {
-        var tries = 0
+        var tries = 0, refusals = 0
         while !Task.isCancelled {
             if tries == 0 { report(.connecting) }
+            var since: ContinuousClock.Instant?
             do {
-                try await open(); try await login(); try await select()
-                tries = 0
+                try await open(); try await login(); refusals = 0; trusted = true; try await select()
                 while !Task.isCancelled {
                     try await work()
-                    if stale { try await sync() } else if arrived { try await fetchNew() } else if changed { try await sync() }
-                    report(.live)
+                    if arrived, shelf.next > 0 { try await look() }
+                    if stale || changed { try await sync() }
+                    report(.live); if since == nil { since = .now }
                     try await idle()
                 }
-            } catch MailError.refused(let why) { hangUp(); monitor.cancel(); over = true; queue = []; report(.refused(why)); return } catch { hangUp() }
+            } catch MailError.refused(let why) {
+                hangUp(); refusals += 1
+                // 以前登录成功过的，Google 偶尔也会误说密码不对，隔几秒再试一次才算数
+                if refusals > 1 || !trusted { monitor.cancel(); over = true; queue = []; report(.refused(why)); return }
+            } catch { hangUp() }
             guard !Task.isCancelled else { return }
+            // 连上没多久就断的，越等越久，免得反复登录惹恼 Google
+            if let since, .now - since > .seconds(60) { tries = 0 }
             report(.offline); stale = true; tries += 1
             await pause(.seconds(min(300, 1 << min(tries, 9))))
         }
@@ -125,7 +146,7 @@ public actor Mailman {
     // MARK: 连接
 
     private func open() async throws {
-        hangUp(); epoch += 1; reader = ReplyReader(); queue.removeAll { if case .reply = $0 { true } else { false } }
+        hangUp(); epoch += 1; reader = ReplyReader(); intake = 0; queue.removeAll { if case .reply = $0 { true } else { false } }
         let e = epoch, tcp = NWProtocolTCP.Options()
         // 由系统内核来探测断线，应用不用醒
         tcp.enableKeepalive = true; tcp.keepaliveIdle = 240; tcp.keepaliveInterval = 30; tcp.keepaliveCount = 4; tcp.connectionTimeout = 20
@@ -156,7 +177,8 @@ public actor Mailman {
     /// 处理完这一段才去收下一段，顺序不会乱
     private func got(_ data: Data?, _ end: Bool, _ e: Int) {
         guard e == epoch else { return }
-        if let data { reader.feed(data) }
+        if let data { reader.feed(data); intake += data.count }
+        guard intake < Self.flood else { post(.closed(e)); return }
         do { while let r = try reader.next() { post(.reply(r)) } } catch { post(.closed(e)); return }
         if end { post(.closed(e)) } else { receive(e) }
     }
@@ -173,7 +195,7 @@ public actor Mailman {
 
     /// 发一条命令，等到它的答复。途中服务器说的别的话一并返回。
     @discardableResult private func command(_ text: String, limit: Duration = .seconds(40)) async throws -> [Reply] {
-        tag += 1
+        tag += 1; intake = 0
         let mine = "M\(tag)"
         try write("\(mine) \(text)\r\n")
         return try await answer(mine, limit)
@@ -185,7 +207,7 @@ public actor Mailman {
         while true {
             switch await take() {
             case .reply(.done(tag: mine, status: "OK", _, _)): return notes
-            case .reply(.done(tag: mine, _, let code, let text)): throw MailError.failed(code + " " + text)
+            case .reply(.done(tag: mine, _, let code, let text)): throw MailError.failed(code: code, text: text)
             case .reply(let r): notes.append(r); notice(r)
             case .closed(e), .broken: throw MailError.closed
             case .timeout(a.id): throw MailError.timeout
@@ -197,32 +219,45 @@ public actor Mailman {
     /// 服务器随口告诉我们的变化
     private func notice(_ r: Reply) {
         switch r.event {
-        case "EXISTS": arrived = true
-        case "EXPUNGE", "VANISHED": changed = true
+        case "EXISTS":
+            // 同一个数会反复说，变多了才是来了新的
+            guard case .note(let t) = r, let n = t[0].string.flatMap(UInt32.init) else { return }
+            if n > count { arrived = true; looks = Self.again }
+            count = n
+        case "EXPUNGE": changed = true; count -= min(count, 1)
+        case "VANISHED": changed = true; count = 0
         case "FETCH":
             // 别处读过或标回未读
             guard let f = r.fetched, let flags = f["FLAGS"]?.items, f["INTERNALDATE"] == nil else { return }
-            guard let uid = f["UID"]?.string.flatMap(UInt32.init) else { changed = true; return }
-            let unread = !flags.contains { $0.string?.lowercased() == "\\seen" }
-            if let i = shelf.letters.firstIndex(where: { $0.id == uid }), shelf.letters[i].unread != unread, !pending.contains(uid) { shelf.letters[i].unread = unread; onUpdate(shelf, []) }
+            guard let uid = Self.uid(f) else { changed = true; return }
+            let unread = !Self.seen(flags)
+            noted.insert(uid)
+            if let i = shelf.letters.firstIndex(where: { $0.id == uid }), shelf.letters[i].unread != unread, !pending.contains(uid) { shelf.letters[i].unread = unread; dirty = true }
         default: break
         }
     }
 
+    private static func uid(_ f: [String: Token]) -> UInt32? { f["UID"]?.string.flatMap(UInt32.init) }
+    private static func seen(_ flags: [Token]) -> Bool { flags.contains { $0.string?.lowercased() == "\\seen" } }
+
     private func login() async throws {
-        do { try await command("AUTHENTICATE PLAIN " + Data("\0\(account)\0\(password)".utf8).base64EncodedString()) } catch MailError.failed(let why) {
-            // 明确是账号或密码的问题，再试也没用；服务器忙、连接太多之类的稍后再试
-            if ["authenticationfailed", "authorizationfailed", "expired", "contactadmin", "credentials", "application-specific", "web browser", "webalert", "not accepted", "not enabled", "disabled"].contains(where: why.lowercased().contains) { throw MailError.refused(why) }
-            throw MailError.failed(why)
+        let secret = Data("\0\(account)\0\(password)".utf8).base64EncodedString()
+        do { try await command("AUTHENTICATE PLAIN " + secret) } catch MailError.failed(let code, let text) {
+            // 原话万一带着密码，就不往外传
+            let safe = text.contains(secret) || text.contains(password) ? "" : text
+            if let why = Refusal.judge(code: code, text: safe) { throw MailError.refused(why) }
+            throw MailError.closed
         }
     }
 
     private func select() async throws {
         let r = try await command("SELECT INBOX")
         let validity = r.lazy.compactMap { $0.code("UIDVALIDITY") }.first ?? 0
-        if shelf.validity != validity { shelf.validity = validity; shelf.next = 0; shelf.letters = [] }
+        // 邮件编号全部作废了，排着队的标记也不能再用，否则会标到别的邮件上
+        if shelf.validity != validity { shelf.validity = validity; shelf.next = 0; shelf.letters = []; jobs = [] }
         upcoming = r.lazy.compactMap { $0.code("UIDNEXT") }.first ?? 0
-        arrived = false; changed = false; stale = true
+        // 断开期间可能来过新邮件，先找一遍
+        changed = false; stale = true; arrived = shelf.next > 0; looks = Self.again
     }
     private var upcoming: UInt32 = 0
 
@@ -230,7 +265,11 @@ public actor Mailman {
 
     private func work() async throws {
         while let j = jobs.first {
-            switch j { case .mark(let ids, let read): if !ids.isEmpty { try await command("UID STORE \(list(ids)) \(read ? "+" : "-")FLAGS.SILENT (\\Seen)") } }
+            switch j {
+            case .mark(let ids, let read):
+                // 服务器不答应就算了，重新核对一遍；不能卡在这一条上，后面的邮件都收不到
+                if !ids.isEmpty { do { try await command("UID STORE \(list(ids)) \(read ? "+" : "-")FLAGS.SILENT (\\Seen)") } catch MailError.failed { stale = true } }
+            }
             jobs.removeFirst()
         }
     }
@@ -240,57 +279,79 @@ public actor Mailman {
 
     private func list(_ ids: [UInt32]) -> String { ids.map(String.init).joined(separator: ",") }
 
-    /// 核对一遍：哪些没读、哪些在别处读过或归档了、断线期间来了什么
+    /// 找新来的。最后一次找完，才把起点往后挪；在那之前靠列表里有没有来判断是不是新的
+    private func look() async throws {
+        arrived = false
+        let mine = era, from = shelf.next, last = looks.isEmpty
+        // 让 Gmail 先刷新一下，不然搜到的可能还是旧结果
+        try await command("NOOP")
+        let top = last ? try await search("UID \(from):*").filter { $0 >= from }.max() : nil
+        let found = try await search("UID \(from):* UNSEEN\(filter)").filter { $0 >= from }.suffix(Self.most), known = Set(shelf.letters.map(\.id))
+        let new = try await fetch(found.filter { !known.contains($0) })
+        guard mine == era else { return }
+        // 找的时候又来了新的，就还不能挪
+        if let top, looks.isEmpty { shelf.next = min(top, .max - 1) + 1 }
+        keep(new, fresh: new)
+    }
+
+    /// 核对一遍：哪些没读、哪些在别处读过或归档了。不管新来的，那是 look 的事
     private func sync() async throws {
-        stale = false; changed = false; arrived = false
-        let first = shelf.next == 0, p = (Day(Date(), in: .gmt) + -Self.keepDays).parts
+        stale = false; changed = false; noted = []
+        let mine = era, first = shelf.next == 0, p = (Day(Date(), in: .gmt) + -Self.keepDays).parts
         let month = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][p.month - 1]
-        let unread = Array(try await search("UNSEEN SINCE \(p.day)-\(month)-\(p.year)\(filter)").suffix(Self.firstMost))
-        let known = Set(shelf.letters.map(\.id)), new = unread.filter { !known.contains($0) }, fetched = try await fetch(new)
+        try await command("NOOP")
+        let unread = try await search("UNSEEN SINCE \(p.day)-\(month)-\(p.year)\(filter)"), known = Set(shelf.letters.map(\.id))
+        let new = try await fetch(unread.suffix(first ? Self.firstMost : Self.most).filter { !known.contains($0) && (first || $0 < shelf.next) })
         // 以为没读、但服务器没列出来的，再单独问一次
-        let doubt = shelf.letters.filter { $0.unread && !unread.contains($0.id) }.map(\.id)
+        let listed = Set(unread), doubt = shelf.letters.filter { $0.unread && !listed.contains($0.id) }.map(\.id)
         var seen: Set<UInt32> = [], here: Set<UInt32> = []
         if !doubt.isEmpty {
             for f in try await command("UID FETCH \(list(doubt)) (UID FLAGS)").compactMap(\.fetched) {
-                guard let id = f["UID"]?.string.flatMap(UInt32.init) else { continue }
-                here.insert(id); if (f["FLAGS"]?.items ?? []).contains(where: { $0.string?.lowercased() == "\\seen" }) { seen.insert(id) }
+                guard let id = Self.uid(f) else { continue }
+                here.insert(id); if Self.seen(f["FLAGS"]?.items ?? []) { seen.insert(id) }
             }
         }
+        guard mine == era else { return }
         shelf.letters.removeAll { doubt.contains($0.id) && !here.contains($0.id) }
-        let mine = pending
-        for i in shelf.letters.indices where !mine.contains(shelf.letters[i].id) { let id = shelf.letters[i].id; if seen.contains(id) { shelf.letters[i].unread = false } else if unread.contains(id) { shelf.letters[i].unread = true } }
-        store(fetched, fresh: first ? [] : fetched.filter { $0.id >= shelf.next })
+        let mind = pending.union(noted)
+        for i in shelf.letters.indices where !mind.contains(shelf.letters[i].id) { let id = shelf.letters[i].id; if seen.contains(id) { shelf.letters[i].unread = false } else if listed.contains(id) { shelf.letters[i].unread = true } }
+        if first { shelf.next = max(upcoming, min(unread.max() ?? 0, .max - 1) + 1) } else if unread.contains(where: { $0 >= shelf.next && !known.contains($0) }) { arrived = true; looks = Self.again }
+        keep(new, fresh: [])
     }
 
-    private func fetchNew() async throws {
-        arrived = false
-        let ids = try await search("UID \(max(1, shelf.next)):* UNSEEN\(filter)").filter { $0 >= shelf.next && !shelf.letters.map(\.id).contains($0) }
-        let new = try await fetch(ids)
-        store(new, fresh: new)
-    }
-
-    private func store(_ new: [Letter], fresh: [Letter]) {
+    private func keep(_ new: [Letter], fresh: [Letter]) {
         let oldest = Date().addingTimeInterval(-Double(Self.keepDays) * 86_400)
         shelf.letters = Array((shelf.letters + new).filter { $0.date > oldest }.sorted { ($0.date, $0.id) > ($1.date, $1.id) }.prefix(Self.most))
-        shelf.next = max(shelf.next, upcoming, (new.map(\.id).max() ?? 0) + 1)
-        onUpdate(shelf, fresh.sorted { $0.id > $1.id })
+        let kept = Set(shelf.letters.map(\.id)); dirty = false
+        onUpdate(shelf, fresh.filter { kept.contains($0.id) }.sorted { $0.id > $1.id })
     }
 
     private func search(_ what: String) async throws -> [UInt32] { try await command("UID SEARCH \(what)").compactMap(\.found).flatMap { $0 }.sorted() }
 
+    private func headers(_ ids: [UInt32]) async throws -> [Reply] { try await command("UID FETCH \(list(ids)) (UID FLAGS INTERNALDATE X-GM-THRID BODYSTRUCTURE BODY.PEEK[HEADER.FIELDS (FROM SUBJECT)])") }
+
     /// 只取发件人、标题和正文开头一小段。用 PEEK，不会变成已读。
     private func fetch(_ ids: [UInt32]) async throws -> [Letter] {
-        guard !ids.isEmpty else { return [] }
-        var letters: [UInt32: Letter] = [:], parts: [TextPart: [UInt32]] = [:]
-        for f in try await command("UID FETCH \(list(ids)) (UID FLAGS INTERNALDATE X-GM-THRID BODYSTRUCTURE BODY.PEEK[HEADER.FIELDS (FROM SUBJECT)])").compactMap(\.fetched) {
-            guard let id = f["UID"]?.string.flatMap(UInt32.init), ids.contains(id), let m = Letter(f, uid: id) else { continue }
-            letters[id] = m
-            if ids.suffix(Self.snippets).contains(id), let p = f["BODYSTRUCTURE"].flatMap(TextPart.find) { parts[p, default: []].append(id) }
+        var heads: [Reply] = [], letters: [UInt32: Letter] = [:], parts: [TextPart: [UInt32]] = [:]
+        for start in stride(from: 0, to: ids.count, by: 100) {
+            let some = Array(ids[start..<min(start + 100, ids.count)])
+            // 有一封取不了，就改成一封封取，别让它拖累其他的
+            do { heads += try await headers(some) } catch MailError.failed { for id in some where some.count > 1 { do { heads += try await headers([id]) } catch MailError.failed {} } }
         }
-        // 正文位置和编码相同的一起取，少跑几趟
+        let wanted = Set(ids), brief = Set(ids.suffix(Self.snippets))
+        for f in heads.compactMap(\.fetched) {
+            guard let id = Self.uid(f), wanted.contains(id) else { continue }
+            // 途中服务器单独说“这封读过了”，没有标题和日期，不能当成一封信
+            guard f.keys.contains(where: { $0.hasPrefix("BODY[HEADER") }), let m = Letter(f, uid: id) else { if let flags = f["FLAGS"]?.items { letters[id]?.unread = !Self.seen(flags) }; continue }
+            letters[id] = m
+            if brief.contains(id), let p = f["BODYSTRUCTURE"].flatMap(TextPart.find) { parts[p, default: []].append(id) }
+        }
+        // 正文位置和编码相同的一起取，少跑几趟。取不到就不显示摘要
         for (part, group) in parts {
-            for f in try await command("UID FETCH \(list(group)) (UID BODY.PEEK[\(part.number)]<0.\(part.html ? 12_000 : 2_000)>)").compactMap(\.fetched) {
-                guard let id = f["UID"]?.string.flatMap(UInt32.init), let body = f.first(where: { $0.key.hasPrefix("BODY[") })?.value.data else { continue }
+            let replies: [Reply]
+            do { replies = try await command("UID FETCH \(list(group)) (UID BODY.PEEK[\(part.number)]<0.\(part.html ? 12_000 : 2_000)>)") } catch MailError.failed { continue }
+            for f in replies.compactMap(\.fetched) {
+                guard let id = Self.uid(f), let body = f.first(where: { $0.key.hasPrefix("BODY[") })?.value.data else { continue }
                 letters[id]?.snippet = MIME.snippet(body, encoding: part.encoding, charset: part.charset, html: part.html)
             }
         }
@@ -301,19 +362,25 @@ public actor Mailman {
 
     private func idle() async throws {
         guard !arrived, !changed, !stale, jobs.isEmpty else { return }
-        tag += 1
+        tag += 1; intake = 0
         let mine = "M\(tag)", e = epoch
         try write("\(mine) IDLE\r\n")
-        let hello = alarm(.seconds(30)), long = alarm(Self.renew); defer { hello.task.cancel(); long.task.cancel() }
-        wait: while true {
+        let hello = alarm(.seconds(30)), long = alarm(Self.renew), next = looks.first.map { alarm($0) }, nextID = next?.id ?? 0
+        defer { hello.task.cancel(); long.task.cancel(); next?.task.cancel() }
+        // 要等服务器答应了，才能说“不等了”
+        var ready = false, leave = false
+        while !ready || !leave {
             switch await take() {
-            case .reply(.ready): hello.task.cancel()
-            case .reply(.done(tag: mine, _, _, _)): return
-            case .reply(let r): notice(r); if r.event == "BYE" { throw MailError.closed }; if arrived || changed { break wait }
+            case .reply(.ready): ready = true; hello.task.cancel()
+            // 没等我们说，它自己就不等了，或者根本不答应：当断线处理，隔一会儿再来
+            case .reply(.done(tag: mine, _, _, _)): throw MailError.closed
+            case .reply(let r): notice(r); if r.event == "BYE" { throw MailError.closed }; if arrived || changed { leave = true }
             case .closed(e), .broken: throw MailError.closed
             case .timeout(hello.id): throw MailError.timeout
-            case .timeout(long.id): stale = true; break wait
-            case .nudge, .work: break wait
+            // 反正要续期，顺便核对一遍：Gmail 不一定会说哪些在手机上读过了
+            case .timeout(long.id): stale = true; leave = true
+            case .timeout(nextID): if !looks.isEmpty { looks.removeFirst() }; arrived = true; leave = true
+            case .nudge, .work: leave = true
             default: continue
             }
         }
@@ -324,4 +391,3 @@ public actor Mailman {
         _ = try await answer(mine, .seconds(10))
     }
 }
-

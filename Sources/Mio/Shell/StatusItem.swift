@@ -61,7 +61,7 @@ final class StatusItem: NSObject {
         return NSScreen.screens.contains { $0.frame.contains(CGPoint(x: r.midX, y: r.midY)) } ? r : nil
     }
     /// 图标所在的屏幕
-    var screen: NSScreen? { frame.flatMap { r in NSScreen.screens.first { $0.frame.contains(CGPoint(x: r.midX, y: r.midY)) } } ?? .main }
+    var screen: NSScreen? { Shelf.blind ? nil : frame.flatMap { r in NSScreen.screens.first { $0.frame.contains(CGPoint(x: r.midX, y: r.midY)) } } ?? .main }
 
     private static func image(awake: Bool, notch: Bool) -> NSImage {
         let head = SVG.path("M3.3 1.5C3.2.7 4 .3 4.6.8L8 3.5a9.6 9.6 0 0 1 5 0L16.4.8c.6-.5 1.4-.1 1.3.7L17.4 5.8A7 7 0 0 1 18.8 10c0 4.200-3.700 7-8.300 7s-8.300-2.800-8.300-7c0-1.600.5-3 1.400-4.200Z")

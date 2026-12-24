@@ -107,7 +107,7 @@ struct Look {
     var card = Ink.card, inset: CGFloat = 12, head = EdgeInsets(top: 12, leading: 12, bottom: 6, trailing: 12)
     static let panel = Look(), window = Look(card: Ink.group, inset: 20, head: EdgeInsets(top: 15, leading: 14, bottom: 6, trailing: 16))
 }
-private struct LookKey: EnvironmentKey { static nonisolated(unsafe) let defaultValue = MainActor.assumeIsolated { Look.panel } }
+private struct LookKey: EnvironmentKey { nonisolated static let defaultValue = MainActor.assumeIsolated { Look.panel } }
 extension EnvironmentValues { var look: Look { get { self[LookKey.self] } set { self[LookKey.self] = newValue } } }
 
 // MARK: 控件

@@ -466,9 +466,9 @@ private struct MailPane: View {
         guard ready, !busy else { return }
         busy = true; problem = ""
         Task {
-            let error = await model.mail.connect(address.trimmingCharacters(in: .whitespaces), password: password.filter { !$0.isWhitespace }, primaryOnly: model.settings.primaryOnly)
+            let error = await model.link(address.trimmingCharacters(in: .whitespaces), password.filter { !$0.isWhitespace })
             busy = false
-            if let error { problem = error } else { password = ""; model.set { $0.mailAccount = address.trimmingCharacters(in: .whitespaces) }; model.smile(1.9); nav.say(T("连上了，新邮件一到就提醒你")) }
+            if let error { problem = error } else { password = ""; nav.say(T("连上了，新邮件一到就提醒你")) }
         }
     }
 
@@ -494,7 +494,7 @@ private struct MailPane: View {
         .padding(.init(top: 13, leading: 14, bottom: 13, trailing: 14)).panelCard(Ink.group, radius: 17).padding(.bottom, 9)
         Title(T("提醒哪些邮件"))
         Rows {
-            Line(T("只提醒“主要”分类"), note: T("推广、社交和论坛邮件不打扰你")) { Switch(T("只提醒主要分类"), s.primaryOnly) { v in model.set { $0.primaryOnly = v }; model.mail.show(primaryOnly: v) } }
+            Line(T("只提醒“主要”分类"), note: T("推广、社交和论坛邮件不打扰你")) { Switch(T("只提醒主要分类"), s.primaryOnly) { v in model.set { $0.primaryOnly = v } } }
             Line(T("不提醒的发件人"), note: T("鼠标移到邮件上，点右边的“···”添加")) {
                 if s.muted.isEmpty { Text(T("还没有")).note12() } else { Flow { ForEach(s.muted, id: \.self) { m in Chip(title: m, glyph: .close) { model.set { $0.muted.removeAll { $0 == m } } }.accessibilityLabel(T("恢复提醒 %@", m)) } }.frame(maxWidth: 280) }
             }
@@ -508,6 +508,6 @@ private struct MailPane: View {
     }
 
     private func askUnlink() {
-        Motion.run { nav.ask = .init(title: T("断开 Gmail？"), text: T("不再收到邮件提醒，这台 Mac 上保存的密码和邮件摘要会一起删掉。"), cat: false, choices: [.init(title: T("取消")) {}, .init(title: T("断开"), kind: .kill) { model.mail.disconnect(); model.set { $0.mailAccount = nil } }]) }
+        Motion.run { nav.ask = .init(title: T("断开 Gmail？"), text: T("不再收到邮件提醒，这台 Mac 上保存的密码和邮件摘要会一起删掉。"), cat: false, choices: [.init(title: T("取消")) {}, .init(title: T("断开"), kind: .kill) { model.unlink(in: nav) }]) }
     }
 }

@@ -9,6 +9,8 @@ public struct QuickLine: Sendable, Equatable {
     public var cycle = Cycle.monthly
     public var saysCycle = false
     public var day: Day?
+    /// 写的是“每月 31 号”、这个月却没有 31 号时，记住原来说的几号
+    public var monthDay: Int?
 
     public init() {}
 
@@ -17,7 +19,7 @@ public struct QuickLine: Sendable, Equatable {
         ("TRY", #"₺|里拉|リラ|\bTRY\b|\bTL\b"#, #"lira\b"#), ("EUR", #"€|欧元|歐元|ユーロ|\bEUR\b"#, #"euros?\b"#), ("GBP", #"£|英镑|英鎊|ポンド|\bGBP\b"#, #"pounds?\b"#),
         ("JPY", #"日元|日圆|日圓|日币|日幣|円|\bJPY\b"#, #"yen\b"#), ("HKD", #"HK\$|港币|港幣|港元|\bHKD\b"#, ""), ("CAD", #"CA\$|加元|加币|加幣|\bCAD\b"#, ""),
         ("TWD", #"NT\$|新?[台臺][币幣]|\bTWD\b"#, ""), ("AUD", #"(?<![A-Z])A\$|澳元|澳币|澳幣|\bAUD\b"#, ""),
-        ("CNY", #"[¥￥]|人民币|人民幣|块|塊|元|\bCNY\b|\bRMB\b"#, #"yuan\b"#), ("USD", #"\$|美元|美金|刀|ドル|\bUSD\b"#, #"dollars?\b|bucks?\b"#),
+        ("CNY", #"[¥￥]|人民币|人民幣|块|塊|(?<![美日港加澳欧歐])元|\bCNY\b|\bRMB\b"#, #"yuan\b"#), ("USD", #"\$|美元|美金|刀|ドル|\bUSD\b"#, #"dollars?\b|bucks?\b"#),
     ]
     private static let months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
     private static let monthName = #"(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b\.?"#
@@ -25,8 +27,8 @@ public struct QuickLine: Sendable, Equatable {
     private static let lead = #"(?:\b(?:next|renews?|due|charged|starts?|starting|from|on|the)\s)*"#
 
     public init?(_ raw: String, today: Day, brands: Brands) {
-        // 全角数字也认
-        let plain = String(String.UnicodeScalarView(raw.unicodeScalars.map { (0xFF10...0xFF19).contains($0.value) ? Unicode.Scalar($0.value - 0xFEE0)! : $0 }))
+        // 全角和别的文字里的数字都换成普通数字
+        let plain = String(String.UnicodeScalarView(raw.unicodeScalars.map { $0.properties.numericType == .decimal ? Unicode.Scalar(48 + UInt8($0.properties.numericValue ?? 0)) : $0 }))
         var text = " " + plain.split(whereSeparator: \.isWhitespace).joined(separator: " ") + " "
         guard text.count > 2 else { return nil }
         /// 找到就取走，返回各个括号里的内容
@@ -61,8 +63,9 @@ public struct QuickLine: Sendable, Equatable {
         /// 这个月的几号，已经过了就算下个月
         func monthday(_ d: Int) -> Day? {
             guard (1...31).contains(d) else { return nil }
-            let p = today.parts, this = Day.clamped(p.year, p.month, d)
-            return this < today ? .clamped(p.year, p.month + 1, d) : this
+            let p = today.parts, this = Day.clamped(p.year, p.month, d), found = this < today ? .clamped(p.year, p.month + 1, d) : this
+            if found.parts.day != d { monthDay = d }
+            return found
         }
         if let m = take(#"(20\d\d)\s?[-\/.年]\s?(\d{1,2})\s?[-\/.月]\s?(\d{1,2})\s?日?"#) {
             if let y = Int(m[1]), let mo = Int(m[2]), let d = Int(m[3]), (1...12).contains(mo), (1...31).contains(d), y <= 2040 { day = .clamped(y, mo, d) }

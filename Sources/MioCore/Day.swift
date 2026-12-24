@@ -22,7 +22,7 @@ public struct Day: Hashable, Comparable, Sendable {
 
     public init?(iso: String) {
         let p = iso.split(separator: "-").compactMap { Int($0) }
-        guard p.count == 3, (1...12).contains(p[1]), (1...Day.length(ofMonth: p[1], in: p[0])).contains(p[2]) else { return nil }
+        guard p.count == 3, (1...9999).contains(p[0]), (1...12).contains(p[1]), (1...Day.length(ofMonth: p[1], in: p[0])).contains(p[2]) else { return nil }
         self.init(p[0], p[1], p[2])
     }
 
@@ -65,10 +65,12 @@ public struct Day: Hashable, Comparable, Sendable {
     }
 
     /// 这一天的某个钟点对应的时刻。minute 从零点数起。
+    /// 夏令时开始那天有一小时不存在，落在里面的往后顺延，不会提前。
     public func date(atMinute minute: Int, in zone: TimeZone) -> Date {
         let wall = Double(number * 86_400 + minute * 60)
-        let guess = wall - Double(zone.secondsFromGMT(for: Date(timeIntervalSince1970: wall)))
-        return Date(timeIntervalSince1970: wall - Double(zone.secondsFromGMT(for: Date(timeIntervalSince1970: guess))))
+        func shift(_ t: Double) -> Double { Double(zone.secondsFromGMT(for: Date(timeIntervalSince1970: t))) }
+        let first = wall - shift(wall), second = wall - shift(first)
+        return Date(timeIntervalSince1970: shift(second) == shift(first) ? second : max(first, second))
     }
 
     public static func < (a: Day, b: Day) -> Bool { a.number < b.number }

@@ -95,18 +95,20 @@ final class PanelController: NSObject, NSWindowDelegate {
         guard let w = window, isOpen, e.window === w || e.window?.parent === w else { return false }
         let nav = model.panel, text = w.firstResponder as? NSTextView
         if text?.hasMarkedText() == true { return false }
+        // 在首页、没在打字，方向键和回车才归列表用
+        let home = text == nil && nav.pages.isEmpty && nav.ask == nil
         switch e.keyCode {
         case 53: // esc
             if e.window !== w { return false }
             if nav.ask != nil { Motion.run { nav.ask = nil } } else if !nav.pages.isEmpty { nav.pop() } else { close() }
             return true
-        case 125, 126 where text == nil && nav.pages.isEmpty && nav.ask == nil && model.tab == .subs:
+        case 125 where home && model.tab == .subs, 126 where home && model.tab == .subs:
             let ids = (model.due + model.active.filter { s in !model.due.contains { $0.id == s.id } }).map(\.id)
             guard !ids.isEmpty else { return true }
             let step = e.keyCode == 125 ? 1 : -1, i = model.cursor.flatMap(ids.firstIndex) ?? (step == 1 ? -1 : ids.count)
             model.cursor = ids[min(max(i + step, 0), ids.count - 1)]; model.reveal(model.cursor!)
             return true
-        case 36 where text == nil && nav.pages.isEmpty && nav.ask == nil:
+        case 36 where home:
             guard let id = model.cursor else { return false }
             nav.push(.edit(id)); return true
         case 13 where e.modifierFlags.contains(.command): close(); return true

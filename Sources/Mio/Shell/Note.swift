@@ -11,6 +11,8 @@ struct Note: Identifiable {
     /// 只有一项时，卡片上带它的图标
     var brand: Brand?
     var name: String?
+    /// “来一条试试”：只看样子，按钮不碰真的数据
+    var demo = false
 
     /// on 是弹出的那一天，“明天扣款”从它算起
     init(charges list: [Reminder], model: Model, on day: Day) {

@@ -88,7 +88,22 @@ private func gb(_ s: String) -> [UInt8] { Array(s.data(using: String.Encoding(ra
         for s in ["((((((", "* ))) (", "* {99999999999}", "* {5}", "* \"abc", "*", "", "* 1 FETCH", "* 1 FETCH (UID", "* 1 FETCH ((((UID 1) BODY[ x"] { _ = try read(s + "\r\n") }
         _ = try read("* 1 FETCH " + String(repeating: "(", count: 5000) + "\r\n")
         #expect(throws: MailError.garbled) { _ = try read("* {99999999}\r\n") }
+        // 一条回复里一段接一段，每段都不大，加起来也不能没完没了
+        #expect(throws: MailError.garbled) {
+            var r = ReplyReader(); r.feed(b("* 1 FETCH ("))
+            for _ in 0..<40 { r.feed(b("A {100000}\r\n") + [UInt8](repeating: 65, count: 100_000)); _ = try r.next() }
+        }
     }
+
+    /// 只有明确是账号或密码的问题才停下来，其余的过一会儿再试
+    @Test(arguments: [
+        ("AUTHENTICATIONFAILED", "Invalid credentials (Failure)", Refusal.wrongPassword), ("", "Username and Password not accepted", .wrongPassword),
+        ("ALERT", "Application-specific password required: https://support.google.com/accounts/answer/185833 (Failure)", .needsAppPassword),
+        ("ALERT", "Please log in via your web browser: https://support.google.com/mail/accounts/answer/78754 (Failure)", .needsBrowser), ("WEBALERT https://accounts.google.com/signin/continue", "Web login required.", .needsBrowser),
+        ("ALERT", "Your account is not enabled for IMAP use. Please visit your Gmail settings", .other("Your account is not enabled for IMAP use. Please visit your Gmail settings")),
+        ("ALERT", "Too many simultaneous connections. (Failure)", nil), ("UNAVAILABLE", "Temporary System Problem. Try again later", nil), ("OVERQUOTA", "Account exceeded command or bandwidth limits. (Failure)", nil),
+        ("INUSE", "Invalid credentials cannot be checked right now", nil), ("", "Lookup failed 5abcdef", nil), ("", "", nil),
+    ] as [(String, String, Refusal?)]) func 登录被拒绝的原因(code: String, text: String, want: Refusal?) { #expect(Refusal.judge(code: code, text: text) == want) }
 
     @Test func 找文字部分() {
         func text(_ kind: String, _ extra: [Token] = []) -> Token { .list([.bytes(b("text")), .bytes(b(kind)), .list([.bytes(b("charset")), .bytes(b("gbk"))]), .atom("NIL"), .atom("NIL"), .bytes(b("base64")), .atom("10"), .atom("1")] + extra) }
@@ -99,5 +114,5 @@ private func gb(_ s: String) -> [UInt8] { Array(s.data(using: String.Encoding(ra
     }
 
     @Test(arguments: [("17-Jul-2026 02:44:25 -0700", 1_784_281_465.0), (" 1-Jan-2027 00:00:00 +0000", 1_798_761_600), ("01-Jan-2027 08:00:00 +0800", 1_798_761_600)]) func 时间(s: String, want: Double) { #expect(Letter.date(s)?.timeIntervalSince1970 == want) }
-    @Test(arguments: ["", "abc", "17-Foo-2026 02:44:25 -0700", "17-Jul-2026"]) func 坏时间(s: String) { #expect(Letter.date(s) == nil) }
+    @Test(arguments: ["", "abc", "17-Foo-2026 02:44:25 -0700", "17-Jul-2026", "17-Jul-9223372036854775807 02:44:25 -0700", "9223372036854775807-Jul-2026 02:44:25 -0700", "17-Jul-2026 9223372036854775807:44:25 -0700", "17-Jul-2026 02:9223372036854775807:25 -0700", "0-Jul-2026 02:44:25 -0700"]) func 坏时间(s: String) { #expect(Letter.date(s) == nil) }
 }

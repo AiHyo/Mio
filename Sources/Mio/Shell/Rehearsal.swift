@@ -9,7 +9,7 @@ import SwiftUI
 enum Rehearsal {
     static let mode = ProcessInfo.processInfo.environment["MIO_REHEARSE"]
     static let quiet = mode == "quiet"
-    static var locked = false
+    static var locked = false, blind = false
 
     static func start(_ stage: Stage) {
         guard mode != nil else { return }
@@ -47,8 +47,8 @@ enum Rehearsal {
             case "coat": model.set { $0.coat = Coat(rawValue: arg) ?? .orange }
             case "theme": model.set { $0.theme = MioTheme(rawValue: arg) ?? .auto }
             case "mail": Demo.mail(model, arg)
-            case "note": cards.show(Note(charges: model.active.prefix(Int(arg) ?? 1).map { Reminder(subscription: $0.id, charge: $0.next(from: model.today), date: Now.date) }, model: model, on: model.today))
-            case "letter": Demo.mail(model, "live"); cards.show(Note(letters: Array(model.mail.letters.prefix(Int(arg) ?? 1)), details: model.settings.mailDetails))
+            case "note": _ = cards.show(Note(charges: model.active.prefix(Int(arg) ?? 1).map { Reminder(subscription: $0.id, charge: $0.next(from: model.today), date: Now.date) }, model: model, on: model.today))
+            case "letter": Demo.mail(model, "live"); _ = cards.show(Note(letters: Array(model.mail.letters.prefix(Int(arg) ?? 1)), details: model.settings.mailDetails))
             case "fold": cards.close()
             case "window": window.open(Pane(rawValue: arg) ?? .subs)
             case "shut": window.close()
@@ -77,6 +77,8 @@ enum Rehearsal {
             case "cursor": model.cursor = pick()
             case "lock": Rehearsal.locked = true
             case "unlock": Rehearsal.locked = false; NotificationCenter.default.post(name: .NSSystemClockDidChange, object: nil)
+            case "blind": Rehearsal.blind = true
+            case "see": Rehearsal.blind = false; NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: nil)
             case "wake": NotificationCenter.default.post(name: .NSSystemClockDidChange, object: nil)
             case "hit":
                 let n = arg.split(separator: " ").compactMap { Double($0) }
@@ -168,6 +170,15 @@ enum Shelf {
         Rehearsal.quiet ? Rehearsal.locked : nil
         #else
         nil
+        #endif
+    }
+
+    /// 演练“一块屏幕都没接”
+    static var blind: Bool {
+        #if DEBUG || REHEARSAL
+        Rehearsal.blind
+        #else
+        false
         #endif
     }
 

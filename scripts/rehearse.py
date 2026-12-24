@@ -20,13 +20,16 @@ def sub(name, day, leads=(3, 1), **more):
     return {'name': name, 'amount': '20', 'currency': 'USD', 'cycle': {'count': 1, 'unit': 'month'}, 'anchor': day, 'leads': list(leads), **more}
 
 
+def told(due, on): return {'told': {'due': due, 'on': on}}
+
+
 class Mio:
     """启动一份 Mio，now 是假装的当前时间"""
 
-    def __init__(self, subs=(), now=None, reminded='2026-01-01T00:00:00Z', settings=None, home=None, zone='Asia/Shanghai', gmail=None, wait=0.5, mode='quiet'):
+    def __init__(self, subs=(), now=None, settings=None, home=None, zone='Asia/Shanghai', gmail=None, wait=0.5, mode='quiet'):
         self.home = home or tempfile.mkdtemp(prefix='mio-')
         if home is None:
-            Path(self.home, 'mio.json').write_text(json.dumps({'subscriptions': list(subs), 'settings': {'theme': 'light', **(settings or {})}, 'reminded': reminded}))
+            Path(self.home, 'mio.json').write_text(json.dumps({'subscriptions': list(subs), 'settings': {'theme': 'light', **(settings or {})}}))
         env = {**os.environ, 'MIO_HOME': self.home, 'MIO_REHEARSE': mode, 'TZ': zone, **({'MIO_NOW': now} if now else {}), **({'MIO_MAIL': str(gmail.port), 'MIO_PASS': gmail.password} if gmail else {})}
         self.p = subprocess.Popen([APP], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
         time.sleep(wait)
@@ -82,7 +85,7 @@ def scene(f): SCENES[f.__name__] = f; return f
 
 @scene
 def 准点弹出_重启不重复():
-    m = Mio([sub('Claude', '2026-12-30')], now='2026-12-29T08:59:57', reminded='2026-12-27T01:00:05Z', settings={'quiet': True})
+    m = Mio([sub('Claude', '2026-12-30', **told('2026-12-30', '2026-12-27'))], now='2026-12-29T08:59:57')
     s = m.state(); same(s['卡片'], '', '9 点前'); same(s['下次'], '12-29 09:00:00', '下次醒来')
     time.sleep(3.6); s = m.state(); same(s['卡片'], 'Claude 明天扣款', '9 点整'); same(s['内容'], ['$20.00'])
     home = m.quit(); m = Mio(home=home, now='2026-12-29T09:05:00'); time.sleep(0.4)
@@ -110,12 +113,12 @@ def 处理过和退订的不弹():
 
 @scene
 def 稍后到点再弹_撞上常规提醒只弹一次():
-    m = Mio([sub('Claude', '2026-12-31', snooze={'due': '2026-12-31', 'until': '2026-12-30T01:00:00Z'})], now='2026-12-30T08:59:57', reminded='2026-12-28T02:00:00Z')
+    m = Mio([sub('Claude', '2026-12-31', snooze={'due': '2026-12-31', 'until': '2026-12-30T01:00:00Z'}, **told('2026-12-31', '2026-12-28'))], now='2026-12-30T08:59:57')
     same(m.state()['卡片'], '', '稍后期间'); time.sleep(3.6); same(m.state()['卡片'], 'Claude 明天扣款'); m.do('fold', 0.6); same(m.state()['卡片'], ''); m.do(1); same(m.state()['卡片'], '', '没有第二条'); m.quit()
 
 @scene
 def 改提醒天数和时间不会马上弹():
-    m = Mio([sub('Claude', '2027-01-02', leads=(1,))], now='2026-12-30T14:00:00', reminded='2026-12-29T00:00:00Z')
+    m = Mio([sub('Claude', '2027-01-02', leads=(1,))], now='2026-12-30T14:00:00')
     same(m.state()['卡片'], ''); m.do('leads 3,1', 0.4); s = m.state(); same(s['待处理'], 1, '面板里标红'); same(s['卡片'], '', '改天数')
     m.do('at 780', 0.4); same(m.state()['卡片'], '', '改时间'); same(m.state()['下次'], '01-01 13:00:00'); m.quit()
 
@@ -128,9 +131,30 @@ def 打开面板就算看到了():
 
 @scene
 def 换个时区也按当地九点():
-    for zone, stamp in [('America/New_York', '2026-12-28T00:00:00Z'), ('Pacific/Auckland', '2026-12-28T00:00:00Z'), ('Asia/Kolkata', '2026-12-28T06:00:00Z')]:
-        m = Mio([sub('Claude', '2026-12-30')], now='2026-12-29T08:59:58', reminded=stamp, zone=zone)
+    for zone in ['America/New_York', 'Pacific/Auckland', 'Asia/Kolkata']:
+        m = Mio([sub('Claude', '2026-12-30', **told('2026-12-30', '2026-12-27'))], now='2026-12-29T08:59:58', zone=zone)
         same(m.state()['卡片'], '', zone); time.sleep(2.6); same(m.state()['卡片'], 'Claude 明天扣款', zone); m.quit()
+    # 从上海飞到纽约，当地又到了同一天，不再说一遍
+    home = m.home; m = Mio(home=home, now='2026-12-29T09:30:00', zone='America/New_York'); time.sleep(0.4); same(m.state()['卡片'], '', '往西飞'); m.quit()
+
+@scene
+def 没有屏幕时先留着():
+    m = Mio([sub('Claude', '2026-12-30', **told('2026-12-30', '2026-12-27'))], now='2026-12-29T08:59:58'); m.do('blind'); time.sleep(3.2); same(m.state()['卡片'], ''); m.do('note 1'); same(m.state()['卡片'], '')
+    m.do('see', 0.4); same(m.state()['卡片'], 'Claude 明天扣款', '接上屏幕'); same(one(m, 'Claude')['told']['on'], '2026-12-29'); m.quit()
+
+@scene
+def 锁屏时压着_解锁再弹():
+    m = Mio([sub('Claude', '2026-12-30', **told('2026-12-30', '2026-12-27'))], now='2026-12-29T08:59:58'); m.do('lock'); time.sleep(3.2); same(m.state()['卡片'], '', '锁屏时'); m.do('unlock', 0.4); same(m.state()['卡片'], 'Claude 明天扣款', '解锁'); m.quit()
+
+@scene
+def 扣款的先说_邮件排到后面():
+    m = Mio([sub('Claude', '2026-12-30', **told('2026-12-30', '2026-12-27')), sub('ChatGPT', '2026-12-31', leads=(1,))], now='2026-12-29T08:59:58'); m.do('letter 1', 0.5); same(m.state()['卡片'], 'GitHub')
+    m.until('扣款的顶上来', lambda s: s['卡片'] == 'Claude 明天扣款'); m.do('note 2', 0.3); same(m.state()['卡片'], '2 个订阅快扣款了', '同类的并成一张'); m.do('fold'); m.until('再说邮件', lambda s: s['卡片'] == 'GitHub'); m.do('fold', 1.2); same(m.state()['卡片'], ''); m.quit()
+
+@scene
+def 试用过完变成普通订阅():
+    m = Mio([sub('Claude', '2026-12-20', trial=True, cycle={'count': 1, 'unit': 'year'})], now='2026-12-27T09:30:00'); m.do('open', 0.6); assert '已过预计扣款日' in m.text(); home = m.quit(); m = Mio(home=home, now='2026-12-28T09:30:00')
+    s = one(m, 'Claude'); same((s['trial'], s['anchor'], s['leads']), (False, '2027-12-20', [14, 3, 1])); m.quit()
 
 
 # ---- 按按钮 ----
@@ -176,7 +200,7 @@ def 删除要确认_不能恢复():
 
 @scene
 def 知道了只管这一期():
-    m = Mio([sub('Claude', '2026-12-25')], now=NOW, reminded='2026-12-24T05:00:00Z'); m.do('open', 0.7); same(m.state()['待处理'], 1); m.press('知道了'); m.do(0.6)
+    m = Mio([sub('Claude', '2026-12-25', **told('2026-12-25', '2026-12-24'))], now=NOW); m.do('open', 0.7); same(m.state()['待处理'], 1); m.press('知道了'); m.do(0.6)
     same(one(m, 'Claude')['handled'], '2026-12-25'); same(m.state()['待处理'], 0); assert '明天扣款，不再提醒' in m.text(); m.press('撤销'); same(one(m, 'Claude').get('handled'), None); m.press('知道了'); m.do(0.6)
     home = m.quit(); m = Mio(home=home, now='2027-01-24T14:00:00'); time.sleep(0.4); s = m.state(); same((s['待处理'], s['卡片']), (1, 'Claude 明天扣款'), '下一期'); m.quit()
 
@@ -203,8 +227,32 @@ def 备份能导出和导入():
     assert any(p.name.startswith('before-import') for p in Path(m.home, 'Backups').iterdir()), '导入前没有留一份'; Path(f).write_text('不是备份'); assert '导入失败' in ''.join(m.do(f'import {f}')); same(len(m.saved()['subscriptions']), 2); m.quit()
 
 @scene
+def 导入后设置马上生效():
+    g = Gmail(); g.put('商店 <shop@example.com>', '全场五折', category='promotions'); m = linked(g); same(m.state()['未读'], 0); f = Path(m.home, '别处来的.json')
+    f.write_text(json.dumps({'subscriptions': [sub('Claude', '2026-12-25')], 'settings': {'primaryOnly': False, 'theme': 'dark'}})); m.do(f'import {f}'); m.until('推广邮件也列出来', lambda s: s['未读'] == 1); s = m.state(); same((s['订阅'], s['卡片'], s['邮箱']), (1, '', 'live'))
+    f.write_text(json.dumps({'version': 9, 'subscriptions': []})); assert 'newer' in ''.join(m.do(f'import {f}')); same(len(m.saved()['subscriptions']), 1, '新版的备份不能导入'); m.quit()
+
+@scene
+def 撤销只改回那一项():
+    m = Mio([sub('Claude', '2026-12-25', **told('2026-12-25', '2026-12-24'))], now=NOW); m.do('open', 0.7); m.press('知道了'); m.do(0.5, 'leads 7,2'); m.press('撤销'); s = one(m, 'Claude'); same((s.get('handled'), s['leads']), (None, [7, 2])); m.quit()
+
+@scene
+def 试试看不碰真数据():
+    g = Gmail(); a = g.put('Chase <bank@example.com>', '账单'); m = linked(g); m.do('import ' + str(write(m.home, [sub('Claude', '2026-12-25')])), 'window remind', 0.9); m.press('来一条试试'); m.do(0.6); same(m.state()['卡片'], 'Claude 明天扣款'); m.press('知道了'); m.do(0.6); same((m.state()['卡片'], one(m, 'Claude').get('handled')), ('', None))
+    m.do('window mail', 0.6); m.press('来一封试试'); m.do(0.6); same(m.state()['卡片'], 'Chase'); m.press('标为已读'); m.do(0.8); same((m.state()['未读'], a.seen), (1, False)); m.quit()
+
+@scene
+def 新版本的数据不碰():
+    home = tempfile.mkdtemp(prefix='mio-'); f = Path(home, 'mio.json'); f.write_text('{"version": 9, "items": {}}'); m = Mio(home=home, now=NOW); out = m.p.communicate(timeout=6)[0]; assert '打不开：' in out, out; same(m.p.returncode, 0); same([p.name for p in Path(home).iterdir()], ['mio.json']); same(f.read_text(), '{"version": 9, "items": {}}')
+
+@scene
+def 数据坏了用备份_并且说明():
+    home = tempfile.mkdtemp(prefix='mio-'); Path(home, 'Backups').mkdir(); Path(home, 'Backups/mio-2026-12-23.json').write_text(json.dumps({'subscriptions': [sub('Claude', '2027-01-20')]})); Path(home, 'mio.json').write_text('{坏了')
+    m = Mio(home=home, now=NOW); m.do('open', 0.8); t = m.text(); assert '已用备份恢复' in t and '12月23日' in t, t; m.press('知道了'); m.do('leads 7', 0.3); same(one(m, 'Claude')['leads'], [7]); assert any(p.name.startswith('mio-damaged') for p in Path(home).iterdir()); m.quit()
+
+@scene
 def 换语言马上生效():
-    m = Mio([sub('Claude', '2026-12-30'), sub('Gym', '2027-01-20')], now='2026-12-29T14:00:00', reminded='2026-12-29T05:00:00Z'); m.do('window general', 0.8); assert '登录时打开' in m.text()
+    m = Mio([sub('Claude', '2026-12-30', **told('2026-12-30', '2026-12-29')), sub('Gym', '2027-01-20')], now='2026-12-29T14:00:00'); m.do('window general', 0.8); assert '登录时打开' in m.text()
     for lang, word, title in [('en-US', 'Open at login', 'Claude due tomorrow'), ('en-GB', 'Open at login', 'Claude due tomorrow'), ('ja', 'ログイン時に開く', 'Claude 明日支払い'), ('zh-Hant', '登入時打開', 'Claude 明天扣款'), ('zh-Hans', '登录时打开', 'Claude 明天扣款')]:
         m.do(f'lang {lang}', 0.4); assert word in m.text(), (lang, m.text()); m.do('note 1', 0.7); same(m.state()['卡片'], title, lang); m.do('fold', 0.5)
     m.do('lang en-GB', 0.3); same(m.saved()['settings']['language'], 'en-GB'); home = m.quit()
@@ -214,10 +262,11 @@ def 换语言马上生效():
 # ---- 邮箱，连的是本机的假 Gmail ----
 
 ME = 'me@example.com'
+def write(home, subs): f = Path(home, '临时备份.json'); f.write_text(json.dumps({'subscriptions': subs})); return f
 def linked(g, home=None, **settings):
     """已经连好、第一次列完的状态"""
     if home is None:
-        home = tempfile.mkdtemp(prefix='mio-'); Path(home, 'mio.json').write_text(json.dumps({'subscriptions': [], 'settings': {'theme': 'light', 'mailAccount': ME, **settings}, 'reminded': '2026-01-01T00:00:00Z'}))
+        home = tempfile.mkdtemp(prefix='mio-'); Path(home, 'mio.json').write_text(json.dumps({'subscriptions': [], 'settings': {'theme': 'light', 'mailAccount': ME, **settings}}))
     m = Mio(home=home, now=NOW, gmail=g); m.until('连上', lambda s: s['邮箱'] == 'live'); return m
 
 @scene
@@ -232,10 +281,41 @@ def 第一次连接_列出未读但不弹():
 @scene
 def 新邮件马上弹_多封合并():
     g = Gmail(); m = linked(g); asked = len(g.log); t = time.time(); g.put('Chase <bank@example.com>', '账单', '1 月 18 日还款'); s = m.until('卡片', lambda s: s['卡片']); took = time.time() - t
-    same((s['卡片'], s['内容'], s['未读']), ('Chase', ['账单', '1 月 18 日还款'], 1)); assert took < 2.5, f'太慢了：{took:.1f} 秒'; m.do('fold', 0.6)
+    same((s['卡片'], s['内容'], s['未读']), ('Chase', ['账单', '1 月 18 日还款'], 1)); assert took < 2.5, f'太慢了：{took:.1f} 秒'; m.until('看完自己收起', lambda s: not s['卡片'], 9)
     for i in range(3): g.put(f'店{i} <{i}@example.com>', f'第{i}封'); time.sleep(0.15)
-    s = m.until('合并', lambda s: '3' in s['卡片']); same((s['卡片'], s['内容']), ('来了 3 封新邮件', ['店2、店1、店0'])); m.do('fold', 0.5)
-    g.settle(); n = len(g.log); time.sleep(2.5); same(g.log[n:], [], '空闲时不该再去问服务器'); m.quit()
+    s = m.until('合并', lambda s: '3' in s['卡片']); same((s['卡片'], s['内容']), ('来了 3 封新邮件', ['店2、店1、店0'])); m.quit()
+
+@scene
+def 搜索慢半拍也只弹一次_之后不再问():
+    """Gmail 说来了信，有时要过几秒才搜得到。隔 5 秒、25 秒再各找一次，然后就安静地等。"""
+    g = Gmail(); m = linked(g); g.settle(); g.put('Chase <bank@example.com>', '账单', lag=3); time.sleep(2); same(m.state()['卡片'], '', '还搜不到')
+    s = m.until('再找一次就有了', lambda s: s['卡片'], 7); same(s['内容'][0], '账单'); m.do('fold', 0.6); n = g.count('SEARCH'); end = time.time() + 32
+    while g.count('SEARCH') < n + 2 and time.time() < end: time.sleep(0.3); same(m.state()['卡片'], '', '不该再弹')
+    g.settle(); n = len(g.log); time.sleep(3); same(g.log[n:], [], '空闲时不该再去问服务器'); home = m.quit(); m = linked(g, home); m.do(1.5); same(m.state()['卡片'], '', '重启后也不再弹'); m.quit()
+
+@scene
+def 标记被拒绝也照样收信():
+    g = Gmail(); a = g.put(subject='甲'); m = linked(g); g.refuse = 'UID STORE'; m.do('open', 0.6, 'tab mail', 0.4); m.press('全部已读'); m.until('没改成就变回未读', lambda s: s['未读'] == 1); same(a.seen, False); m.do('close', 0.4)
+    g.put('Chase <bank@example.com>', '账单'); m.until('后面的照样来', lambda s: s['卡片'] == 'Chase'); same(g.count('AUTHENTICATE'), 1, '不用重连'); m.quit()
+
+@scene
+def 一封取不了不拖累别的():
+    g = Gmail(); g.put(subject='甲'); bad = g.put(subject='乙'); g.put(subject='丙'); g.refuse = tuple(f'UID FETCH {x}' for x in [f'101,{bad.uid},103', f'{bad.uid} ']); m = linked(g); same([x[1] for x in m.state()['信']], ['丙', '甲']); m.quit()
+
+@scene
+def 不让挂着等也不会反复登录():
+    g = Gmail(); m = linked(g); g.refuse = 'IDLE'; g.drop(); time.sleep(7); n = g.count('AUTHENTICATE'); assert n <= 4, f'登录了 {n} 次'; g.refuse = None; g.put('Chase <bank@example.com>', '账单'); m.until('恢复后补上', lambda s: s['卡片'] == 'Chase', 10); m.quit()
+
+@scene
+def 邮件编号作废后重新列():
+    g = Gmail(); a, b = g.put(subject='甲'), g.put(subject='乙'); m = linked(g); g.renumber(); g.drop(); m.until('断线', lambda s: s['邮箱'] != 'live'); s = m.until('重新列出', lambda s: s['邮箱'] == 'live' and s['未读'] == 2); m.do(1); same(m.state()['卡片'], '', '旧信不再弹')
+    m.do('open', 0.6, 'tab mail', 0.4); m.press('甲'); m.do('close', 0.4); g.put('Chase <bank@example.com>', '账单'); m.until('新信照常', lambda s: s['卡片'] == 'Chase'); m.quit()
+
+@scene
+def 连到一半重来_只留一条连接():
+    g = Gmail(); g.put(); g.slow = 4; m = Mio(now=NOW, gmail=g)
+    for i in range(2): m.do('window mail', 0.8); m.fill('Gmail 地址', ME); m.fill('应用专用密码', 'abcd efgh ijkl mnop'); m.press('连接'); m.do('shut', 0.5)
+    m.until('连上', lambda s: s['邮箱'] == 'live', 12); m.do(1); same(len(g.live), 1, '连接数'); same(m.saved()['settings']['mailAccount'], ME); m.quit()
 
 @scene
 def 断线会重连并补上():
@@ -291,8 +371,8 @@ if __name__ == '__main__':
     AX.parent.mkdir(exist_ok=True)
     if not AX.exists() or AX.stat().st_mtime < (ROOT / 'scripts/ax.swift').stat().st_mtime:
         subprocess.run(['swiftc', '-O', ROOT / 'scripts/ax.swift', '-o', AX], check=True)
-    picked = [(n, f) for n, f in SCENES.items() if len(sys.argv) < 2 or any(a in n for a in sys.argv[1:])]
-    with ThreadPoolExecutor(4) as pool: results = list(pool.map(run, picked))
+    picked = sorted(((n, f) for n, f in SCENES.items() if len(sys.argv) < 2 or any(a in n for a in sys.argv[1:])), key=lambda x: x[1].__doc__ is None)  # 有说明的那几个最久，先跑
+    with ThreadPoolExecutor(6) as pool: results = list(pool.map(run, picked))
     for name, error, t in results: print(f'{"✘" if error else "✓"} {name}  {t:.1f}s' + (f'\n    {error}' if error else ''))
     bad = sum(1 for r in results if r[1])
     print(f'{len(results) - bad} 个通过，{bad} 个失败'); sys.exit(bad > 0)

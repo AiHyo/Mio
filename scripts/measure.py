@@ -45,9 +45,9 @@ def main():
     g = Gmail()
     for i in range(40): g.put(f'发件人{i % 9} <{i % 9}@example.com>', f'第 {i} 封邮件的标题', '正文的第一行，写得稍微长一点，和平时收到的差不多。', age=(40 - i) * 3600, seen=i % 3 == 0)
     today = date.today(); names = ['Claude Pro', 'ChatGPT Plus', 'iCloud+', 'YouTube Premium', 'GitHub Copilot', '1Password', 'DMIT', 'Netflix', 'Spotify', '健身房', 'Notion', '域名']
-    subs = [rehearse.sub(n, (today + timedelta(1 + i * 5)).isoformat(), group=['AI', '服务器', ''][i % 3]) for i, n in enumerate(names)]
-    home = tempfile.mkdtemp(prefix='mio-'); stamp = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
-    Path(home, 'mio.json').write_text(json.dumps({'subscriptions': subs, 'settings': {'theme': 'light', 'mailAccount': 'me@example.com', 'quiet': False}, 'reminded': stamp}))
+    day = lambda i: (today + timedelta(1 + i * 5)).isoformat(); subs = [rehearse.sub(n, day(i), group=['AI', '服务器', ''][i % 3], **rehearse.told(day(i), today.isoformat())) for i, n in enumerate(names)]
+    home = tempfile.mkdtemp(prefix='mio-')
+    Path(home, 'mio.json').write_text(json.dumps({'subscriptions': subs, 'settings': {'theme': 'light', 'mailAccount': 'me@example.com', 'quiet': False}}))
 
     # 刚编译完第一次运行，系统要先检查签名，不算数
     warm = rehearse.Mio(wait=0); warm.do('state'); warm.quit()

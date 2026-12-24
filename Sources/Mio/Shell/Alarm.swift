@@ -3,6 +3,9 @@ import MioCore
 
 /// 决定什么时候提醒。平时只挂着一个定时器，等下一条；到点、唤醒、解锁、启动时才算一次，没有轮询。
 final class Alarm {
+    /// 系统通知排在正点后一分钟，Mio 没能送到时才轮到它
+    private static let spare: TimeInterval = 60
+
     private let model: Model
     private let cards: CardController
     private let system: SystemNotes
@@ -16,36 +19,41 @@ final class Alarm {
         self.model = model; self.cards = cards; self.system = system
     }
 
-    /// 用系统通知的前提是用户允许了；没允许就还是让猫来送，免得漏掉
-    private var bySystem: Bool { model.settings.noteStyle == .system && system.allowed }
+    /// 到点了但还没送出去的
+    var waiting: Bool { !model.plan.due(model.subs, now: Now.date).isEmpty }
 
-    /// 该弹的弹出来，再安排下一次
+    /// 该弹的弹出来，再安排下一次。真的送出去了才算提醒过。
     func check() {
-        let now = Now.date, plan = model.plan, due = plan.due(model.subs, after: model.db.reminded, now: now)
-        if !due.isEmpty, !holds(now) {
-            if !bySystem, !panelIsOpen() { cards.show(Note(charges: due, model: model, on: model.today)); system.clearDelivered() }
-            model.reminded()
-        }
+        model.refreshDay()
+        let now = Now.date, due = holds(now) ? [] : model.plan.due(model.subs, now: now)
+        if !due.isEmpty, panelIsOpen() || deliver(due) { model.reminded(due) }
         replan()
     }
 
+    private func deliver(_ due: [Reminder]) -> Bool {
+        let note = Note(charges: due, model: model, on: model.today)
+        // 用系统通知的前提是用户允许了；没允许、或者系统没收下，就由猫来送
+        if model.settings.noteStyle == .system, system.allowed { system.post(now: note) { [cards] in _ = cards.show(note) }; return true }
+        guard cards.show(note) else { return false }
+        system.clearDelivered(mail: false)
+        return true
+    }
+
     /// 夜里和锁屏时先不弹，提醒不算送到
-    private func holds(_ now: Date) -> Bool { (model.settings.quiet && Quiet.contains(now, in: model.plan.zone)) || Presence.locked }
+    private func holds(_ now: Date) -> Bool { night(now) || Presence.locked }
+    private func night(_ now: Date) -> Bool { model.settings.quiet && Quiet.contains(now, in: model.plan.zone) }
 
     /// 用户改了东西：人就在面板前，已经到点的不用再弹
     func edited() { if !holds(Now.date) { model.reminded(save: false) }; replan() }
 
     /// 重新安排下一次，并让系统里排着的后备保持一致
     func replan() {
-        let now = Now.date, plan = model.plan, waiting = !plan.due(model.subs, after: model.db.reminded, now: now).isEmpty
-        let groups = plan.upcoming(model.subs, after: waiting ? model.db.reminded : now)
-        var next = groups.first { $0.date > now }?.date
-        // 夜里压着的，早上一起弹；锁屏压着的，解锁时会再来
-        if waiting, !Presence.locked { next = min(next ?? .distantFuture, plan.quiet ? Quiet.after(now, in: plan.zone) : now) }
+        let now = Now.date, plan = model.plan, groups = plan.upcoming(model.subs, after: now)
+        var next = groups.first?.date
+        // 夜里压着的，早上一起弹；锁屏压着的，解锁时会再来；没有屏幕的，接上时会再来
+        if night(now), waiting { next = min(next ?? .distantFuture, Quiet.after(now, in: plan.zone)) }
         arm(next, now)
-        // 猫来送的时候，系统通知晚一分钟，作为后备；猫送到了就撤掉
-        let delay: TimeInterval = bySystem ? 0 : 60
-        system.sync(groups.map { (date: $0.date.addingTimeInterval(delay), note: Note(charges: $0.items, model: model, on: Day($0.date, in: plan.zone))) }.filter { $0.date > now }, now: now)
+        system.sync(groups.lazy.map { (date: $0.date + Self.spare, items: $0.items, day: Day($0.date, in: plan.zone)) }, now: now)
     }
 
     private func arm(_ date: Date?, _ now: Date) {

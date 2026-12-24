@@ -54,26 +54,30 @@ extension Settings: Codable {
 }
 
 public struct Database: Codable, Hashable, Sendable {
-    public var version = 1
+    public var version = Store.version
     public var subscriptions: [Subscription] = []
     public var settings = Settings()
-    /// 到这个时刻为止的提醒都已经处理过
-    public var reminded = Date.distantPast
 
     public init() {}
 
-    private enum Key: String, CodingKey { case version, subscriptions, settings, reminded }
+    private enum Key: String, CodingKey { case version, subscriptions, settings }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Key.self)
         version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 1
         subscriptions = try c.decode([Subscription].self, forKey: .subscriptions)
         settings = try c.decodeIfPresent(Settings.self, forKey: .settings) ?? Settings()
-        reminded = try c.decodeIfPresent(Date.self, forKey: .reminded) ?? .distantPast
+        // 编号撞了的换一个新的，不然删一条会连着删两条
+        var seen: Set<UUID> = []
+        for i in subscriptions.indices where !seen.insert(subscriptions[i].id).inserted { subscriptions[i].id = UUID() }
     }
 }
 
 /// 一个 JSON 文件加最近几天的备份。只有自己能读。
 public struct Store: Sendable {
+    /// 这一版能读写的格式。以后改了格式就加一
+    public static let version = 1
+    public enum Problem: Error { case newer }
+
     public let folder: URL
     public static let keptBackups = 7
 
@@ -89,30 +93,49 @@ public struct Store: Sendable {
     }
 
     public static func decode(_ data: Data) throws -> Database {
+        struct Head: Decodable { var version: Int? }
+        if try JSONDecoder().decode(Head.self, from: data).version ?? 1 > version { throw Problem.newer }
+        return try read(data)
+    }
+
+    private static func read(_ data: Data) throws -> Database {
         let d = JSONDecoder()
         d.dateDecodingStrategy = .iso8601
         return try d.decode(Database.self, from: data)
     }
 
-    public enum Source: Equatable, Sendable { case file, backup(String), fresh }
+    /// newer 是更新版本的 Mio 写的，stuck 是读不出来又挪不开的：这两种只能看，不能写，免得盖掉原来的
+    public enum Source: Equatable, Sendable { case file, backup(String), fresh, newer, stuck }
 
-    /// 主文件读不出来时退到最近一份能读的备份，坏文件改名留着，不覆盖
+    /// 主文件读不出来时改名留着，再退到最近一份能读的备份
     public func load() -> (Database, Source) {
         let fm = FileManager.default
-        if let data = try? Data(contentsOf: file) {
-            if let db = try? Self.decode(data) { return (db, .file) }
-            try? fm.moveItem(at: file, to: folder.appending(path: "mio-damaged-\(Int(Date().timeIntervalSince1970)).json"))
-        } else if !fm.fileExists(atPath: backups.path) { return (Database(), .fresh) }
-        for name in backupNames().reversed() {
-            if let data = try? Data(contentsOf: backups.appending(path: name)), let db = try? Self.decode(data) { return (db, .backup(name)) }
+        var stuck = false
+        if fm.fileExists(atPath: file.path) {
+            do { return (try Self.decode(Data(contentsOf: file)), .file) } catch Problem.newer { return ((try? Self.read(Data(contentsOf: file))) ?? Database(), .newer) } catch {
+                do { try fm.moveItem(at: file, to: folder.appending(path: "mio-damaged-\(Int(Date().timeIntervalSince1970)).json")) } catch { stuck = true }
+            }
         }
-        return (Database(), .fresh)
+        for name in backupNames().reversed() {
+            if let data = try? Data(contentsOf: backups.appending(path: name)), let db = try? Self.decode(data) { return (db, stuck ? .stuck : .backup(name)) }
+        }
+        return (Database(), stuck ? .stuck : .fresh)
+    }
+
+    /// 先写到旁边，再换上去。让硬盘保证内容比改名先写好，中途断电，留下的不是旧的就是新的，不会是半份
+    private static func write(_ data: Data, to url: URL) throws {
+        let temp = url.appendingPathExtension("new")
+        guard FileManager.default.createFile(atPath: temp.path, contents: data, attributes: [.posixPermissions: 0o600]) else { throw CocoaError(.fileWriteUnknown) }
+        let h = try FileHandle(forWritingTo: temp)
+        if fcntl(h.fileDescriptor, F_BARRIERFSYNC) != 0 { try h.synchronize() }
+        try h.close()
+        guard rename(temp.path, url.path) == 0 else { throw POSIXError(.init(rawValue: errno) ?? .EIO) }
     }
 
     /// 导入备份之前，把现在的数据单独留一份
     public func keepCopy(_ database: Database, name: String) throws {
         try FileManager.default.createDirectory(at: backups, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        try Self.encode(database).write(to: backups.appending(path: name), options: .atomic)
+        try Self.write(Self.encode(database), to: backups.appending(path: name))
     }
 
     public func backupNames() -> [String] {
@@ -128,7 +151,6 @@ public struct Store: Sendable {
             try? fm.copyItem(at: file, to: copy)
             for old in backupNames().dropLast(Self.keptBackups) { try? fm.removeItem(at: backups.appending(path: old)) }
         }
-        try data.write(to: file, options: .atomic)
-        try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        try Self.write(data, to: file)
     }
 }

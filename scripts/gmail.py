@@ -1,12 +1,12 @@
-"""只在本机跑的假 Gmail，给 rehearse.py 用。说的是同一套 IMAP，可以随时投信、断线、改密码、装死。"""
+"""只在本机跑的假 Gmail，给 rehearse.py 用。说的是同一套 IMAP，可以随时投信、断线、改密码、装死、拒绝某条命令。"""
 import base64, re, socket, threading, time
 from email.header import Header
 
 
 class Letter:
-    def __init__(self, uid, who, subject, text, html, category, seen, age):
+    def __init__(self, uid, who, subject, text, html, category, seen, age, lag):
         self.uid, self.who, self.subject, self.text, self.html, self.category, self.seen = uid, who, subject, text, html, category, seen
-        self.date = time.strftime('%d-%b-%Y %H:%M:%S +0000', time.gmtime(time.time() - age)); self.stamp = time.time() - age
+        self.date = time.strftime('%d-%b-%Y %H:%M:%S +0000', time.gmtime(time.time() - age)); self.stamp = time.time() - age; self.shown = time.time() + lag
         name, address = re.match(r'(.*?)\s*<(.*)>', who).groups()
         self.head = f'From: {Header(name, "utf-8").encode()} <{address}>\r\nSubject: {Header(subject, "utf-8", maxlinelen=60).encode()}\r\n\r\n'.replace('\n ', '\r\n ').replace('\r\r', '\r').encode()
 
@@ -22,14 +22,16 @@ class Letter:
 class Gmail:
     def __init__(self, password='abcdefghijklmnop'):
         self.password, self.letters, self.next, self.log, self.idle, self.live, self.down, self.dead = password, [], 101, [], set(), set(), False, False
+        self.refuse, self.validity, self.slow = None, 7, 0
         self.lock = threading.RLock(); self.sock = socket.create_server(('127.0.0.1', 0)); self.port = self.sock.getsockname()[1]
         threading.Thread(target=self._listen, daemon=True).start()
 
     # ---- 剧本里用的 ----
 
-    def put(self, who='GitHub <noreply@example.com>', subject='新邮件', text='正文的第一行', html=None, category='primary', seen=False, age=0, quiet=False):
+    def put(self, who='GitHub <noreply@example.com>', subject='新邮件', text='正文的第一行', html=None, category='primary', seen=False, age=0, quiet=False, lag=0):
+        """lag 是说了来信之后，还要过几秒才搜得到。真的 Gmail 就会这样"""
         with self.lock:
-            m = Letter(self.next, who, subject, text, html, category, seen, age); self.next += 1; self.letters.append(m)
+            m = Letter(self.next, who, subject, text, html, category, seen, age, lag); self.next += 1; self.letters.append(m)
             if not quiet: self._tell(f'* {len(self.letters)} EXISTS')
             return m
 
@@ -39,6 +41,12 @@ class Gmail:
 
     def archive(self, m):
         with self.lock: n = self.letters.index(m) + 1; self.letters.remove(m); self._tell(f'* {n} EXPUNGE')
+
+    def renumber(self):
+        """邮件编号全部作废，从头编"""
+        with self.lock:
+            self.validity += 1; self.next = 5
+            for m in self.letters: m.uid = self.next; self.next += 1
 
     def drop(self):
         """断线"""
@@ -76,12 +84,14 @@ class Gmail:
             for raw in c.makefile('rb'):
                 line = raw.decode().rstrip('\r\n')
                 if self.dead: continue
+                if self.slow and 'AUTHENTICATE' in line: time.sleep(self.slow)
                 with self.lock:
                     if waiting:
                         assert line == 'DONE', line
                         self.idle.discard(c); self._send(c, f'{waiting} OK IDLE terminated (Success)'); waiting = None; continue
                     tag, cmd = line.split(' ', 1); self.log.append(re.sub(r'(AUTHENTICATE PLAIN) .*', r'\1', cmd))
-                    if cmd == 'IDLE': waiting = tag; self.idle.add(c); self._send(c, '+ idling')
+                    if self.refuse and cmd.startswith(self.refuse): self._send(c, f'{tag} NO [CANNOT] Not allowed (Failure)')
+                    elif cmd == 'IDLE': waiting = tag; self.idle.add(c); self._send(c, '+ idling')
                     else: self._send(c, self._answer(tag, cmd))
         except OSError: pass
         finally: self.idle.discard(c); self.live.discard(c); c.close()
@@ -91,10 +101,11 @@ class Gmail:
             _, user, password = base64.b64decode(cmd.split(' ')[2]).decode().split('\0')
             if password == self.password: return f'* CAPABILITY IMAP4rev1 UNSELECT IDLE X-GM-EXT-1 UIDPLUS\r\n{tag} OK {user} authenticated (Success)'
             return f'{tag} NO [AUTHENTICATIONFAILED] Invalid credentials (Failure)'
-        if cmd == 'SELECT INBOX': return f'* FLAGS (\\Answered \\Flagged \\Draft \\Deleted \\Seen)\r\n* OK [PERMANENTFLAGS (\\Seen \\*)] Flags permitted.\r\n* OK [UIDVALIDITY 7] UIDs valid.\r\n* {len(self.letters)} EXISTS\r\n* 0 RECENT\r\n* OK [UIDNEXT {self.next}] Predicted next UID.\r\n{tag} OK [READ-WRITE] INBOX selected. (Success)'
+        if cmd == 'SELECT INBOX': return f'* FLAGS (\\Answered \\Flagged \\Draft \\Deleted \\Seen)\r\n* OK [PERMANENTFLAGS (\\Seen \\*)] Flags permitted.\r\n* OK [UIDVALIDITY {self.validity}] UIDs valid.\r\n* {len(self.letters)} EXISTS\r\n* 0 RECENT\r\n* OK [UIDNEXT {self.next}] Predicted next UID.\r\n{tag} OK [READ-WRITE] INBOX selected. (Success)'
+        if cmd == 'NOOP': return f'{tag} OK Success'
         if cmd.startswith('UID SEARCH '):
-            found = [m for m in self.letters if not m.seen]
-            if r := re.search(r'UID (\d+):\*', cmd[11:]): top = max([m.uid for m in self.letters], default=0); found = [m for m in found if m.uid >= int(r[1]) or m.uid == top]
+            ready = [m for m in self.letters if m.shown <= time.time()]; found = [m for m in ready if not m.seen] if 'UNSEEN' in cmd else ready
+            if r := re.search(r'UID (\d+):\*', cmd[11:]): top = max([m.uid for m in ready], default=0); found = [m for m in found if m.uid >= int(r[1]) or m.uid == top]
             if 'category:primary' in cmd: found = [m for m in found if m.category == 'primary']
             if r := re.search(r'SINCE (\S+)', cmd): since = time.mktime(time.strptime(r[1], '%d-%b-%Y')); found = [m for m in found if m.stamp >= since]
             return f'* SEARCH{"".join(f" {m.uid}" for m in found)}\r\n{tag} OK SEARCH completed (Success)'

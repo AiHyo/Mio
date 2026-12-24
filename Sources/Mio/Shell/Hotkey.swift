@@ -5,6 +5,7 @@ import Carbon.HIToolbox
 final class Hotkey {
     private var ref: EventHotKeyRef?
     private var handler: EventHandlerRef?
+    private var current: String?
     var onPress: () -> Void = {}
 
     /// 存成“修饰键-按键”。至少要有 ⌃⌥⌘ 之一，免得和打字冲突。
@@ -34,14 +35,14 @@ final class Hotkey {
 
     /// 换成新的；空的表示取消。被占用时返回假，并保留原来的。
     func use(_ text: String?) -> Bool {
-        guard !Shelf.staged else { return true }
+        guard !Shelf.staged, text != current else { return true }
         var new: EventHotKeyRef?
         if let text, let (mods, code) = Self.split(text) {
             install()
             guard RegisterEventHotKey(code, mods, EventHotKeyID(signature: 0x4D49_4F21, id: 1), GetEventDispatcherTarget(), 0, &new) == noErr else { return false }
         }
         if let ref { UnregisterEventHotKey(ref) }
-        ref = new
+        ref = new; current = text
         return true
     }
 

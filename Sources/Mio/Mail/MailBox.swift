@@ -15,6 +15,7 @@ import Synchronization
     @ObservationIgnored private var saveTimer: Timer?
     @ObservationIgnored private var lastCheck = Date.distantPast
     @ObservationIgnored private var account: String?
+    @ObservationIgnored private var primaryOnly = true
     /// 刚到的新邮件，要不要弹由外面决定
     @ObservationIgnored var onFresh: ([Letter]) -> Void = { _ in }
     @ObservationIgnored var onChange: () -> Void = {}
@@ -27,6 +28,7 @@ import Synchronization
 
     /// 启动时调用。以前连过的，从钥匙串里取密码接着连。
     func start(_ account: String?, primaryOnly: Bool) {
+        self.primaryOnly = primaryOnly
         guard let account else { return }
         self.account = account
         if let data = try? Data(contentsOf: file), let s = try? JSONDecoder().decode(Mailman.Shelf.self, from: data), s.account == account { shelf = s; letters = s.letters }
@@ -36,16 +38,17 @@ import Synchronization
             let password = await Task.detached { Secrets.read(account) }.value
             guard let self, self.account == account, man == nil else { return }
             guard let password else { state = .broken; onChange(); return }
-            man = hire(account, password, primaryOnly) { [weak self] in self?.settle($0) }
+            _ = hire(account, password, trusted: true) { [weak self] in self?.settle($0) }
         }
     }
 
     /// 连接成功返回空，失败返回给用户看的原因。成功了才把密码存进钥匙串。
+    /// 还没连完又点了一次的，前一次作废，任何时候都只有一条连接。
     func connect(_ address: String, password: String, primaryOnly: Bool) async -> String? {
-        await man?.stop(); man = nil
         let old = account, (states, feed) = AsyncStream.makeStream(of: Mailman.State.self)
+        self.primaryOnly = primaryOnly
         if old != address { shelf = .init(); letters = [] }
-        let new = hire(address, password, primaryOnly) { feed.yield($0) }
+        let mine = hire(address, password, trusted: false) { feed.yield($0) }
         var problem: String? = T("连不上 Google，检查一下网络再试")
         let limit = Task { try await Task.sleep(for: .seconds(30)); feed.finish() }
         wait: for await s in states {
@@ -57,35 +60,42 @@ import Synchronization
             }
         }
         limit.cancel()
+        guard mine == term else { return problem ?? "" }
         if problem == nil, !Secrets.save(password, for: address) { problem = T("密码没能存进钥匙串") }
-        if let problem { term += 1; await new.stop(); if state != .off, old != nil { state = .broken }; onChange(); return problem }
-        man = new; account = address; state = .live
+        if let problem { dismiss(); if state != .off, old != nil { state = .broken }; onChange(); return problem }
+        account = address; state = .live
         // 之后的状态变化直接反映到界面
         Task { [weak self] in for await s in states { self?.settle(s) } }
         onChange()
         return nil
     }
 
-    func disconnect() {
-        if let man { Task { await man.stop() } }
-        if let account { Secrets.delete(account) }
-        term += 1; man = nil; account = nil; state = .off; letters = []; shelf = .init()
+    /// 返回假表示密码没能从钥匙串里删掉
+    func disconnect() -> Bool {
+        dismiss()
+        let clean = account.map(Secrets.delete) ?? true
+        account = nil; state = .off; letters = []; shelf = .init()
         saveTimer?.invalidate(); saveTimer = nil
         try? FileManager.default.removeItem(at: file)
         onChange()
+        return clean
     }
 
-    /// 第几任。已经断开的那一任，晚到的消息不再理会。
+    /// 第几任。已经换掉的那一任，晚到的消息不再理会。
     @ObservationIgnored private var term = 0
 
-    private func hire(_ account: String, _ password: String, _ primaryOnly: Bool, _ onState: @escaping @MainActor @Sendable (Mailman.State) -> Void) -> Mailman {
-        term += 1
+    private func dismiss() { term += 1; if let man { Task { await man.stop() } }; man = nil }
+
+    /// 换一任新的，旧的先停掉。返回这是第几任
+    private func hire(_ account: String, _ password: String, trusted: Bool, _ onState: @escaping @MainActor @Sendable (Mailman.State) -> Void) -> Int {
+        dismiss()
         let mine = term
-        let man = Mailman(server: Self.server, account: account, password: password, shelf: shelf, primaryOnly: primaryOnly,
+        let new = Mailman(server: Self.server, account: account, password: password, trusted: trusted, shelf: shelf, primaryOnly: primaryOnly,
             onState: { [weak self] s in DispatchQueue.main.async { MainActor.assumeIsolated { if self?.term == mine { onState(s) } } } },
             onUpdate: { [weak self] shelf, fresh in DispatchQueue.main.async { MainActor.assumeIsolated { if self?.term == mine { self?.update(shelf, fresh) } } } })
-        Task { await man.start() }
-        return man
+        Task { await new.start() }
+        man = new
+        return mine
     }
 
     private static var server: Mailman.Server {
@@ -99,6 +109,7 @@ import Synchronization
     private func settle(_ s: Mailman.State) {
         guard state != .off else { return }
         state = switch s { case .connecting: .connecting; case .live: .live; case .offline: .offline; case .refused: .broken }
+        if state == .broken { lastCheck = Date() }
         onChange()
     }
 
@@ -119,20 +130,24 @@ import Synchronization
         if let data = try? JSONEncoder().encode(shelf) { try? data.write(to: file, options: .atomic); try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path) }
     }
 
-    /// 服务器的原话变成能照着做的提示
-    private static func explain(_ why: String) -> String {
-        let s = why.lowercased()
-        if s.contains("application-specific") { return T("这里要填 16 位的应用专用密码，不是 Google 登录密码") }
-        if s.contains("web browser") || s.contains("webalert") { return T("Google 要你先在浏览器里登录一次这个账号，再回来连接") }
-        if s.contains("authenticationfailed") || s.contains("invalid credentials") { return T("地址或密码不对。密码是 Google 生成的那 16 位，不是登录密码") }
-        return T("Google 没有接受：%@", why)
+    /// 拒绝的原因变成能照着做的提示
+    private static func explain(_ why: Refusal) -> String {
+        switch why {
+        case .needsAppPassword: T("这里要填 16 位的应用专用密码，不是 Google 登录密码")
+        case .needsBrowser: T("Google 要你先在浏览器里登录一次这个账号，再回来连接")
+        case .wrongPassword: T("地址或密码不对。密码是 Google 生成的那 16 位，不是登录密码")
+        case .other(let text): T("Google 没有接受：%@", text)
+        }
     }
 
     // MARK: 操作
 
-    /// 唤醒、换网络、打开邮件页时核对一遍；太频繁就跳过
+    /// 唤醒、解锁、打开面板时核对一遍；太频繁就跳过。
+    /// 停下来说过密码失效的，也趁这时用存着的密码再试一次，最多十分钟一次
     func check(force: Bool = false) {
-        guard let man, force || Date().timeIntervalSince(lastCheck) > 45 else { return }
+        let quiet = Date().timeIntervalSince(lastCheck)
+        if state == .broken { if quiet > 600, let account { lastCheck = Date(); dismiss(); start(account, primaryOnly: primaryOnly) }; return }
+        guard let man, force || quiet > 45 else { return }
         lastCheck = Date(); Task { await man.check() }
     }
 
@@ -141,7 +156,7 @@ import Synchronization
         if let man { Task { await man.mark(ids, read: !unread) } }
     }
 
-    func show(primaryOnly on: Bool) { if let man { Task { await man.show(primaryOnly: on) } } }
+    func show(primaryOnly on: Bool) { primaryOnly = on; if let man { Task { await man.show(primaryOnly: on) } } }
 
     /// 在浏览器里打开。网页打开后 Gmail 自己会标成已读。
     func open(_ letter: Letter) {
@@ -185,5 +200,10 @@ nonisolated enum Secrets {
         return status == errSecSuccess
     }
 
-    static func delete(_ account: String) { if rehearsing { fake.withLock { $0[account] = nil } } else { SecItemDelete(query(account) as CFDictionary) } }
+    /// 删掉了，或者本来就没有，都算成功
+    static func delete(_ account: String) -> Bool {
+        if rehearsing { fake.withLock { $0[account] = nil }; return true }
+        let status = SecItemDelete(query(account) as CFDictionary)
+        return status == errSecSuccess || status == errSecItemNotFound
+    }
 }
