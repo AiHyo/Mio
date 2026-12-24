@@ -56,6 +56,7 @@ enum Rehearsal {
             case "retype": if let t = NSApp.windows.lazy.compactMap({ $0.firstResponder as? NSTextView }).first { t.selectAll(nil); t.insertText(arg, replacementRange: t.selectedRange()) }
             case "icon": if let b = status.item.button, let rep = b.bitmapImageRepForCachingDisplay(in: b.bounds) { b.cacheDisplay(in: b.bounds, to: rep); try? rep.representation(using: .png, properties: [:])?.write(to: URL(filePath: arg)) }
             case "lang": model.set { $0.language = arg }
+            case "appicon": IconArt.stage()
             case "icons":
                 let all = model.brands.all, grid = LazyVGrid(columns: Array(repeating: GridItem(.fixed(74)), count: 18), spacing: 10) { ForEach(all, id: \.key) { b in VStack(spacing: 4) { BrandIcon(b, name: b.title, size: 46); Text(b.title).font(.system(size: 10)).lineLimit(1) } } }.padding(16).background(.white)
                 let r = ImageRenderer(content: grid); r.scale = 1.4
