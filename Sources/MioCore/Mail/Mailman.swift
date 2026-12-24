@@ -38,11 +38,11 @@ public actor Mailman {
     private var link: NWConnection?
     private var reader = ReplyReader()
     private var epoch = 0, tag = 0, timer = 0
-    private var arrived = false, changed = false, nudged = false, stale = true
+    private var arrived = false, changed = false, stale = true
     private var state: State?
     private var task: Task<Void, Never>?
     private let monitor = NWPathMonitor()
-    private var online = true
+    private var online = true, way = ""
     /// 密码不对，已经停下来了
     private var over = false
     private let line = DispatchQueue(label: "mio.mail", qos: .utility)
@@ -56,7 +56,7 @@ public actor Mailman {
 
     public func start() {
         guard task == nil else { return }
-        monitor.pathUpdateHandler = { [weak self] p in let ok = p.status == .satisfied; Task { await self?.network(ok) } }
+        monitor.pathUpdateHandler = { [weak self] p in let ok = p.status == .satisfied, way = "\(p.availableInterfaces.map(\.name)) \(p.gateways)"; Task { await self?.network(ok, way) } }
         monitor.start(queue: line)
         task = Task { await run() }
     }
@@ -73,7 +73,12 @@ public actor Mailman {
 
     public func show(primaryOnly on: Bool) { guard on != primaryOnly else { return }; primaryOnly = on; shelf.letters = []; shelf.next = 0; check() }
 
-    private func network(_ ok: Bool) { let back = ok && !online; online = ok; if back || ok { post(.nudge) } }
+    /// 系统连 Wi-Fi 信号强弱变了都会来报一声，只有断网恢复、换了网卡或网关才需要动
+    private func network(_ ok: Bool, _ now: String) {
+        let moved = ok && (!online || (!way.isEmpty && now != way))
+        online = ok; way = now
+        if moved { post(.nudge) }
+    }
 
     // MARK: 排队
 
@@ -184,7 +189,6 @@ public actor Mailman {
             case .reply(let r): notes.append(r); notice(r)
             case .closed(e), .broken: throw MailError.closed
             case .timeout(a.id): throw MailError.timeout
-            case .nudge: nudged = true
             default: continue
             }
         }
@@ -301,7 +305,6 @@ public actor Mailman {
         let mine = "M\(tag)", e = epoch
         try write("\(mine) IDLE\r\n")
         let hello = alarm(.seconds(30)), long = alarm(Self.renew); defer { hello.task.cancel(); long.task.cancel() }
-        nudged = false
         wait: while true {
             switch await take() {
             case .reply(.ready): hello.task.cancel()
