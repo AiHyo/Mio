@@ -63,6 +63,8 @@ enum Rehearsal {
                 let all = model.brands.all, grid = LazyVGrid(columns: Array(repeating: GridItem(.fixed(74)), count: 18), spacing: 10) { ForEach(all, id: \.key) { b in VStack(spacing: 4) { BrandIcon(b, name: b.title, size: 46); Text(b.title).font(.system(size: 10)).lineLimit(1) } } }.padding(16).background(.white)
                 let r = ImageRenderer(content: grid); r.scale = 1.4
                 if let image = r.cgImage, let out = CGImageDestinationCreateWithURL(URL(filePath: arg) as CFURL, "public.png" as CFString, 1, nil) { CGImageDestinationAddImage(out, image, nil); CGImageDestinationFinalize(out) }
+            // 图标该在哪、实际画在哪，两个应当一样
+            case "aligned": if let b = status.item.button, let l = b.layer { print("图标 \(NSStringFromRect(b.frame)) 画在 \(NSStringFromRect(l.frame))") } else { print("图标 没有图层") }
             case "where": print("图标在 \(status.frame.map { "\(Int($0.midX)) \(Int(NSScreen.screens[0].frame.maxY - $0.midY)) \(Int($0.width)) \(Int($0.height))" } ?? "没露出来")")
             case "policy": print("程序坞 \(NSApp.activationPolicy() == .regular ? "在" : "不在")")
             case "backdrop": Backdrop.show(dark: arg == "dark")

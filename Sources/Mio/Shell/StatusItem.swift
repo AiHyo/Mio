@@ -44,11 +44,13 @@ final class StatusItem: NSObject {
         dotView.frame.origin = NSPoint(x: r.minX + 15.6, y: button.isFlipped ? r.minY - 0.4 : r.maxY - 6.6)
     }
 
-    /// 图标缩一下，像是猫把通知送出去了
+    /// 图标弹一下，像是猫把通知送出去了。图层的位置归系统管，这里只加一段变形，不改它的中心和位置，不然弹完就歪了
     func bump() {
         guard !Motion.calm, let layer = item.button?.layer else { return }
-        let a = Motion.pop.animation("transform.scale"); a.fromValue = 1.25; a.toValue = 1
-        let b = layer.bounds; layer.anchorPoint = CGPoint(x: 0.5, y: 0.5); layer.position = CGPoint(x: layer.frame.minX + b.width / 2, y: layer.frame.minY + b.height / 2)
+        let big = 1.25, x = layer.bounds.width * (0.5 - layer.anchorPoint.x), y = layer.bounds.height * (0.5 - layer.anchorPoint.y), a = Motion.pop.animation("transform")
+        // 放大后挪回来一点，看起来就是从正中间弹的
+        a.fromValue = NSValue(caTransform3D: CATransform3DConcat(CATransform3DMakeScale(big, big, 1), CATransform3DMakeTranslation(x * (1 - big), y * (1 - big), 0)))
+        a.toValue = NSValue(caTransform3D: CATransform3DIdentity)
         layer.add(a, forKey: "bump")
     }
 

@@ -290,6 +290,12 @@ def 写一句话就能添加():
     assert '已添加 健身房' in m.text(), '没有提示已添加'; m.press('撤销'); same(m.saved()['subscriptions'], [], '撤销添加'); m.quit()
 
 @scene
+def 弹过通知后图标还在原位():
+    m = Mio([sub('Claude', '2027-01-20')], now='2026-12-29T14:00:00'); before = m.do('aligned')
+    assert '画在' in before[0], before
+    m.do('letter 1', 1.2); same(m.do('aligned'), before, '弹一次之后'); m.do('fold', 0.5, 'note 1', 1.2); same(m.do('aligned'), before, '再弹一次之后'); m.quit()
+
+@scene
 def 点图标添加_没填完不能点():
     m = Mio(now=NOW); m.do('open', 0.7); m.press('添加订阅', 'DMIT'); m.do(0.5, 'type 36.9', 0.3)
     m.press('选择日期', '下个月', '1月2日 周六'); m.do(0.3); m.press('季', '添加'); m.do(0.5)
