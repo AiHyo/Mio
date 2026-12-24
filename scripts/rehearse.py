@@ -368,7 +368,10 @@ def 刚到就在手机上读了_不弹():
 
 @scene
 def 服务器说个不停也不跟着转():
-    g = Gmail(); g.put(subject='甲'); m = linked(g); g.chatty = True; g.put(subject='乙'); time.sleep(5); n = len(g.log); assert n < 120, f'5 秒里问了 {n} 句'; time.sleep(2); assert len(g.log) - n <= 10, f'该歇着了，又问了 {len(g.log) - n} 句'; g.put(subject='丙'); m.do('wake'); m.until('人要看，还是马上去看', lambda s: s['未读'] == 3); m.quit()
+    g = Gmail(); g.put(subject='甲'); m = linked(g); g.chatty = True; g.put(subject='乙'); time.sleep(5); n = len(g.log); assert n < 120, f'5 秒里问了 {n} 句'; time.sleep(2); assert len(g.log) - n <= 10, f'该歇着了，又问了 {len(g.log) - n} 句'; g.put(subject='丙'); m.do('wake'); m.until('人要看，还是马上去看', lambda s: s['未读'] == 3)
+    g.lazy = 'SINCE'; n = g.count('SINCE'); m.do('wake')
+    while g.count('SINCE') == n: time.sleep(0.05)
+    g.put(subject='丁'); m.do('wake'); m.until('正核对着又要看，也不能漏', lambda s: s['未读'] == 4, 3); m.quit()
 
 @scene
 def 自动重试不打断手动连接():

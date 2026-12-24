@@ -81,8 +81,8 @@ public actor Mailman {
     /// 停下来就不能再开始。返回时连接已经挂断
     public func stop() { task?.cancel(); task = nil; hangUp(); post(.broken); over = true }
 
-    /// 刚唤醒、刚换网络、打开了邮件页：看看连接还通不通，顺便核对一遍
-    public func check() { stale = true; post(.nudge) }
+    /// 刚唤醒、打开了面板：看看连接还通不通，顺便核对一遍。人要看，就算正歇着也马上去
+    public func check() { stale = true; rounds = []; post(.nudge) }
 
     public func mark(_ ids: [UInt32], read: Bool) {
         for i in shelf.letters.indices where ids.contains(shelf.letters[i].id) { shelf.letters[i].unread = !read }
@@ -383,9 +383,9 @@ public actor Mailman {
     // MARK: 等
 
     private func idle() async throws {
-        // 歇着的时候，服务器再说有变化也先记着；人要看、要标记，照样马上办
+        // 歇着的时候，服务器再说有变化也先记着
         var tired = rounds.count > Self.mostRounds
-        guard jobs.isEmpty, tired || (!arrived && !changed && !stale) else { return }
+        guard jobs.isEmpty, !stale, tired || (!arrived && !changed) else { return }
         tag += 1; intake = 0
         let mine = "M\(tag)", e = epoch
         try write("\(mine) IDLE\r\n")
@@ -403,7 +403,7 @@ public actor Mailman {
             case .timeout(hello.id): throw MailError.timeout
             // 反正要续期，顺便核对一遍：Gmail 不一定会说哪些在手机上读过了
             case .timeout(long.id): stale = true; leave = true
-            case .timeout(restID): tired = false; rounds = []; if arrived || changed || stale { leave = true }
+            case .timeout(restID): tired = false; rounds = []; if arrived || changed { leave = true }
             case .timeout(nextID): if !looks.isEmpty { looks.removeFirst() }; arrived = true; leave = true
             case .nudge, .work: leave = true
             default: continue
