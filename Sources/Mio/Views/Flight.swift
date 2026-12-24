@@ -6,7 +6,7 @@ import SwiftUI
 @Observable final class Flights {
     struct One: Identifiable { let id = UUID(); let sub: UUID; let brand: Brand?; let name: String; let from: CGRect; let to: CGRect }
     private(set) var list: [One] = []
-    /// 列表里每个图标现在的位置，编辑页大图标的位置
+    /// 列表里每个图标在首页上的位置（首页被盖住时会左移，这里不算），编辑页大图标的位置
     @ObservationIgnored var rows: [UUID: CGRect] = [:]
     @ObservationIgnored var big = CGRect(x: 16, y: 55, width: 58, height: 58)
     /// 列表能看见的范围，飞的终点在外面就不飞
@@ -46,7 +46,7 @@ struct TakeOff: ViewModifier {
     @Environment(Flights.self) private var flights: Flights?
     let id: UUID
     func body(content: Content) -> some View {
-        content.opacity(flights?.hides(id) == true ? 0 : 1).onGeometryChange(for: CGRect.self) { $0.frame(in: .named("stage")) } action: { flights?.rows[id] = $0 }
+        content.opacity(flights?.hides(id) == true ? 0 : 1).onGeometryChange(for: CGRect.self) { $0.frame(in: .named("home")) } action: { flights?.rows[id] = $0 }
     }
 }
 

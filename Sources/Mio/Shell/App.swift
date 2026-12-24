@@ -26,8 +26,8 @@ final class App: NSObject, NSApplicationDelegate {
         for name in [Notification.Name.NSCalendarDayChanged, .NSSystemClockDidChange, .NSSystemTimeZoneDidChange] { center.addObserver(forName: name, object: nil, queue: .main, using: refresh) }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main, using: refresh)
         changed()
-        #if DEBUG
-        Rehearsal.start(model: model, panel: panel, status: status)
+        #if DEBUG || REHEARSAL
+        Rehearsal.start(.init(model: model, panel: panel, status: status))
         #endif
     }
 

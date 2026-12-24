@@ -69,7 +69,7 @@ struct Hero: View {
                 Cat(coat: model.settings.coat, pose: pose, link: cat).frame(width: 104, height: CatNSView.height(width: 104)).contentShape(.rect)
                     .overlay(alignment: .top) { ZStack { ForEach(hearts) { HeartView(heart: $0) } } }
                     .onTapGesture(perform: pet).onHover { if $0 { cat.view?.peek() } }.offset(y: 4)
-                    .accessibilityLabel(T("摸摸猫")).accessibilityAddTraits(.isButton).accessibilityAction(.default, pet)
+                    .accessibilityElement().accessibilityLabel(T("摸摸猫")).accessibilityAddTraits(.isButton).accessibilityAction(.default, pet)
             }
         }
         .onContinuousHover(coordinateSpace: .named("stage")) { phase in if case .active(let p) = phase { cat.look(p) } }

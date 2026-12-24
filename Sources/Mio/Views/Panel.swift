@@ -25,7 +25,7 @@ struct PanelView: View {
     var body: some View {
         let nav = model.panel, top = nav.pages.last, height = min(stage.limit, heights[top] ?? heights[nil] ?? 420)
         ZStack(alignment: .top) {
-            HomePage { report(nil, $0) }.modifier(Under(covered: !nav.pages.isEmpty))
+            HomePage { report(nil, $0) }.coordinateSpace(.named("home")).modifier(Under(covered: !nav.pages.isEmpty))
             ForEach(Array(nav.pages.enumerated()), id: \.element) { i, page in
                 content(page).modifier(Under(covered: i < nav.pages.count - 1)).zIndex(Double(i + 1))
                     .transition(.asymmetric(insertion: .modifier(active: Slide(x: 76, alpha: 0), identity: Slide(x: 0, alpha: 1)), removal: .modifier(active: Slide(x: 52, alpha: 0), identity: Slide(x: 0, alpha: 1))))
