@@ -6,6 +6,17 @@ public struct Scrap: Codable, Sendable {
     public init(text: String, x: Double, y: Double, w: Double, h: Double) { self.text = text; self.x = x; self.y = y; self.w = w; self.h = h }
 }
 
+extension Scrap {
+    /// 大图是一块一块认的，同一行字会认到不止一回。已经有了就返回空；没有就返回它能顶替的那几段，都是同一行里只认出一截的
+    public func replaces(in list: [Scrap]) -> [Int]? {
+        func shared(_ o: Scrap) -> Double { max(0, min(x + w, o.x + o.w) - max(x, o.x)) * max(0, min(y + h, o.y + o.h) - max(y, o.y)) }
+        func size(_ s: Scrap) -> Double { Double(s.text.reduce(0) { $0 + ($1.isWhitespace ? 0 : 1) }) }
+        let same = list.indices.filter { let o = list[$0]; return shared(o) > min(w * h, o.w * o.h) * 0.4 }
+        guard same.isEmpty || size(self) > same.reduce(0) { $0 + size(list[$1]) } * 1.4 + 2 else { return nil }
+        return same.filter { let o = list[$0]; return shared(o) > o.w * o.h * 0.7 }
+    }
+}
+
 /// 同一张图认两遍：一遍按中文日文，一遍按拉丁字母。各有认不准的字，合起来看，数字还能互相核对。
 /// 对不上的地方放大了再看一眼，放在 close 里
 public struct Scan: Codable, Sendable {

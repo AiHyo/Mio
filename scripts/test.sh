@@ -5,5 +5,5 @@ scripts/words.py || exit 1
 sdk=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk; flags=()
 [[ $(xcode-select -p) == */CommandLineTools && -d $sdk ]] && flags+=(--sdk $sdk)
 log=$(swift build $flags --build-tests 2>&1) || { print -r -- $log | sed -E 's/\x1b\[[0-9;]*m//g' | grep -E 'error:' | sort -u | cut -c1-300; exit 1 }
-swift test $flags --skip-build ${1:+--filter $1} 2>&1 | grep -E '✘|rror:|Test run|Expectation|unexpected'
+swift test $flags --skip-build ${1:+--filter} $1 2>&1 | grep -E '✘|rror:|Test run|Expectation|unexpected'
 exit ${pipestatus[1]}

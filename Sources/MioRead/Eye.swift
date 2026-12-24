@@ -26,8 +26,11 @@ enum Eye {
     /// 系统认字前会先把大图缩小，普通大小的字就看不见了。先裁掉四周的空白，还比一块屏幕大的，再切成几块来认
     nonisolated private static func cut(_ image: CGImage, _ scale: Double) -> [Piece] {
         let w = image.width, h = image.height, all = CGRect(x: 0, y: 0, width: w, height: h), whole = [Piece(area: all)]
-        guard Double(w) > 1200 * scale || Double(h) > 1000 * scale, let g = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return whole }
-        g.draw(image, in: all); guard let p = g.data?.assumingMemoryBound(to: UInt8.self) else { return whole }
+        guard Double(w) > 1200 * scale || Double(h) > 1000 * scale else { return whole }
+        // 灰度图放在自己的内存里：用到最后才释放，读过头了检查工具也看得见
+        let p = UnsafeMutablePointer<UInt8>.allocate(capacity: w * h); p.initialize(repeating: 0, count: w * h); defer { p.deallocate() }
+        guard let g = CGContext(data: p, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return whole }
+        g.draw(image, in: all)
         typealias Part = (range: Range<Int>, low: Bool, high: Bool)
         /// ink 是每一行、每一列上有多少笔画。在最空的那条缝正中间下刀。贯穿的表格线到处都有，所以“空”是和这一段里最空的地方比。
         /// 缝太窄就可能切在字上，那就让两块重叠一点，切坏的那半在另一块里是完整的
@@ -44,7 +47,7 @@ enum Eye {
             }
             return list + [(from..<end, dirty, false)]
         }
-        let rows = (0..<h).map { y in let r = p + y * w; var n = 0; for x in 1..<max(2, w) where abs(Int(r[x]) - Int(r[x - 1])) > 24 { n += 1 }; return n }
+        let rows = (0..<h).map { y in let r = p + y * w; var n = 0; for x in 1..<max(1, w) where abs(Int(r[x]) - Int(r[x - 1])) > 24 { n += 1 }; return n }
         let pieces = knives(rows, limit: 1300, most: 1100, overlap: 48).flatMap { band -> [Piece] in
             var columns = [Int](repeating: 0, count: w)
             for y in band.range.dropFirst() { let r = p + y * w; for x in 0..<w where abs(Int(r[x]) - Int(r[x - w])) > 24 { columns[x] += 1 } }
@@ -57,17 +60,16 @@ enum Eye {
     nonisolated private static func read(_ pieces: [Piece], of image: CGImage, _ languages: [String], _ scale: Double) async throws -> [Line] {
         let all = CGRect(x: 0, y: 0, width: image.width, height: image.height), near = 12 * scale
         var list: [Line] = []
-        func box(_ l: Line) -> CGRect { CGRect(x: l.scrap.x, y: l.scrap.y, width: l.scrap.w, height: l.scrap.h) }
-        func known(_ r: CGRect) -> Bool { list.contains { let b = box($0), o = r.intersection(b); return !o.isNull && o.width * o.height > min(r.width * r.height, b.width * b.height) * 0.4 } }
+        func merge(_ l: Line) { if let old = l.scrap.replaces(in: list.map(\.scrap)) { for i in old.reversed() { list.remove(at: i) }; list.append(l) } }
         for p in pieces {
             let a = p.area; guard let part = a == all ? image : copy(image, a, 1) else { continue }
-            list += try await lines(part, languages, in: a).filter { l in
-                let r = box(l)
-                if p.left && r.minX < a.minX + near || p.right && r.maxX > a.maxX - near || p.top && r.minY < a.minY + 2 || p.bottom && r.maxY > a.maxY - 2 { return false }
-                return !(p.left || p.top) || !known(r)
+            for l in try await lines(part, languages, in: a) {
+                let s = l.scrap
+                if p.left && s.x < a.minX + near || p.right && s.x + s.w > a.maxX - near || p.top && s.y < a.minY + 2 || p.bottom && s.y + s.h > a.maxY - 2 { continue }
+                if p.left || p.top { merge(l) } else { list.append(l) }
             }
         }
-        if pieces.count > 1 { list += try await lines(image, languages, in: all).filter { !known(box($0)) } }
+        if pieces.count > 1 { for l in try await lines(image, languages, in: all) { merge(l) } }
         return list
     }
 

@@ -235,7 +235,7 @@ struct NewPage: View {
                         guard nav.draft != nil else { return }
                         let was = nav.draft!.sub.cycle
                         change(&nav.draft!.sub); if nav.draft!.sub.cycle != was { nav.draft!.cycled = true }
-                    }, setDate: { day in Motion.run { nav.draft?.sub.setDate(day, now: Now.date); nav.draft?.dated = true } }, setCycled: { nav.draft?.cycled = $0 }, setPriced: { nav.draft?.priced = true }, submit: save)
+                    }, setDate: { day in Motion.run { nav.draft?.sub.setDate(day, now: Now.date); nav.draft?.dated = true } }, setCycled: { nav.draft?.cycled = $0 }, setPriced: { nav.draft?.priced = $0 }, submit: save)
                 }
             }
         }

@@ -72,6 +72,10 @@ class Mio:
 
     def text(self): return subprocess.run([AX, str(self.p.pid), 'tree'], capture_output=True, text=True).stdout
 
+    def typed(self, name):
+        """输入框里现在写着什么"""
+        r = subprocess.run([AX, str(self.p.pid), 'value', name], capture_output=True, text=True); assert r.returncode == 0, r.stdout.strip(); return r.stdout.rstrip('\n')
+
     def saved(self): return json.loads(Path(self.home, 'mio.json').read_text())
 
     def quit(self):
@@ -382,6 +386,14 @@ def 选了哪个金额_周期就跟着哪个():
     m.do('paste'); m.until('认出来', at('add', 'new')); m.do(0.4); m.press('$8.00 每月'); m.do(0.3); assert '按截图填好了' in m.text(); m.press('$96.00'); m.do(0.3); assert '还差扣款周期' in m.text(), m.text(); m.quit()
 
 @scene
+def 换一个金额_上一个带来的都不算():
+    offers = [{'amount': 10.5, 'currency': 'EUR', 'cycle': {'count': 4, 'unit': 'week'}}, {'amount': 1200}]
+    m = Mio(now=NOW, reader=[[{**bill('甲'), 'amount': None, 'currency': None, 'cycle': None, 'amounts': offers}]]); m.do('open add', 0.7, 'copy image', 'paste'); m.until('认出来', at('add', 'new')); m.do(0.4)
+    m.press('€10.50 每 4 周'); m.do(0.3); assert '按截图填好了' in m.text(), m.text(); same((m.typed('金额'), m.typed('间隔')), ('10.50', '4'))
+    m.press('1200'); m.do(0.3); t = m.text(); assert '还差货币、扣款周期' in t and '每隔' not in t, t; same(m.typed('金额'), '1200')
+    m.press('€10.50 每 4 周'); m.do(0.3); m.press('添加'); m.do(0.5); s = one(m, '甲'); same((s['amount'], s['currency'], s['cycle']), ('10.5', 'EUR', {'count': 4, 'unit': 'week'})); m.quit()
+
+@scene
 def 看到一半走开_回来接着填():
     slow = {'after': 0.7, 'bills': [bill('甲')]}
     m = Mio(now=NOW, reader=[{'after': 1.6, 'bills': [bill('甲')]}, slow, {'after': 0.7, 'bills': []}]); m.do('open add', 0.7, 'copy image', 'paste', 0.3, 'close', 0.6, 'open', 0.5); s = m.state(); same((s['停在'], s['在看']), (['add'], True), '还没看完就回来'); m.until('填好', at('add', 'new')); m.press('返回', '返回')
@@ -416,7 +428,23 @@ def 写到一半去选窗口_写的还在():
 
 @scene
 def 一连粘贴两次_只看后一张():
-    m = Mio(now=NOW, reader=[{'after': 0.3, 'bills': [bill('甲')]}, [bill('乙')]]); m.do('open add', 0.7, 'copy image', 'paste', 'paste'); m.until('填好', at('add', 'new')); time.sleep(0.5); assert len(called(m)) <= 2; s = m.state(); same(s['停在'], ['add', 'new']); assert s['草稿'].split()[0] in ('甲', '乙'); m.quit()
+    m = Mio(now=NOW, reader=[{'of': {'甲图': {'after': 0.8, 'bills': [bill('甲')]}, '乙图': [bill('乙')]}}]); [Path(m.home, n).write_text(n) for n in ('甲图', '乙图')]
+    for gap in (0.3, 0):  # 前一张已经在看了，和还没来得及看
+        m.do('open add', 0.6, f'copy image {m.home}/甲图', 'paste', gap, f'copy image {m.home}/乙图', 'paste'); m.until('填好', at('add', 'new')); same(m.state()['草稿'], '乙 20 '); m.do(1.2); s = m.state(); same((s['停在'], s['草稿']), (['add', 'new'], '乙 20 '), '前一张回来晚了，不算数'); m.press('返回', '返回')
+    m.quit()
+
+@scene
+def 前一张没看成_不挡着后一张():
+    m = Mio(now=NOW, reader=[{'after': 0.5, 'code': 6}, {}, {'after': 0.7, 'bills': [bill('乙')]}]); m.do('open add', 0.7, 'copy image', 'paste', 0.1, 'close'); m.until('第一张没看成', lambda s: not s['在看'])
+    m.do(0.5, 'scan'); m.until('选好就亮出来', lambda s: s['面板']); m.do('close'); m.until('看完了', lambda s: not s['在看']); m.do(0.4, 'open', 0.6); s = m.state(); same((s['停在'], s['草稿'], s['提示']), (['add', 'new'], '乙 20 ', '')); m.quit()
+
+@scene
+def 一直不回话_不留在后台():
+    # 平常等三次，头一次用只等一次。演练里等的时间是平时的十分之一
+    left = lambda m: subprocess.run(['pgrep', '-P', str(m.p.pid)], capture_output=True, text=True).stdout.split()
+    m = Mio(now=NOW, reader=[[bill('甲')], {'hang': True}]); m.do('open add', 0.7, 'copy image', 'paste'); m.until('准备好了', at('add', 'new')); m.press('返回'); m.do('paste', 0.4); assert left(m), '正在看'
+    m.until('三次都没回话', lambda s: not s['在看'], 25); s = m.state(); same((s['提示'], s['停在'], len(called(m)), left(m)), ('这张图没看成，再试一次', ['add'], 4, []))
+    m.do(3.5, 'paste'); m.until('没看成过的，只等一次', lambda s: not s['在看'], 25); same((len(called(m)), left(m)), (5, [])); m.quit()
 
 @scene
 def 选窗口时点了取消_什么都不发生():

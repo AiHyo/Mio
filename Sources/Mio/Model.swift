@@ -267,6 +267,7 @@ enum Access: String { case allowed, denied, unasked }
 
     /// 面板收着的时候看完的。认出来的先当草稿收好，等人回来
     func land(_ bills: [Bill]?) {
+        landed = nil  // 前一张没看成的话，不用再说了
         if let bills, bills.count > 1 { panel.keep(.found, found: bills.map { .init(bill: $0) }) }
         else if let b = bills?.first, !b.stopped { panel.keep(.new, draft: draft(from: b)) }
         else { landed = .some(bills) }
@@ -279,7 +280,7 @@ enum Access: String { case allowed, denied, unasked }
 
     /// 截图看完了。什么都没保存，只是把“新建订阅”页填好
     func deliver(_ bills: [Bill]?, to nav: Nav) {
-        nav.found = []
+        nav.found = []; if nav === panel { landed = nil }
         guard let bills else { nav.say(T("这张图没看成，再试一次")); return }
         func fill(_ b: Bill) { nav.draft = draft(from: b); nav.push(.new) }
         guard let first = bills.first else { nav.say(T("没看出订阅信息。截图里要有名称、金额或扣款日")); return }

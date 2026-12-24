@@ -97,7 +97,7 @@ def main():
         m.do(1.6); got['之后点开'] = sorted(times)[len(times) // 2]; got['再开关 20 次多占'] = usage(pid)['mem'] - first
 
         # 先手动打开一次“新建订阅”页：第一次用哪一页都要多占一点，不算在看截图头上
-        m.do('open add', 0.8, 'new 甲', 0.8); m.press('返回', '返回'); m.do('close', 1.6); first = usage(pid)['mem']; m.do(f'copy image {bill}', 'open add', 0.8); t = time.time(); m.do('paste'); m.until('填好', lambda s: s['草稿'], 20); got['看一张账单截图'] = (time.time() - t) * 1000
+        m.do('open add', 0.8, 'new 甲', 0.8); m.press('返回', '返回'); m.do('close', 1.6); first = usage(pid)['mem']; m.do(f'copy image {bill}', 'open add', 0.8); t = time.time(); m.do('paste'); m.until('填好', lambda s: s['草稿'] == 'Spotify 11.99 ', 20); got['看一张账单截图'] = (time.time() - t) * 1000
         m.do(0.6); m.press('返回', '返回'); m.do('close', 1.6); got['看完截图多占'] = usage(pid)['mem'] - first; assert subprocess.run(['pgrep', '-P', str(pid)], capture_output=True).returncode, '认账单的小进程没有退出'
 
         a = usage(pid); g.put('Chase <bank@example.com>', '账单', '1 月 18 日还款'); m.do(2.6, 'fold', 1.2); b = usage(pid); got['收一封邮件并弹卡片'] = b['work'] - a['work']  # 不用处理器时间：跑在快核还是慢核上能差一倍，指令数不变

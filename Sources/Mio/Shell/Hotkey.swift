@@ -54,6 +54,15 @@ final class Hotkey {
         return true
     }
 
+    /// 一起换几个。对调的时候先都放开，免得互相占着；别的时候不放，新的登记不上，原来的还能接着用。返回哪些登记上了
+    static func settle(_ keys: [(key: Hotkey, text: String?)]) -> [Bool] {
+        let was = keys.map(\.key.current)
+        if keys.indices.contains(where: { i in keys[i].text != nil && was.indices.contains { $0 != i && was[$0] == keys[i].text } }) { for k in keys { _ = k.key.use(nil) } }
+        let ok = keys.map { $0.key.use($0.text) }
+        for i in keys.indices where !ok[i] && keys[i].key.current == nil { _ = keys[i].key.use(was[i]) }
+        return ok
+    }
+
     private func install() {
         guard handler == nil else { return }
         var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))

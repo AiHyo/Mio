@@ -60,7 +60,7 @@ private struct Case: Decodable { var want: Want, scan: Shot }
             func plain(_ s: String?) -> String? { s.flatMap { Decimal(string: $0, locale: Money.plain) }.map { "\($0)" } }
             check("金额", b.amount.map { "\($0)" }, plain(w.amount), plain(w.fine?.amount)); check("日期", b.day?.iso, w.day, w.fine?.day)
             for c in [b.currency] + b.amounts.map(\.currency) { check("货币", c, w.currency, w.fine?.currency) }
-            check("周期", cycle(b), w.cycle, w.fine?.cycle); #expect(!b.trial || w.trial == true || w.fine?.trial == true, "\(name) 不是试用")
+            check("周期", cycle(b), w.cycle, w.fine?.cycle); for o in b.amounts { check("选项的周期", o.cycle.map { "\($0.count) \($0.unit.rawValue)" }, w.cycle, w.fine?.cycle) }; #expect(!b.trial || w.trial == true || w.fine?.trial == true, "\(name) 不是试用")
             if let days = w.choice?.day { #expect(Set(b.days.map(\.iso)) == Set(days), "\(name) 该让人选日期") }
             if let list = w.choice?.amount { #expect(Set(b.amounts.map { "\($0.amount)" }) == Set(list.compactMap(plain)), "\(name) 该让人选金额") }
             if w.complete, b.amount != nil, b.currency != nil, b.cycle != nil, b.day != nil, b.trial == (w.trial ?? false) { right += 1 }
@@ -77,9 +77,9 @@ private struct Case: Decodable { var want: Want, scan: Shot }
         }
     }
 
-    /// 一行一行往下排的页面。一行里用 | 隔开的是左右几格
+    /// 一行一行往下排的页面。一行里用 | 隔开的是左右几格，# 开头的是大字
     private func read(_ lines: [String], _ today: Day = Self.today) -> [Bill] {
-        let all = lines.enumerated().flatMap { n, l in l.split(separator: "|").enumerated().map { k, t in Scrap(text: t.trimmingCharacters(in: .whitespaces), x: 40 + Double(k) * 300, y: 40 + Double(n) * 30, w: min(280, Double(t.count) * 8), h: 16) } }
+        let all = lines.enumerated().flatMap { n, l in l.split(separator: "|").enumerated().map { k, t in let big = t.hasPrefix("# "), s = t.trimmingCharacters(in: ["#", " "]); return Scrap(text: s, x: 40 + Double(k) * 300, y: 40 + Double(n) * 30 - (big ? 12 : 0), w: min(280, Double(s.count) * (big ? 20 : 8)), h: big ? 40 : 16) } }
         return Bill.read(Scan(width: 1200, height: Double(lines.count) * 30 + 80, han: all, latin: all), today: today, brands: Self.brands)
     }
 
@@ -108,6 +108,53 @@ private struct Case: Decodable { var want: Want, scan: Shot }
         for s in ["$10/month billed annually", "$10 / month, billed yearly"] { let b = read([s, "Next payment: January 5, 2027"])[0]; #expect(b.amount == nil && b.cycle == .yearly, "\(s) → \(b)") }
         let b = read(["$8/month, billed annually at $96", "Renews January 5, 2027"])[0]; #expect(b.amount == 96 && b.cycle == .yearly)
     }
+
+    @Test func 每月几号只跟着选中的日子() {
+        let b = read(["下次扣款 2027年1月5日 ¥20/月", "每月15日扣款"])[0]; #expect(b.day == Day(2027, 1, 5) && b.monthDay == nil, "\(b)")
+    }
+
+    @Test func 英文的星期一不是法语() {
+        let b = read(["Mon 11/09/2026 | $20.00", "Mon 12/07/2026 | $20.00", "Next payment: Mon 03/08/2027", "$20.00 / month"])[0]; #expect(b.day != Day(2027, 8, 3), "\(b)")
+        #expect(read(["$20.00 / mes", "$20.00 al mes", "Next payment: 03/08/2027", "Plan por mes"])[0].day != Day(2027, 8, 3))
+    }
+
+    @Test func 下一笔月付说的是周期() {
+        for s in ["Next monthly payment: $10 on January 5, 2027", "Your next monthly charge of $10 is on January 5, 2027"] { let b = read(["Annual plan", s])[0]; #expect(b.cycle == .monthly && b.amount == 10, "\(s) → \(b)") }
+        #expect(read(["Monthly plan", "Next annual payment: $96 on January 5, 2027"])[0].cycle == .yearly)
+        for s in ["You used 5 GB this month", "Starts next year", "Rest of the quarter"] { #expect(read(["Total $20.00", s, "Next payment: January 5, 2027"])[0].cycle == nil, "\(s)") }
+    }
+
+    /// 让人选的金额各带各的周期。没写的就空着，不照着旁边的猜；写法一样、只是换了先后，结果也要一样
+    @Test func 几个金额各有各的周期() {
+        func cycles(_ l: [String]) -> [String: String?] { Dictionary(uniqueKeysWithValues: read(l)[0].amounts.map { ("\($0.amount)", $0.cycle?.key) }) }
+        let next = "Next payment: January 5, 2027", a = "Price $10/month", b = "Price $100/year", c = "Price $150"
+        for l in [[a, b, c], [b, a, c], [c, a, b]] { #expect(cycles(l + [next]) == ["10": "month", "100": "year", "150": nil], "\(l)") }
+        // 含税和不含税的，差不了多少，周期是一回事
+        let near = read(["Price $24.00/month", "Price $26.40", next])[0]; #expect(near.amounts.count == 2 && near.cycle == .monthly && near.amounts.allSatisfy { $0.cycle == nil }, "\(near)")
+        let far = read(["Price $8", "Price $96", "Monthly plan", next])[0]; #expect(far.amounts.count == 2 && far.cycle == nil, "差着十二倍，不知道每月的是哪个：\(far)")
+    }
+
+    @Test func 大字写着的价格() {
+        let next = "Next payment: January 5, 2027"
+        let b = read(["# $10/month", "Billed annually at $120 for your plan", next])[0]; #expect(b.amount == 120 && b.cycle == .yearly, "大字的是折算价：\(b)")
+        let two = read(["# ¥1200", "The subscription price is €10.50 for your plan", next])[0]; #expect(two.amount == nil && two.currency == nil && Set(two.amounts.map { "\($0.amount) \($0.currency ?? "?")" }) == ["1200 ?", "10.5 EUR"], "\(two)")
+    }
+
+    /// 大字价格后面小小的“/ 月”，常被认成“1月”；问句标题下面推销的是别的套餐
+    @Test func 斜杠认成一的还是每月() {
+        let lines = [("NT$149", 40.0, 40.0, 110.0, 40.0), ("1月", 156, 60, 28, 16), ("下次扣款日 2027年1月5日", 40, 110, 200, 16), ("想與家人一起聽？", 40, 200, 140, 18), ("NT$249 / 月", 40, 230, 90, 16)].map { Scrap(text: $0.0, x: $0.1, y: $0.2, w: $0.3, h: $0.4) }
+        let b = Bill.read(Scan(width: 900, height: 400, han: lines, latin: lines), today: Self.today, brands: Self.brands)[0]; #expect(b.cycle == .monthly && b.amount == 149 && b.day == Day(2027, 1, 5), "\(b)")
+    }
+
+    /// 大图切成几块认：重复的不要，只认出一截的换成整行，两栏并成一行的也不要
+    @Test func 切开认的拼得回来() {
+        func at(_ t: String, _ x: Double, _ w: Double, _ y: Double = 100) -> Scrap { Scrap(text: t, x: x, y: y, w: w, h: 16) }
+        let part = at("Next payment", 40, 96), full = at("Next payment: $20 on January 5, 2027", 40, 280)
+        #expect(full.replaces(in: [part]) == [0]); #expect(part.replaces(in: [full]) == nil); #expect(full.replaces(in: [full]) == nil); #expect(full.replaces(in: []) == []); #expect(full.replaces(in: [at("别的一行", 40, 80, 130)]) == [])
+        #expect(at("Next payment January 5, 2027", 40, 700).replaces(in: [part, at("January 5, 2027", 620, 120)]) == nil, "两栏都有了")
+    }
+
+    @Test func 俄文字母认成的名字() { #expect(Fold.latin("ККВОХ") == "KKBOX" && Fold.latin("Яндекс Плюс") != "" && Fold.latin("KKBOX") == "KKBOX") }
 
     @Test func 没写多久一次的不猜() {
         for s in ["We will send an email before your next payment on January 5, 2027.", "You used 5 GB this month. Next payment: January 5, 2027", "Mes informations. Prochain paiement : 5 janvier 2027"] { #expect(read(["Total $20.00", s])[0].cycle == nil, "\(s)") }

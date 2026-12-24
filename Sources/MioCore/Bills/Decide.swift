@@ -50,7 +50,7 @@ extension Page {
             options = Self.unique(options + days.filter { $0.role == nil && !$0.value.yearless && $0.value.days.count == 1 && $0.value.days[0] >= today }.map { $0.value.days[0] })
         }
         if !bill.stopped {
-            if options.count == 1, found.contains(where: { $0.value.sure && $0.value.days == options }) { bill.day = options[0]; bill.monthDay = found.lazy.compactMap(\.value.monthDay).first { $0 != options[0].parts.day } }
+            if options.count == 1, found.contains(where: { $0.value.sure && $0.value.days == options }) { bill.day = options[0]; bill.monthDay = found.lazy.filter { $0.value.days == options }.compactMap(\.value.monthDay).first { $0 != options[0].parts.day } }
             else if !options.isEmpty { bill.days = Array(options.prefix(3)) }
             // 没写明是什么日子的，只当作提示
             else {
@@ -86,7 +86,7 @@ extension Page {
             // 写着“+ 税”，下面又有含税的合计，不知道会扣哪个
             if real.contains(where: \.value.plusTax), let sum = prices.filter({ $0.role == .total && $0.value.amount > offers[0].amount && $0.value.amount < offers[0].amount * 2 }).first { offers.append(offer(sum.value)); chosen = nil }
             // 有个大字写着的价格，选中的却是一句话里顺口提到的：不知道哪个才是，让人点
-            if let c = chosen, c.weight < 9, cells[c.cell].raw.count >= 24, let big = prices.first(where: { p in p.role == nil && p.weight >= 3 && p.value.amount != c.value.amount && cells[p.cell].prices.count == 1 && cells[p.cell].raw.count < 24 && cells[p.cell].box.h > line * 1.6 }) { offers = [offer(big.value), offer(c.value)]; chosen = nil }
+            if let c = chosen, c.weight < 9, cells[c.cell].raw.count >= 24, let big = prices.first(where: { p in p.role == nil && p.weight >= 3 && !folded(p) && p.value.amount != c.value.amount && cells[p.cell].prices.count == 1 && cells[p.cell].raw.count < 24 && cells[p.cell].box.h > line * 1.6 }) { offers = [offer(big.value), offer(c.value)]; chosen = nil }
         } else if live.isEmpty {
             // 页面上只有付款记录：最近两次一样，就当作下次也一样
             let plain = Self.unique(prices.filter { $0.weight == 3 && $0.value.sure }.map { offer($0.value) })
@@ -113,12 +113,12 @@ extension Page {
         // 两种付法都写着的（按月、按年各一个按钮），看选中的金额后面跟的是哪个
         for list in [own, chosen?.value.cycle.map { [$0] } ?? [], billing.count > 1 && attached.count == 1 && !yearly(inside, but: attached[0]) ? attached : billing, attached, named, past.cycle.map { [$0] } ?? []] where !list.isEmpty { if list.count == 1 { bill.cycle = list[0] }; break }
 
-        // 让人选的几个金额，周期可能不一样：一个写着“每月”，一个写着“每年”，或者没写、但差着三倍六倍十二倍。选了才知道是多久一次
+        // 让人选的几个金额，周期可能不一样：一个写着“每月”，一个写着“每年”。选了哪个，就用它自己写着的，没写的空着。
+        // 差不到一倍的不用分：一个含税一个不含税，多久扣一次是一样的
         if bill.amounts.count > 1 {
-            var each = bill.amounts.map { o in Self.unique(prices.filter { $0.weight > 2 && offer($0.value) == o }.compactMap(\.value.cycle)) }.map { $0.count == 1 ? $0[0] : nil }
-            let written = each
-            for i in each.indices where each[i] == nil { each[i] = written.indices.first { k in let a = bill.amounts[i].amount, b = bill.amounts[k].amount; return written[k] != nil && !(2...13).contains(max(a, b) / min(a, b)) }.flatMap { written[$0] } }
-            if Set(each).count > 1 { bill.cycle = nil; for i in each.indices { bill.amounts[i].cycle = each[i] } }
+            let written = bill.amounts.map { o in Self.unique(prices.filter { $0.weight > 2 && offer($0.value) == o }.compactMap(\.value.cycle)) }.map { $0.count == 1 ? $0[0] : nil }
+            let sums = bill.amounts.map(\.amount), kinds = Set(written.compactMap(\.self)).count
+            if kinds > 1 || sums.max()! >= sums.min()! * 2 { bill.cycle = nil; for i in written.indices { bill.amounts[i].cycle = written[i] } }
         }
         if bill.amount == nil, bill.amounts.isEmpty, bill.day == nil, bill.days.isEmpty { bill.cycle = nil }
         name(&bill, inside, near: chosen.map(\.cell) ?? found.first?.cell ?? real.first?.cell, many: many, echo: echo, frame: frame)

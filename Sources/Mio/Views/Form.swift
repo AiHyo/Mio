@@ -18,7 +18,7 @@ struct SubscriptionForm: View {
     let edit: ((inout Subscription) -> Void, Bool) -> Void
     let setDate: (Day) -> Void
     var setCycled: (Bool) -> Void = { _ in }
-    var setPriced: () -> Void = {}
+    var setPriced: (Bool) -> Void = { _ in }
     var submit: () -> Void = {}
 
     private enum Field { case name, amount, count, card, group }
@@ -30,6 +30,8 @@ struct SubscriptionForm: View {
     @State private var newGroup: String?
     @State private var custom = false
     @State private var picking = false
+    /// 自己在菜单里选的货币。截图里的金额没写是哪种货币时，只认这个
+    @State private var chosen: String?
 
     private var next: Charge { sub.next(from: model.today) }
 
@@ -47,7 +49,7 @@ struct SubscriptionForm: View {
 
             group {
                 row(T("金额")) {
-                    CurrencyMenu(code: sub.currency, known: priced) { code in setPriced(); edit({ $0.currency = code }, false); amount = Money.plainText(sub.amount, code) }
+                    CurrencyMenu(code: sub.currency, known: priced) { code in chosen = code; setPriced(true); edit({ $0.currency = code }, false); amount = Money.plainText(sub.amount, code) }
                     TextField("0.00", text: $amount).textFieldStyle(.plain).multilineTextAlignment(.trailing).monospacedDigit().focused($focus, equals: .amount)
                         .padding(.horizontal, 10).frame(width: 92, height: 29).inputBox(focused: focus == .amount, wrong: amountWrong).accessibilityLabel(T("金额")).onSubmit(done)
                 }
@@ -151,12 +153,12 @@ struct SubscriptionForm: View {
         return T("会在 %@ %@ 提醒你", days.map { Say.date($0, from: model.today) }.joined(separator: T("、")), Say.clock(minute: model.settings.remindAt))
     }
 
-    /// 点了页面上的一个金额。几个金额的周期不一样时，周期跟着它走；它没写周期，就还得自己选
+    /// 点了页面上的一个金额。货币和周期都跟着它走；它没写的，不能沿用上一个金额带来的，还得自己选
     private func take(_ o: Bill.Offer, of all: [Bill.Offer]) {
-        let code = o.currency ?? sub.currency
-        Motion.run { edit({ $0.amount = o.amount; $0.currency = code }, false); if o.currency != nil { setPriced() } }
-        if let c = o.cycle { custom = !Cycle.presets.contains(c); setCycle(c); setCycled(true) } else if all.contains(where: { $0.cycle != nil }) { setCycled(false) }
-        amount = o.currency == nil ? typed(o.amount) : Money.plainText(o.amount, code)
+        let code = o.currency ?? chosen
+        Motion.run { edit({ $0.amount = o.amount; $0.currency = code ?? $0.currency }, false); setPriced(code != nil) }
+        if let c = o.cycle { custom = !Cycle.presets.contains(c); count = "\(c.count)"; setCycle(c); setCycled(true) } else if all.contains(where: { $0.cycle != nil }) { custom = false; setCycled(false) }
+        amount = code.map { Money.plainText(o.amount, $0) } ?? "\(o.amount)"
     }
     private func toggle(_ d: Int) { edit({ $0.leads = ($0.leads.contains(d) ? $0.leads.filter { $0 != d } : $0.leads + [d]).sorted(by: >) }, false) }
     private func setCycle(_ c: Cycle) { Motion.run { edit({ $0.setCycle(c, today: model.today, now: Now.date); $0.leads = model.settings.defaultLeads(for: c, trial: $0.trial) }, false) } }

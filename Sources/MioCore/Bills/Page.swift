@@ -176,7 +176,8 @@ struct Page {
         for i in cells.indices { for k in cells[i].days.indices where cells[i].days[k].value.slash && cells[i].days[k].value.days.count == 2 { cells[i].days[k].value.days = [cells[i].days[k].value.days[monthFirst ? 0 : 1]] } }
     }
 
-    private static let european = Pattern(#"(?<![a-z])(?:abonnements?|prelevements?|prochain[a-z]*|votre|vos|mes|mon|facturation|paiements?|souscription|nachste[a-z]*|zahlung[a-z]*|rechnung[a-z]*|kundigen|ihr[a-z]*|verlanger[a-z]*|konto|abbonament[oi]|pagament[oi]|prossim[oa]|rinnov[a-z]+|assinaturas?|pagamentos?|cobranca|proxima|renovacao|betaling[a-z]*|volgende|abonelik[a-z]*|odeme[a-z]*|yenile[a-z]*|sonraki)(?![a-z])"#)
+    /// 只收别的语言里没有的词：Mon 也是英文的星期一，mes 也是西班牙语的月
+    private static let european = Pattern(#"(?<![a-z])(?:abonnements?|prelevements?|prochain[a-z]*|votre|vos|facturation|paiements?|souscription|nachste[a-z]*|zahlung[a-z]*|rechnung[a-z]*|kundigen|ihr[a-z]*|verlanger[a-z]*|konto|abbonament[oi]|pagament[oi]|prossim[oa]|rinnov[a-z]+|assinaturas?|pagamentos?|cobranca|proxima|renovacao|betaling[a-z]*|volgende|abonelik[a-z]*|odeme[a-z]*|yenile[a-z]*|sonraki)(?![a-z])"#)
     private static let spanish = Pattern(#"(?<![a-z])(?:suscripcion(?:es)?|pagos?|proximo|renovacion|factura[a-z]*|tu|cuenta|cobro|cancelar)(?![a-z])"#), english = Pattern(#"(?<![a-z])(?:your|next|billing|payments?|subscriptions?|renews?|invoices?|account|cancel|due)(?![a-z])"#)
 
     // MARK: 旁边的标签
