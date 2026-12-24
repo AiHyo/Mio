@@ -45,7 +45,7 @@ final class App: NSObject, NSApplicationDelegate {
         system.onOpen = { [weak self] in self?.openPanel(mail: $0) }
         panel.onOpen = { [weak self] in self?.seen() }
         // 在别的页面时到点的，收起面板再弹
-        panel.onClose = { [weak self] home in guard let self, started else { return }; if home { model.reminded() }; alarm.check() }
+        panel.onClose = { [weak self] in guard let self, started else { return }; alarm.check() }
         status.onClick = { [weak self] in self?.panel.toggle() }
         status.menu = { [weak self] in self?.menu() ?? NSMenu() }
         model.onChange = { [weak self] in self?.updateIcon() }
@@ -70,6 +70,15 @@ final class App: NSObject, NSApplicationDelegate {
         #if DEBUG || REHEARSAL
         Rehearsal.start(.init(model: model, panel: panel, status: status, cards: cards, alarm: alarm, window: window, system: system))
         #endif
+    }
+
+    /// 手上还有没送出去的提醒，先留给系统再退出
+    func applicationShouldTerminate(_ app: NSApplication) -> NSApplication.TerminateReply {
+        guard started, system.allowed, alarm.waiting else { return .terminateNow }
+        Task { await alarm.leave(); app.reply(toApplicationShouldTerminate: true) }
+        // 不管出什么岔子，到点就走，不能退不掉
+        RunLoop.main.add(Timer(timeInterval: 6.5, repeats: false) { _ in MainActor.assumeIsolated { NSApp.reply(toApplicationShouldTerminate: true) } }, forMode: .common)
+        return .terminateLater
     }
 
     func applicationWillTerminate(_ notification: Notification) { model?.save(); model?.mail.save() }
@@ -134,12 +143,17 @@ final class App: NSObject, NSApplicationDelegate {
     /// 锁屏时来的新邮件，先留着，解锁后一起说
     private var held: [Letter] = []
 
-    /// 夜里、面板正开着邮件页、或者发件人设成了不提醒，都只亮小点
-    private func newMail(_ letters: [Letter]) {
+    /// 夜里、面板正开着邮件页、或者发件人设成了不提醒，都只亮小点。
+    /// cat 是系统没收下，这回由猫来送；等回音的工夫情形可能变了，所以从头再看一遍
+    private func newMail(_ letters: [Letter], cat: Bool = false) {
         let list = letters.filter { m in !model.settings.muted.contains(m.address) && model.mail.letters.contains { $0.id == m.id && $0.thread == m.thread && $0.unread } }
         guard let newest = list.first, !(model.settings.quiet && Quiet.contains(Now.date, in: .current)) else { return }
         if Presence.locked { held += list; return }
-        guard panel.isOpen else { Task { if !(await service.deliver(list)) { held += list } }; return }
+        guard panel.isOpen else {
+            let note = Note(letters: list, details: model.settings.mailDetails)
+            if model.settings.noteStyle == .system, !cat { Task { if !(await system.post(now: note)) { newMail(list, cat: true) } } } else if !cards.show(note) { held += list }
+            return
+        }
         // 面板开着就在面板里说一声，不再叠一张卡片
         if model.tab == .subs, model.panel.toast?.undo == nil { model.panel.say(list.count > 1 ? T("来了 %d 封新邮件", list.count) : model.settings.mailDetails ? T("%@ 发来新邮件", newest.from) : T("来了一封新邮件")) }
     }

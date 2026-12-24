@@ -30,7 +30,7 @@ class Mio:
         self.home = home or tempfile.mkdtemp(prefix='mio-')
         if home is None:
             Path(self.home, 'mio.json').write_text(json.dumps({'subscriptions': list(subs), 'settings': {'theme': 'light', **(settings or {})}}))
-        env = {**os.environ, 'MIO_HOME': self.home, 'MIO_REHEARSE': mode, 'TZ': zone, **({'MIO_NOW': now} if now else {}), **({'MIO_MAIL': str(gmail.port), 'MIO_PASS': gmail.password} if gmail else {}), **({'MIO_NOTES': 'ok'} if notes else {})}
+        env = {**os.environ, 'MIO_HOME': self.home, 'MIO_REHEARSE': mode, 'TZ': zone, **({'MIO_NOW': now} if now else {}), **({'MIO_MAIL': str(gmail.port), 'MIO_PASS': gmail.password} if gmail else {}), **({'MIO_NOTES': '1' if notes == 'slow' else '0.02'} if notes else {})}
         self.p = subprocess.Popen([APP], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
         time.sleep(wait)
 
@@ -69,7 +69,7 @@ class Mio:
     def saved(self): return json.loads(Path(self.home, 'mio.json').read_text())
 
     def quit(self):
-        self.p.stdin.close(); self.p.wait(6)
+        self.p.stdin.close(); self.p.wait(9)
         assert self.p.returncode == 0, f'没有正常退出：{self.p.returncode}'
         return self.home
 
@@ -176,6 +176,19 @@ def 排着队就退出_重启后补弹():
     m = Mio([sub('Claude', '2026-12-30', **told('2026-12-30', '2026-12-27'))], now='2026-12-29T08:50:00'); m.do('letter 1', 0.8, 'jump 660', 'wake'); same(m.state()['卡片'], 'GitHub', '邮件还没让开'); home = m.quit()
     m = Mio(home=home, now='2026-12-29T09:02:00'); m.do(0.4); same(m.state()['卡片'], 'Claude 明天扣款'); m.quit()
 
+@scene
+def 卡片还没展开就被收走_不算提醒过():
+    m = Mio(claude(), now='2026-12-29T08:50:00'); m.do('jump 660', 'wake', 'open mail', 0.6); same((m.state()['卡片'], one(m, 'Claude')['told']['on']), ('', '2026-12-27'), '正要弹就打开了邮件页'); m.do('close', 0.8); same((m.state()['卡片'], one(m, 'Claude')['told']['on']), ('Claude 明天扣款', '2026-12-29'), '收起之后'); m.quit()
+    m = Mio(claude(), now='2026-12-29T08:50:00'); m.do('jump 660', 'wake'); home = m.quit(); m = Mio(home=home, now='2026-12-29T09:02:00'); m.do(0.4); same(m.state()['卡片'], 'Claude 明天扣款', '正要弹就退出了'); m.quit()
+
+@scene
+def 邮件让位的空档里再来一次_也只弹一张():
+    m = Mio(claude(), now='2026-12-29T08:50:00'); m.do('letter 1', 0.8, 'jump 660', 'wake', 0.5, 'wake', 0.3); same(m.state()['卡片'], 'Claude 明天扣款'); m.do('fold', 1.3); same(m.state()['卡片'], 'GitHub', '接着说邮件，不是再说一遍扣款'); m.do('fold', 1.2); same(m.state()['卡片'], ''); m.quit()
+
+@scene
+def 正收起面板时到点_照样弹():
+    m = Mio(claude(), now='2026-12-29T08:50:00'); m.do('open', 0.6, 'close', 'jump 660', 0.6); same(m.state()['卡片'], 'Claude 明天扣款'); m.quit()
+
 
 # ---- 系统通知，用的是假的通知中心 ----
 
@@ -206,6 +219,34 @@ def 系统没收下就由猫来送():
 def 锁屏和夜里后备也不弹():
     m = Mio(claude(), now='2026-12-29T08:50:00', settings=SYS, notes=True); m.do('lock', 'jump 630', 'wake', 0.3); s = m.state(); same((s['系统弹了'], s['系统排着'][0]), ([], '01-27 09:00:45'), '锁屏'); m.do('unlock', 0.4); same(m.state()['系统弹了'], ['Claude 明天扣款'], '解锁'); m.quit()
     m = Mio([sub('Claude', '2026-12-30', leads=(1,))], now='2026-12-29T14:00:00', settings={**SYS, 'remindAt': 23 * 60 + 30}, notes=True); same(m.state()['系统排着'][0], '12-29 22:59:45', '不跨进夜里'); m.quit()
+
+def slow(*then, now='2026-12-29T08:50:00', style='system'):
+    """通知中心每句话都要等一秒才回。8:50 打开，等它准备好，再照着做"""
+    m = Mio(claude(), now=now, settings={'noteStyle': style}, notes='slow', wait=2.8); m.do(*then); return m
+
+@scene
+def 等系统回话时情形变了_按新的来():
+    m = slow('jump 600', 'wake', 0.3, 'lock', 2.4); s = m.state(); same((s['系统弹了'], one(m, 'Claude')['told']['on']), ([], '2026-12-27'), '刚要弹就锁屏了'); m.do('unlock'); m.until('解锁', lambda s: s['系统弹了'] == ['Claude 明天扣款']); m.quit()
+    m = slow('refuse', 'jump 600', 'wake', 1.4, 'handle Claude', 1.6); s = m.state(); same((s['系统弹了'], s['卡片']), ([], ''), '已经点了知道了，系统没收下也不用猫再送'); m.quit()
+    m = slow('jump 600', 'wake', 1.4, 'at 600', 1.2, 'jump 3600', 'wake', 2.6); s = m.state(); same((s['系统弹了'], s['卡片']), (['Claude 明天扣款'], ''), '提醒时间改到十点，不能再说一遍'); m.quit()
+
+@scene
+def 系统一声不吭_由猫来送_之后也不重复():
+    m = Mio(claude(), now='2026-12-29T08:50:00', settings=SYS, notes=True); m.until('准备好', lambda s: s['系统排着']); m.do('hang', 'jump 600', 'wake'); m.until('猫来送', lambda s: s['卡片'] == 'Claude 明天扣款'); m.do(0.4, 'hang no', 0.4); s = m.state(); same((s['系统弹了'], s['系统排着'][0]), ([], '01-27 09:00:45'), '恢复之后'); m.quit()
+    m = slow('jump 600', 'wake', 0.6, 'hang'); m.until('交到一半没了回音，也由猫来送', lambda s: s['卡片'] == 'Claude 明天扣款'); m.do(0.4, 'hang no', 1.4); same(m.state()['系统弹了'], [], '恢复之后，晚到的那条要撤回'); m.quit()
+
+def left(home):
+    """退出后系统手上还有的，只看今年的"""
+    at = lambda x: time.strftime('%Y-%m-%d %H:%M:%S', time.gmtime(x['date'] + 978307200 + 8 * 3600))
+    return [(x['title'], at(x)[5:16]) for x in json.loads(Path(home, '假的通知中心.json').read_text()) if at(x) < '2027']
+
+@scene
+def 退出时手上没送完的_留给系统():
+    def again(home, what): m = Mio(home=home, now='2026-12-29T09:05:00', notes=True); m.do(0.4); s = m.state(); same((s['系统弹了'], s['卡片']), (['Claude 明天扣款'], ''), f'{what}，再打开'); m.quit()
+    for what, steps in {'正问着系统': ['jump 600', 'wake'], '刚交给系统': ['jump 600', 'wake', 1.3], '锁着屏': ['lock', 'jump 600', 'wake', 0.3]}.items(): home = slow(*steps).quit(); same(left(home), [('Claude 明天扣款', '12-29 09:00')], what); again(home, what)
+    m = Mio([sub('Claude', '2026-12-30')], now='2026-12-29T23:30:00', settings=SYS, notes=True); home = m.quit(); same(left(home), [('Claude 今天扣款', '12-30 08:30')], '夜里压着的，早上弹')
+    home = Mio(claude(), now='2026-12-29T08:50:00', notes=True).quit(); home = Mio(home=home, now='2026-12-29T08:52:00', notes='slow', wait=0.3).quit(); same(left(home), [('Claude 明天扣款', '12-29 09:00')], '刚打开就退出，上次留下的还在')
+    m = slow('lock', 'jump 600', 'wake', 0.2); m.p.stdin.write('quit\n'); m.p.stdin.flush(); m.p.wait(9)  # 无论如何都退得掉
 
 @scene
 def 系统通知上的按钮():
@@ -368,10 +409,18 @@ def 刚到就在手机上读了_不弹():
 
 @scene
 def 服务器说个不停也不跟着转():
-    g = Gmail(); g.put(subject='甲'); m = linked(g); g.chatty = True; g.put(subject='乙'); time.sleep(5); n = len(g.log); assert n < 120, f'5 秒里问了 {n} 句'; time.sleep(2); assert len(g.log) - n <= 10, f'该歇着了，又问了 {len(g.log) - n} 句'; g.put(subject='丙'); m.do('wake'); m.until('人要看，还是马上去看', lambda s: s['未读'] == 3)
+    g = Gmail(); g.put(subject='甲'); m = linked(g); g.chatty = True; g.put(subject='乙'); time.sleep(3); n = len(g.log); assert n < 120, f'3 秒里问了 {n} 句'; time.sleep(6); same(len(g.log) - n, 0, '歇着时又问的'); g.put(subject='丙'); m.do('wake'); m.until('人要看，还是马上去看', lambda s: s['未读'] == 3)
     g.lazy = 'SINCE'; n = g.count('SINCE'); m.do('wake')
     while g.count('SINCE') == n: time.sleep(0.05)
     g.put(subject='丁'); m.do('wake'); m.until('正核对着又要看，也不能漏', lambda s: s['未读'] == 4, 3); m.quit()
+    # 每问一句都说又来了新的，其实没有
+    g = Gmail(); m = linked(g); g.settle(); start = len(g.log); g.chatty = 'EXISTS'; g.put(subject='甲'); time.sleep(4); n = len(g.log); assert g.log[start:].count('NOOP') <= 40, f'一分钟里核对了 {g.log[start:].count("NOOP")} 次'; time.sleep(6); same(len(g.log) - n, 0, '歇着时又问的'); m.quit()
+
+@scene
+def 正核对时换了筛选条件_从头列一遍():
+    g = Gmail(); a = g.put(subject='甲'); m = linked(g); g.settle(); m.do('window mail', 0.9); g.lazy = 'NOOP'; n = g.count('NOOP'); g.put('论坛 <f@example.com>', '回复', category='forums')
+    while g.count('NOOP') == n: time.sleep(0.02)
+    m.press('只提醒主要分类'); g.lazy = None; m.until('全部分类', lambda s: s['未读'] == 2); same((g.count('UID 0:*'), g.count('AUTHENTICATE')), (0, 1), '发错的命令、登录次数'); m.quit()
 
 @scene
 def 自动重试不打断手动连接():
@@ -456,7 +505,7 @@ if __name__ == '__main__':
     if not AX.exists() or AX.stat().st_mtime < (ROOT / 'scripts/ax.swift').stat().st_mtime:
         subprocess.run(['swiftc', '-O', ROOT / 'scripts/ax.swift', '-o', AX], check=True)
     picked = sorted(((n, f) for n, f in SCENES.items() if len(sys.argv) < 2 or any(a in n for a in sys.argv[1:])), key=lambda x: x[1].__doc__ is None)  # 有说明的那几个最久，先跑
-    with ThreadPoolExecutor(6) as pool: results = list(pool.map(run, picked))
+    with ThreadPoolExecutor(10) as pool: results = list(pool.map(run, picked))
     for name, error, t in results: print(f'{"✘" if error else "✓"} {name}  {t:.1f}s' + (f'\n    {error}' if error else ''))
     bad = sum(1 for r in results if r[1])
     print(f'{len(results) - bad} 个通过，{bad} 个失败'); sys.exit(bad > 0)

@@ -10,8 +10,7 @@ class NoteCenter {
     private var real: UNUserNotificationCenter { .current() }
     init() {}
 
-    /// 上次留下的一律重排，免得内容过期
-    func setUp(_ delegate: UNUserNotificationCenterDelegate) { real.delegate = delegate; real.removeAllPendingNotificationRequests() }
+    func setUp(_ delegate: UNUserNotificationCenterDelegate) { real.delegate = delegate }
     func set(_ list: Set<UNNotificationCategory>) { real.setNotificationCategories(list) }
 
     /// ok 是允许了，no 是明确不许；都不是就是还没问过
@@ -29,6 +28,9 @@ class NoteCenter {
 
     /// 撤掉还没弹的
     func drop(_ ids: [String]) { real.removePendingNotificationRequests(withIdentifiers: ids) }
+    func dropAll() { real.removeAllPendingNotificationRequests() }
+    /// 撤掉一条，弹没弹都撤
+    func withdraw(_ id: String) { drop([id]); real.removeDeliveredNotifications(withIdentifiers: [id]) }
 
     func delivered(_ done: @escaping @Sendable ([Banner]) -> Void) {
         real.getDeliveredNotifications { list in done(list.map { n in Banner(id: n.request.identifier, thread: n.request.content.threadIdentifier, items: n.request.content.userInfo["items"] as? [String] ?? [], date: n.date) }) }
@@ -49,12 +51,12 @@ nonisolated final class Once<T: Sendable>: Sendable {
     private init(_ c: CheckedContinuation<T, Never>) { waiter = Mutex(c) }
     private func answer(_ value: T) { waiter.withLock { c in defer { c = nil }; return c }?.resume(returning: value) }
 
-    /// 问系统一件事。三秒没有回音就当是 late，不能一直卡着
-    @MainActor static func wait(or late: T, _ start: (@escaping @Sendable (T) -> Void) -> Void) async -> T {
+    /// 问系统一件事。过了期限没有回音就当是 late，不能一直卡着
+    @MainActor static func wait(_ limit: Double = 2, or late: T, _ start: (@escaping @Sendable (T) -> Void) -> Void) async -> T {
         await withCheckedContinuation { c in
             let once = Once(c)
             start { once.answer($0) }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { once.answer(late) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + limit) { once.answer(late) }
         }
     }
 }

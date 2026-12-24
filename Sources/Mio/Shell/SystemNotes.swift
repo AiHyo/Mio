@@ -6,8 +6,8 @@ import UserNotifications
 final class SystemNotes: NSObject, UNUserNotificationCenterDelegate {
     private let model: Model
     private let center: NoteCenter?
-    /// 已经交给系统的：编号和内容。内容没变就不重复提交。
-    private var given: [String: [String]] = [:]
+    /// 已经交给系统的：编号和内容。内容没变就不重复提交。空着是还不清楚它手上有什么
+    private var given: [String: [String]]?
     private(set) var allowed = false
     private(set) var denied = false
     var onOpen: (_ mail: Bool) -> Void = { _ in }
@@ -20,13 +20,13 @@ final class SystemNotes: NSObject, UNUserNotificationCenterDelegate {
         center?.setUp(self); setCategories()
     }
 
-    /// 启动时先问清楚：能不能发通知，Mio 没开的时候系统已经替我们弹过哪些
-    func begin() async -> [Shown] { await look(); return await shown() }
+    /// 启动时先问清楚：能不能发通知，Mio 没开的时候系统已经替我们弹过哪些。刚开机时系统正忙，多等一会儿
+    func begin() async -> [Shown] { await look(20); return await shown(allowed ? 20 : 2) ?? [] }
 
-    /// 系统弹过、还留在通知中心里的扣款提醒
-    func shown() async -> [Shown] {
+    /// 系统弹过、还留在通知中心里的扣款提醒。没有回音就是空
+    func shown(_ limit: Double = 2) async -> [Shown]? {
         guard let center else { return [] }
-        return await Once<[Banner]>.wait(or: []) { center.delivered($0) }.flatMap { b in b.items.compactMap(Self.item).map { Shown(id: $0.0, due: $0.1, at: b.date) } }
+        return await Once<[Banner]?>.wait(limit, or: nil) { done in center.delivered { done($0) } }?.flatMap { b in b.items.compactMap(Self.item).map { Shown(id: $0.0, due: $0.1, at: b.date) } }
     }
 
     func setCategories() {
@@ -42,9 +42,15 @@ final class SystemNotes: NSObject, UNUserNotificationCenterDelegate {
 
     func refresh() { Task { await look() } }
 
-    private func look() async {
-        guard let center, let (ok, no) = await Once<(Bool, Bool)?>.wait(or: nil, { done in center.permission { done(($0, $1)) } }), ok != allowed || no != denied else { return }
-        allowed = ok; denied = no; given = [:]; onChange()
+    private func look(_ limit: Double = 2) async {
+        guard let center else { return }
+        // 等不及了就先往下走，晚到的回答照样算数
+        await Once<Void>.wait(limit, or: ()) { done in center.permission { ok, no in DispatchQueue.main.async { MainActor.assumeIsolated { [weak self] in self?.learn(ok, no) }; done(()) } } }
+    }
+
+    private func learn(_ ok: Bool, _ no: Bool) {
+        guard ok != allowed || no != denied else { return }
+        allowed = ok; denied = no; given = nil; onChange()
     }
 
     /// 第一次加订阅、或选了“系统通知”时问一次。已经回答过的，系统不会再弹。
@@ -56,26 +62,31 @@ final class SystemNotes: NSObject, UNUserNotificationCenterDelegate {
     /// 让系统里排着的和 list 一致。day 是弹出的那一天
     func sync(_ list: [(date: Date, items: [Reminder], day: Day)], now: Date) {
         guard let center, allowed else { return }
+        // 上次运行时留下的一律重排，免得内容过期
+        if given == nil { center.dropAll() }
+        let old = given ?? [:]
         var want: [String: [String]] = [:]
         for (date, items, day) in list where date > now {
             let id = "due-\(Int(date.timeIntervalSince1970))", c = content(Note(charges: items, model: model, on: day), at: date)
             // 系统按当地的钟点弹，换了时区要重新交
             let mark = [c.title, c.body, c.categoryIdentifier, TimeZone.current.identifier] + (c.userInfo["items"] as? [String] ?? [])
             want[id] = mark
-            guard given[id] != mark else { continue }
+            guard old[id] != mark else { continue }
             // 没收下的，下次再交一遍
-            center.add(id, c, at: date) { [weak self] ok in if !ok { DispatchQueue.main.async { MainActor.assumeIsolated { self?.given[id] = nil } } } }
+            center.add(id, c, at: date) { [weak self] ok in if !ok { DispatchQueue.main.async { MainActor.assumeIsolated { self?.given?[id] = nil } } } }
         }
-        let gone = given.keys.filter { want[$0] == nil }
+        let gone = old.keys.filter { want[$0] == nil }
         if !gone.isEmpty { center.drop(gone) }
         given = want
     }
 
-    /// 马上弹一条。系统收下了才返回真
+    /// 马上弹一条。系统收下了才返回真。没有回音的撤回来，免得晚点又冒出一条
     func post(now note: Note) async -> Bool {
         guard let center, allowed else { return false }
-        let c = content(note, at: Now.date)
-        return await Once<Bool>.wait(or: false) { center.add(note.id.uuidString, c, at: nil, $0) }
+        let c = content(note, at: Now.date), id = note.id.uuidString
+        let ok = await Once<Bool?>.wait(or: nil) { done in center.add(id, c, at: nil) { done($0) } }
+        if ok == nil { center.withdraw(id) }
+        return ok ?? false
     }
 
     private func content(_ note: Note, at date: Date) -> UNMutableNotificationContent {

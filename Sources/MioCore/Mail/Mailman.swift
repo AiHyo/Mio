@@ -29,7 +29,7 @@ public actor Mailman {
     private static let flood = 24_000_000
     /// Gmail 说来了新邮件，搜索有时要过几秒才搜得到，所以隔一会儿再找两次
     private static let again = [Duration.seconds(5), .seconds(25)]
-    /// 一分钟里核对到这么多次还说有变化，就歇一分钟，免得服务器一直说、我们一直问
+    /// 一分钟最多核对这么多次，再多就歇一分钟，免得服务器一直说有变化、我们一直问
     private static let mostRounds = 20
 
     private let server: Server, account: String, password: String
@@ -110,11 +110,12 @@ public actor Mailman {
     private func take() async -> Signal { if !queue.isEmpty { return queue.removeFirst() }; if dirty { dirty = false; onUpdate(shelf, []) }; return await withCheckedContinuation { waiter = $0 } }
 
     /// 到时间后往队里放一个 timeout。返回编号，只认自己那一个。
-    /// 用系统的定时器：取消了就真的没了；Task.sleep 取消之后，到点还会白醒一次
+    /// 用系统的定时器：取消了就真的没了；Task.sleep 取消之后，到点还会白醒一次。
+    /// 数的是电脑醒着的时间，拨钟不影响；睡醒时反正会来核对一遍
     private func alarm(_ after: Duration) -> (id: Int, timer: any DispatchSourceTimer) {
         timer += 1
         let id = timer, seconds = after / .seconds(1), t = DispatchSource.makeTimerSource(queue: line)
-        t.schedule(wallDeadline: .now() + seconds, leeway: .milliseconds(Int(seconds * 50)))
+        t.schedule(deadline: .now() + seconds, leeway: .milliseconds(Int(seconds * 50)))
         t.setEventHandler { [weak self] in Task { await self?.post(.timeout(id)) } }
         t.resume()
         return (id, t)
@@ -131,8 +132,9 @@ public actor Mailman {
                 try await open(); try await login(); refusals = 0; trusted = true; try await select()
                 while !Task.isCancelled {
                     try await work()
-                    if arrived, shelf.next > 0 { tick(); try await look() }
-                    if stale || changed { tick(); try await sync() }
+                    if arrived || stale || changed { tick() }
+                    if arrived, shelf.next > 0 { try await look() }
+                    if stale || changed { try await sync() }
                     report(.live); if since == nil { since = .now }
                     try await idle()
                 }
@@ -302,8 +304,11 @@ public actor Mailman {
     /// 找新来的。最后一次找完，才把起点往后挪；在那之前靠列表里有没有来判断是不是新的
     private func look() async throws {
         // 让 Gmail 先刷新一下，不然搜到的可能还是旧结果。它顺口说的变化，接着一搜就都有了
+        let mine = era
         try await command("NOOP"); arrived = false
-        let mine = era, from = shelf.next, last = looks.isEmpty
+        // 等的工夫换了筛选条件，列表要从头来，那是 sync 的事
+        guard mine == era else { return }
+        let from = shelf.next, last = looks.isEmpty
         let top = last ? try await search("UID \(from):*").filter { $0 >= from }.max() : nil
         let found = try await search("UID \(from):* UNSEEN\(filter)").filter { $0 >= from }.suffix(Self.most), known = Set(shelf.letters.map(\.id))
         let ids = found.filter { !known.contains($0) }, new = try await fetch(ids), got = Set(new.map(\.id))
@@ -383,14 +388,14 @@ public actor Mailman {
     // MARK: 等
 
     private func idle() async throws {
-        // 歇着的时候，服务器再说有变化也先记着
-        var tired = rounds.count > Self.mostRounds
+        // 歇着的时候，服务器再说有变化也先记着，本来要再找的也先不找
+        var tired = rounds.count >= Self.mostRounds
         guard jobs.isEmpty, !stale, tired || (!arrived && !changed) else { return }
         tag += 1; intake = 0
         let mine = "M\(tag)", e = epoch
         try write("\(mine) IDLE\r\n")
-        let hello = alarm(.seconds(30)), long = alarm(Self.renew), next = looks.first.map { alarm($0) }, nextID = next?.id ?? 0, rest = tired ? alarm(.seconds(60)) : nil, restID = rest?.id ?? 0
-        defer { hello.timer.cancel(); long.timer.cancel(); next?.timer.cancel(); rest?.timer.cancel() }
+        let hello = alarm(.seconds(30)), long = alarm(Self.renew), next = tired ? alarm(.seconds(60)) : looks.first.map { alarm($0) }, nextID = next?.id ?? 0
+        defer { hello.timer.cancel(); long.timer.cancel(); next?.timer.cancel() }
         // 要等服务器答应了，才能说“不等了”
         var ready = false, leave = false
         while !ready || !leave {
@@ -403,7 +408,7 @@ public actor Mailman {
             case .timeout(hello.id): throw MailError.timeout
             // 反正要续期，顺便核对一遍：Gmail 不一定会说哪些在手机上读过了
             case .timeout(long.id): stale = true; leave = true
-            case .timeout(restID): tired = false; rounds = []; if arrived || changed { leave = true }
+            case .timeout(nextID) where tired: tired = false; rounds = []; if arrived || changed || !looks.isEmpty { leave = true }
             case .timeout(nextID): if !looks.isEmpty { looks.removeFirst() }; arrived = true; leave = true
             case .nudge, .work: leave = true
             default: continue

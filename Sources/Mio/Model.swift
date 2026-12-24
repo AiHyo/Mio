@@ -130,7 +130,7 @@ enum Tab { case subs, mail }
         var s = old; edit(&s)
         guard s != old else { return }
         // 因为这一改才到点的，改的人就在眼前，不用再弹。本来就该弹的不受影响
-        if plan.due([old], now: now).isEmpty, let r = plan.due([s], now: now).first { plan.tell(&s, r) }
+        if plan.due([old], now: now).isEmpty, let r = plan.due([s], now: now).first { plan.tell(&s, r, now: now) }
         db.subscriptions[i] = s; changed(soon: soon)
     }
 
@@ -145,9 +145,9 @@ enum Tab { case subs, mail }
 
     /// 这些提醒送到了。不写是哪些，就是现在该弹的全部
     func reminded(_ list: [Reminder]? = nil) {
-        let plan = plan
+        let plan = plan, now = Now.date
         var all = subs
-        for r in list ?? plan.due(all, now: Now.date) { if let i = all.firstIndex(where: { $0.id == r.subscription }) { plan.tell(&all[i], r) } }
+        for r in list ?? plan.due(all, now: now) { if let i = all.firstIndex(where: { $0.id == r.subscription }) { plan.tell(&all[i], r, now: now) } }
         if all != subs { db.subscriptions = all; save() }
     }
 

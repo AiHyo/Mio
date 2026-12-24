@@ -2,6 +2,7 @@ import AppKit
 import MioCore
 
 /// 决定什么时候提醒。平时只挂着一个定时器，等下一条；到点、唤醒、解锁、启动时才算一次，没有轮询。
+/// 真的亮出来了，或者系统真的收下了，才算提醒过；在那之前，每次都按当下的情形重新算。
 final class Alarm {
     /// 后备的系统通知晚这么久，Mio 没能送到时才轮到它。不满一分钟，就不会跨进夜里
     private static let spare: TimeInterval = 45
@@ -13,55 +14,58 @@ final class Alarm {
     private let system: SystemNotes
     private var timer: (any DispatchSourceTimer)?
     private var armed: Date?
-    /// 正交给系统、还没有回音的
-    private var sending: Set<Reminder> = []
+    /// 正交给系统、还没有回音的：哪个订阅的哪一期。一次只交一批
+    private var sending: [UUID: Day] = [:]
+    private var handing: Task<Void, Never>?
+    /// 要退出了，不再自己弹
+    private var leaving = false
     /// 下一次醒来的时间
     var next: Date? { timer == nil ? nil : armed }
     var sight: () -> Sight = { .closed }
 
     init(model: Model, cards: CardController, system: SystemNotes) {
         self.model = model; self.cards = cards; self.system = system
-        cards.onShown = { [weak self] in self?.told($0) }
+        // 猫把卡片亮出来了，通知中心里就不用再留一份
+        cards.onShown = { [weak self] in self?.model.reminded($0); self?.replan(); self?.system.clear(.charges) }
+        cards.onFree = { [weak self] in self?.check() }
     }
 
-    /// 到点了但还没送出去的
-    var waiting: Bool { !model.plan.due(model.subs, now: Now.date).isEmpty }
+    /// 到点了还没送到的，压着不弹的也算
+    private var due: [Reminder] { model.plan.due(model.subs, now: Now.date) }
+    private func handed(_ r: Reminder) -> Bool { sending[r.subscription] == r.charge.day }
+    var waiting: Bool { !due.isEmpty }
 
-    /// 该弹的弹出来，再安排下一次。真的亮出来了，或者系统真的收下了，才算提醒过。
-    func check() {
+    /// 夜里和锁屏时先不弹；面板停在别的页面时，等它收起来
+    private func holds(_ now: Date) -> Bool { leaving || night(now) || Presence.locked || sight() == .away }
+    private func night(_ now: Date) -> Bool { model.settings.quiet && Quiet.contains(now, in: model.plan.zone) }
+
+    /// 该弹的弹出来，再安排下一次。cat 是系统没收下，这回由猫来送
+    func check(cat: Bool = false) {
         model.refreshDay()
-        let now = Now.date, due = holds(now) ? [] : model.plan.due(model.subs, now: now)
-        if sight() == .home { model.reminded(due) } else if !due.isEmpty { deliver(due) }
+        let list = holds(Now.date) ? [] : due.filter { !handed($0) }
+        if sight() == .home { model.reminded(list); system.clear(.charges) } else if !list.isEmpty { deliver(list, cat) }
         replan()
     }
 
-    /// 夜里和锁屏时先不弹；面板停在别的页面时，等它收起来
-    private func holds(_ now: Date) -> Bool { night(now) || Presence.locked || sight() == .away }
-    private func night(_ now: Date) -> Bool { model.settings.quiet && Quiet.contains(now, in: model.plan.zone) }
-
-    private func deliver(_ due: [Reminder]) {
+    private func deliver(_ list: [Reminder], _ cat: Bool) {
         // 用系统通知的前提是用户允许了，没允许就由猫来送
-        guard model.settings.noteStyle == .system, system.allowed else { _ = cards.show(Note(charges: due, model: model, on: model.today)); return }
-        let new = due.filter { !sending.contains($0) }
-        guard !new.isEmpty else { return }
-        sending.formUnion(new)
-        Task { await post(new) }
+        guard !cat, model.settings.noteStyle == .system, system.allowed else { _ = cards.show(Note(charges: list, model: model, on: model.today)); return }
+        // 上一批还没有回音，等它完了会再来看
+        guard sending.isEmpty else { return }
+        for r in list { sending[r.subscription] = r.charge.day }
+        handing = Task { await hand() }
     }
 
-    /// 猫把卡片亮出来了，通知中心里就不用再留一份
-    private func told(_ list: [Reminder]) { model.reminded(list); replan(); system.clear(.charges) }
-
-    /// 交给系统。电脑刚睡醒时，它可能已经把后备弹出来了，那就不再发一条。这几条的后备先撤掉再问，问到的才准。
-    private func post(_ list: [Reminder]) async {
-        let shown = await system.shown(), due = model.plan.due(model.subs, now: Now.date).filter(list.contains)
-        let old = model.plan.covered(due, by: shown), new = due.filter { !old.contains($0) }
-        var sent = old
-        if !new.isEmpty {
-            let note = Note(charges: new, model: model, on: model.today)
-            // 系统没收下的由猫来送，亮出来了它自己会记
-            if await system.post(now: note) { sent += new } else { _ = cards.show(note) }
-        }
-        sending.subtract(list); model.reminded(sent); replan()
+    /// 把 sending 里的交给系统。等回音的工夫可能锁了屏、开了面板、或者已经处理了，所以每等一次都重新看
+    private func hand() async {
+        // 电脑刚睡醒时，系统可能已经把后备弹出来了，那就不再发一条。这几条的后备已经先撤掉，问到的才准
+        let shown = await system.shown()
+        model.reminded(model.plan.covered(due.filter(handed), by: shown ?? []))
+        let list = holds(Now.date) || sight() == .home ? [] : due.filter(handed)
+        // 问它都没有回音，就不指望它了
+        var ok = shown != nil
+        if ok, !list.isEmpty { ok = await system.post(now: Note(charges: list, model: model, on: model.today)); if ok { model.reminded(list) } }
+        sending = [:]; check(cat: !ok)
     }
 
     /// 重新安排下一次，并让系统里排着的后备保持一致
@@ -73,7 +77,21 @@ final class Alarm {
         // 夜里压着的，早上一起弹；锁屏压着的，解锁时会再来；没有屏幕的，接上时会再来
         if night(now), waiting { next = min(next ?? .distantFuture, Quiet.after(now, in: plan.zone)) }
         arm(next, now)
-        system.sync(groups.map { (date: $0.date + Self.spare, items: $0.items.filter { !sending.contains($0) }, day: Day($0.date, in: plan.zone)) }.filter { !$0.items.isEmpty }, now: now)
+        var spares = groups.map { g in (date: g.date + Self.spare, items: g.items.filter { g.date > now || !handed($0) }, day: Day(g.date, in: plan.zone)) }
+        if leaving {
+            let soon = now + 3, date = model.settings.quiet ? Quiet.after(soon, in: plan.zone) : soon, day = Day(date, in: plan.zone)
+            spares.append((date, due.filter { $0.charge.day >= day }, day))
+        }
+        system.sync(spares.filter { !$0.items.isEmpty }, now: now)
+    }
+
+    /// 要退出了：手上还没送出去的，正交着的、锁屏和夜里压着的，都留给系统去弹，夜里的等到早上
+    func leave() async {
+        leaving = true
+        await handing?.value
+        replan()
+        // 等它回一句，说明前面交的都收到了
+        _ = await system.shown()
     }
 
     private func arm(_ date: Date?, _ now: Date) {

@@ -20,7 +20,8 @@ enum Rehearsal {
                 Task { @MainActor in stage.play(line); done.signal() }
                 done.wait(); print("好 \(line)"); fflush(stdout)
             }
-            Task { @MainActor in NSApp.terminate(nil) }
+            // 和点菜单退出一样，由事件循环来调；放在 Task 里调的话，退出前要等的事都等不到
+            RunLoop.main.perform { MainActor.assumeIsolated { NSApp.terminate(nil) } }; CFRunLoopWakeUp(CFRunLoopGetMain())
         }
     }
 
@@ -40,7 +41,7 @@ enum Rehearsal {
             let p = line.split(separator: " ", maxSplits: 1).map(String.init), arg = p.count > 1 ? p[1] : ""
             func pick() -> UUID? { model.subs.first { $0.name.hasPrefix(arg) }?.id }
             switch p.first {
-            case "open": panel.open()
+            case "open": panel.open { if arg == "mail" { model.tab = .mail } else if arg == "add" { model.panel.push(.add) } }
             case "close": panel.close()
             case "tab": Motion.run { model.tab = arg == "mail" ? .mail : .subs }
             case "new": model.panel.draft = model.draft(name: arg, icon: model.brands.match(arg)?.key); model.panel.push(.new)
@@ -83,8 +84,12 @@ enum Rehearsal {
             case "wake": NotificationCenter.default.post(name: .NSSystemClockDidChange, object: nil)
             // 时间一下子过去这么多秒，像是睡了一觉
             case "jump": Now.shift += Double(arg) ?? 0
-            // 系统不收通知了，或者又肯收了
+            // 系统不收通知了；回话要等这么多秒；一声不吭，事情都攒着。后面写 no 是恢复
             case "refuse": FakeCenter.main?.refuse = arg != "no"
+            // 在最不该退出的地方退出
+            case "quit": NSApp.terminate(nil)
+            case "slow": FakeCenter.main?.delay = Double(arg) ?? 0.02
+            case "hang": FakeCenter.main?.hung = arg != "no"
             // 点系统通知上的按钮
             case "click": if let b = FakeCenter.main?.shown.last { system.act(arg, b.items, b.letters, mail: b.thread == "mail") }
             // 当作很久没核对过邮箱了
@@ -123,29 +128,35 @@ enum Camera {
     }
 }
 
-/// 假的通知中心：照样排队、到点弹出、隔着重启也记得，只是什么都不会真的亮出来。MIO_NOTES=ok 时启用
+/// 假的通知中心：照样排队、到点弹出、隔着重启也记得，只是什么都不会真的亮出来。MIO_NOTES 是回话要等几秒，不写就是没有通知中心
 final class FakeCenter: NoteCenter {
     struct Item: Codable { var id, title, thread: String, items, letters: [String], date: Date }
-    static let main = ProcessInfo.processInfo.environment["MIO_NOTES"] == nil ? nil : FakeCenter()
+    static let main = ProcessInfo.processInfo.environment["MIO_NOTES"].map { FakeCenter(Double($0) ?? 0.02) }
 
     private let file = App.folder.appending(path: "假的通知中心.json")
     private var all: [Item] = [] { didSet { try? JSONEncoder().encode(all).write(to: file) } }
-    var refuse = false
+    private var backlog: [() -> Void] = []
+    var refuse = false, delay: Double
+    var hung = false { didSet { if !hung { let list = backlog; backlog = []; list.forEach { $0() } } } }
+    init(_ delay: Double) { self.delay = delay }
+    private func run(_ job: @escaping () -> Void) { if hung { backlog.append(job) } else { job() } }
+    private func say(_ word: @escaping @Sendable () -> Void) { DispatchQueue.global().asyncAfter(deadline: .now() + delay, execute: word) }
     var shown: [Item] { all.filter { $0.date <= Now.date } }
     var waiting: [Item] { all.filter { $0.date > Now.date }.sorted { $0.date < $1.date } }
 
-    override func setUp(_ delegate: UNUserNotificationCenterDelegate) { all = (try? JSONDecoder().decode([Item].self, from: Data(contentsOf: file))) ?? []; all = shown }
+    override func setUp(_ delegate: UNUserNotificationCenterDelegate) { all = (try? JSONDecoder().decode([Item].self, from: Data(contentsOf: file))) ?? [] }
     override func set(_ list: Set<UNNotificationCategory>) {}
-    override func permission(_ done: @escaping @Sendable (Bool, Bool) -> Void) { done(true, false) }
+    override func permission(_ done: @escaping @Sendable (Bool, Bool) -> Void) { run { self.say { done(true, false) } } }
     override func ask(_ done: @escaping @Sendable () -> Void) { done() }
     override func add(_ id: String, _ c: UNNotificationContent, at date: Date?, _ done: @escaping @Sendable (Bool) -> Void) {
         let item = Item(id: id, title: c.title, thread: c.threadIdentifier, items: c.userInfo["items"] as? [String] ?? [], letters: c.userInfo["letters"] as? [String] ?? [], date: date ?? Now.date), ok = !refuse
-        if ok { all.removeAll { $0.id == id }; all.append(item) }
-        DispatchQueue.global().asyncAfter(deadline: .now() + 0.02) { done(ok) }
+        run { if ok { self.all.removeAll { $0.id == id }; self.all.append(item) }; self.say { done(ok) } }
     }
-    override func drop(_ ids: [String]) { let old = Set(shown.map(\.id)); all.removeAll { ids.contains($0.id) && !old.contains($0.id) } }
-    override func delivered(_ done: @escaping @Sendable ([Banner]) -> Void) { let list = shown.map { Banner(id: $0.id, thread: $0.thread, items: $0.items, date: $0.date) }; DispatchQueue.global().asyncAfter(deadline: .now() + 0.02) { done(list) } }
-    override func clear(_ threads: Set<String>) { let now = Now.date; all.removeAll { threads.contains($0.thread) && $0.date <= now } }
+    override func drop(_ ids: [String]) { run { let old = Set(self.shown.map(\.id)); self.all.removeAll { ids.contains($0.id) && !old.contains($0.id) } } }
+    override func dropAll() { run { self.all = self.shown } }
+    override func withdraw(_ id: String) { run { self.all.removeAll { $0.id == id } } }
+    override func delivered(_ done: @escaping @Sendable ([Banner]) -> Void) { run { let list = self.shown.map { Banner(id: $0.id, thread: $0.thread, items: $0.items, date: $0.date) }; self.say { done(list) } } }
+    override func clear(_ threads: Set<String>) { run { let now = Now.date; self.all.removeAll { threads.contains($0.thread) && $0.date <= now } } }
 }
 
 enum Demo {

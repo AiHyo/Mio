@@ -22,8 +22,8 @@ final class PanelController: NSObject, NSWindowDelegate {
     private var closing = false
     var openPane: (Pane?) -> Void = { _ in }
     var onOpen: () -> Void = {}
-    /// 收起来了。home 是收起前停在订阅首页
-    var onClose: (_ home: Bool) -> Void = { _ in }
+    /// 收起来了
+    var onClose: () -> Void = {}
 
     init(model: Model, status: StatusItem) { self.model = model; self.status = status }
 
@@ -62,12 +62,13 @@ final class PanelController: NSObject, NSWindowDelegate {
 
     func close() {
         guard let w = window, let stage, !closing else { return }
+        // 趁首页还露着就记下看到了哪些：正收起时才到点的，没人看见
+        if model.atHome { model.reminded() }
         closing = true; unwatch(); status.highlight(false); model.save()
         withAnimation(.easeOut(duration: Motion.calm ? 0.08 : 0.15)) { stage.shown = false }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { [weak self] in
             guard let self, window === w else { return }
-            let home = model.atHome
-            teardown(); onClose(home)
+            teardown(); onClose()
         }
     }
 

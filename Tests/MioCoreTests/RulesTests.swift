@@ -202,7 +202,7 @@ func sub(_ name: String, cycle: Cycle = .monthly, _ day: Day, leads: [Int] = [3,
         #expect(plan.due([s], now: at(today, 9, 30)).isEmpty)
         let due = plan.due([s], now: at(today, 10, 30))
         #expect(due.count == 1)
-        var done = s; plan.tell(&done, due[0])
+        var done = s; plan.tell(&done, due[0], now: at(today, 10, 30))
         #expect(done.snooze == nil && plan.due([done], now: at(today, 10, 31)).isEmpty)
         s.snooze = .init(due: Day(2026, 12, 25), until: at(today, 9))
         #expect(plan.upcoming([s], after: at(today, 8)).first?.items.count == 1)
@@ -213,7 +213,7 @@ func sub(_ name: String, cycle: Cycle = .monthly, _ day: Day, leads: [Int] = [3,
         var s = sub(Day(2026, 12, 25)); let other = sub("另一个", Day(2026, 12, 25))
         let first = plan.due([s, other], now: at(today, 9))
         #expect(first.count == 2)
-        plan.tell(&s, first.first { $0.subscription == s.id }!)
+        plan.tell(&s, first.first { $0.subscription == s.id }!, now: at(today, 9))
         // 只送到一条，另一条还在
         #expect(plan.due([s, other], now: at(today, 9, 1)).map(\.subscription) == [other.id])
         // 从上海飞到纽约，当地又到了同一天的九点
@@ -224,6 +224,19 @@ func sub(_ name: String, cycle: Cycle = .monthly, _ day: Day, leads: [Int] = [3,
         // 三天前提醒过，前一天还要再提醒
         s.told = .init(due: Day(2026, 12, 25), on: Day(2026, 12, 22))
         #expect(plan.due([s], now: at(today, 8, 59)).isEmpty && plan.due([s], now: at(today, 9)).count == 1)
+    }
+
+    @Test func 等送到的工夫改了设置或日期_也不会记错() {
+        var s = sub(Day(2026, 12, 25)); let r = plan.due([s], now: at(today, 9))[0]
+        // 正弹着，提醒时间改成了十点；或者从上海飞到了纽约
+        for later in [ReminderPlan(remindAt: 600, zone: shanghai), ReminderPlan(zone: newYork)] {
+            var one = s; later.tell(&one, r, now: at(today, 9))
+            #expect(one.told == .init(due: Day(2026, 12, 25), on: today) && later.due([one], now: at(today, 23, 0, newYork)).isEmpty)
+        }
+        // 扣款日改到了后天，新日期的提醒已经看过；旧的那条才送到，不能把它冲掉
+        s.anchor = Day(2026, 12, 26); s.told = .init(due: Day(2026, 12, 26), on: Day(2026, 12, 23)); let before = s
+        plan.tell(&s, r, now: at(today, 9))
+        #expect(s == before)
     }
 
     @Test func 系统替我们弹过的不再弹_新的提醒日照常() {

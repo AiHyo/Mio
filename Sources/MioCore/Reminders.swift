@@ -30,8 +30,10 @@ public struct Reminder: Hashable, Sendable {
     public let subscription: UUID
     public let charge: Charge
     public let date: Date
+    /// 提醒到哪一天了。算出来时就定下，等它送到的工夫改了提醒时间、换了时区，也不会记错
+    public let reached: Day?
 
-    public init(subscription: UUID, charge: Charge, date: Date) { self.subscription = subscription; self.charge = charge; self.date = date }
+    public init(subscription: UUID, charge: Charge, date: Date, reached: Day? = nil) { self.subscription = subscription; self.charge = charge; self.date = date; self.reached = reached }
 }
 
 /// 系统通知已经弹过的一条：哪个订阅、哪一期、什么时候弹的
@@ -66,12 +68,16 @@ public struct ReminderPlan: Sendable {
         return regular.filter { $0 > snooze.until } + [snooze.until]
     }
 
+    private func reminder(_ s: Subscription, _ charge: Charge, _ date: Date) -> Reminder {
+        Reminder(subscription: s.id, charge: charge, date: date, reached: s.leads.map { charge.day - $0 }.filter { morning($0) <= date }.max())
+    }
+
     /// 现在该弹出的提醒，每个订阅最多一条。已经过了扣款日的不补。
     public func due(_ all: [Subscription], now: Date) -> [Reminder] {
         let today = Day(now, in: zone)
         return all.compactMap { s in
             let charge = s.next(from: today)
-            return moments(s, charge).filter { $0 <= now }.max().map { Reminder(subscription: s.id, charge: charge, date: $0) }
+            return moments(s, charge).filter { $0 <= now }.max().map { reminder(s, charge, $0) }
         }.sorted { ($0.charge.day, $0.date) < ($1.charge.day, $1.date) }
     }
 
@@ -80,10 +86,10 @@ public struct ReminderPlan: Sendable {
         due.filter { r in shown.contains { $0.id == r.subscription && $0.due == r.charge.day && $0.at >= r.date } }
     }
 
-    /// 送到了：记下这一期提醒到哪一天，到点的“稍后”也用掉了
-    public func tell(_ s: inout Subscription, _ r: Reminder) {
-        let reached = s.leads.map { r.charge.day - $0 }.filter { morning($0) <= r.date }.max()
-        if let reached, s.told.map({ $0.due != r.charge.day || $0.on < reached }) ?? true { s.told = .init(due: r.charge.day, on: reached) }
+    /// 送到了：记下这一期提醒到哪一天，到点的“稍后”也用掉了。日期已经改过的，旧提醒不算数
+    public func tell(_ s: inout Subscription, _ r: Reminder, now: Date) {
+        guard s.next(from: Day(now, in: zone)).day == r.charge.day else { return }
+        if let reached = r.reached, s.told.map({ $0.due != r.charge.day || $0.on < reached }) ?? true { s.told = .init(due: r.charge.day, on: reached) }
         if let z = s.snooze, z.due == r.charge.day, z.until <= r.date { s.snooze = nil }
     }
 
@@ -94,7 +100,7 @@ public struct ReminderPlan: Sendable {
         for s in all where s.ended == nil {
             var charge = s.next(from: today)
             while charge.day - max(0, s.longestLead) <= end {
-                for date in Set(moments(s, charge)) where date > now { groups[date, default: []].append(Reminder(subscription: s.id, charge: charge, date: date)) }
+                for date in Set(moments(s, charge)) where date > now { groups[date, default: []].append(reminder(s, charge, date)) }
                 charge = s.charge(charge.index + 1)
             }
         }

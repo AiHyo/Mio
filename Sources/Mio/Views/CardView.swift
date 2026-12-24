@@ -12,13 +12,21 @@ enum CardMetrics { static let width: CGFloat = 384, room: CGFloat = 260, corner:
     let icon: CGFloat
     @ObservationIgnored var hover = false { didSet { if oldValue, !hover { onLeave() } } }
     @ObservationIgnored var onLeave: () -> Void = {}
+    /// 展开了，内容看得见了
+    @ObservationIgnored var onOpen: () -> Void = {}
 
     init(note: Note, icon: CGFloat) { self.note = note; self.icon = icon }
 
     func drop() {
-        if Motion.calm { withAnimation(.easeOut(duration: 0.15)) { phase = .open }; return }
+        // 还没掉下来就被收走了
+        guard phase == .hidden else { return }
+        if Motion.calm { withAnimation(.easeOut(duration: 0.15)) { phase = .open }; onOpen(); return }
         withAnimation(.timingCurve(0.3, 0.7, 0.4, 1, duration: 0.13)) { phase = .bead }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.11) { [weak self] in withAnimation(Motion.base.swiftUI) { if self?.phase == .bead { self?.phase = .open } } }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.11) { [weak self] in
+            guard let self, phase == .bead else { return }
+            withAnimation(Motion.base.swiftUI) { self.phase = .open }
+            onOpen()
+        }
     }
 
     func leave() {

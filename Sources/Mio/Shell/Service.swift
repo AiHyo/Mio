@@ -20,23 +20,19 @@ final class Service {
         guard let s = model.active.first else { return false }
         var note = Note(charges: [Reminder(subscription: s.id, charge: s.next(from: model.today), date: Now.date)], model: model, on: model.today)
         note.demo = true
-        Task { await send(note) }
+        send(note)
         return true
     }
 
     func tryLetter() {
         var note = Note(letters: [model.mail.letters.first ?? Letter(id: 0, thread: 0, from: "Mio", address: "", subject: T("新邮件会这样提醒你"), snippet: T("点一下就能打开它"), date: Now.date, unread: true)], details: model.settings.mailDetails)
         note.demo = true
-        Task { await send(note) }
+        send(note)
     }
 
-    /// 新邮件。要不要送，由 App 决定。返回假表示没送出去。
-    func deliver(_ letters: [Letter]) async -> Bool { await send(Note(letters: letters, details: model.settings.mailDetails)) }
-
     /// 按用户选的方式送出去。系统没收下的由猫来送
-    @discardableResult private func send(_ note: Note) async -> Bool {
-        if model.settings.noteStyle == .system, await system.post(now: note) { return true }
-        return cards.show(note)
+    private func send(_ note: Note) {
+        Task { if model.settings.noteStyle == .system, await system.post(now: note) { return }; _ = cards.show(note) }
     }
 
     // MARK: 登录时打开

@@ -14,40 +14,50 @@ final class CardController: NSObject {
     private var watcher: Any?
     private(set) var showing: Note?
     var onOpen: (_ mail: Bool) -> Void = { _ in }
-    /// 扣款卡片真的亮出来了。只是排着队的不算
+    /// 扣款卡片展开了，看得见了。正要弹的、排着队的都不算
     var onShown: ([Reminder]) -> Void = { _ in }
+    /// 刚才扣款的没轮到，现在空出来了
+    var onFree: () -> Void = {}
+    private var owed = false
 
     init(model: Model, status: StatusItem) { self.model = model; self.status = status }
 
     /// 返回假表示没有屏幕可放，没送出去。同类的并进正在显示的那张；扣款要紧，正显示的邮件先让开。
     func show(_ note: Note) -> Bool {
         guard status.screen != nil else { return false }
-        guard let now = showing, let stage else { return present(note) }
+        let charge = !note.isMail && !note.demo
+        guard let now = showing, let stage else { if charge { return present(note) }; queue(note); next(); return true }
         let up = stage.phase != .shrink && stage.phase != .gone
         if up, now.demo || (!note.demo && now.isMail == note.isMail) {
             let new = now.demo ? note : merge(now, note)
-            showing = new; Motion.run { stage.note = new }; countdown(); tell(note)
+            showing = new; Motion.run { stage.note = new }; countdown(); if stage.phase == .open { tell() }
             return true
         }
-        queue(note)
-        if up, now.isMail, !note.isMail, !note.demo { queue(now); close() }
+        // 扣款的不排队，轮到时再算该弹什么：等的工夫可能已经处理了
+        guard charge else { queue(note); return true }
+        owed = true
+        if up, now.isMail { queue(now); close() }
         return true
     }
 
-    private func tell(_ note: Note) { if !note.demo, !note.isMail { onShown(note.charges) } }
+    private func tell() { if let note = showing, !note.demo, !note.isMail { onShown(note.charges) } }
 
     private func merge(_ old: Note, _ new: Note) -> Note {
         if old.isMail { return Note(letters: new.letters + old.letters.filter { m in !new.letters.contains { $0.id == m.id } }, details: model.settings.mailDetails) }
         return Note(charges: (new.charges + old.charges.filter { r in !new.charges.contains { $0.subscription == r.subscription } }).sorted { $0.charge.day < $1.charge.day }, model: model, on: model.today)
     }
 
-    /// 排队，同类的并成一张，扣款排在邮件前面
+    /// 排队，邮件并成一张
     private func queue(_ note: Note) {
-        if !note.demo, let i = line.firstIndex(where: { !$0.demo && $0.isMail == note.isMail }) { line[i] = merge(line[i], note) } else { line.insert(note, at: note.isMail || note.demo ? line.count : 0) }
+        if !note.demo, let i = line.firstIndex(where: { !$0.demo }) { line[i] = merge(line[i], note) } else { line.append(note) }
     }
 
-    /// 接着送排队的；刚接上屏幕时也来看一眼
-    func next() { if showing == nil, !line.isEmpty, status.screen != nil { _ = present(line.removeFirst()) } }
+    /// 扣款的先说，再说排队的；刚接上屏幕时也来看一眼
+    func next() {
+        guard showing == nil, status.screen != nil else { return }
+        if owed { owed = false; onFree() }
+        if showing == nil, !line.isEmpty { _ = present(line.removeFirst()) }
+    }
 
     private func present(_ note: Note) -> Bool {
         guard let screen = status.screen else { return false }
@@ -62,12 +72,13 @@ final class CardController: NSObject {
         host.sizingOptions = []; p.contentView = host
         window = p; self.stage = stage; showing = note
         stage.onLeave = { [weak self] in if self?.timer == nil { self?.countdown(2) } }
+        stage.onOpen = { [weak self] in self?.tell() }
         if Shelf.quiet { p.level = Shelf.behind }
         p.orderFrontRegardless()
         status.bump()
         DispatchQueue.main.async { stage.drop() }
         NSAccessibility.post(element: p, notification: .announcementRequested, userInfo: [.announcement: ([note.title] + note.lines).joined(separator: T("，")), .priority: NSAccessibilityPriorityLevel.high.rawValue])
-        countdown(); tell(note)
+        countdown()
         return true
     }
 
@@ -111,7 +122,7 @@ final class CardController: NSObject {
             guard let self, window === p else { return }
             p.orderOut(nil); p.contentView = nil; p.close(); window = nil; self.stage = nil; showing = nil
             status.bump()
-            if line.isEmpty { Memory.trim() } else { DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.next() } }
+            if line.isEmpty, !owed { Memory.trim() } else { DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.next() } }
         }
     }
 }
