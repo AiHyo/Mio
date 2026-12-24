@@ -14,7 +14,7 @@ final class App: NSObject, NSApplicationDelegate {
     private var alarm: Alarm!
     private var service: Service!
     private var window: WindowController!
-    private let hotkey = Hotkey()
+    private let hotkey = Hotkey(id: 1), scanKey = Hotkey(id: 2)
     private var ready = false
     /// 已经生效的设置，和它比才知道哪几项变了
     private var applied = Settings()
@@ -36,12 +36,17 @@ final class App: NSObject, NSApplicationDelegate {
         alarm = Alarm(model: model, cards: cards, system: system)
         alarm.sight = { [weak self] in guard let self, panel.isOpen else { return .closed }; return model.atHome ? .home : .away }
         system.onChange = { [weak self] in guard let self else { return }; Motion.run { self.model.notes = self.system.access }; alarm.replan() }
-        service = Service(model: model, cards: cards, system: system, hotkey: hotkey)
+        service = Service(model: model, cards: cards, system: system, hotkey: hotkey, scanKey: scanKey)
         window = WindowController(model: model, service: service)
         model.openNotes = { [weak self] in self?.service.openNotes() }
         model.openLogin = { [weak self] in self?.service.setLogin(true) ?? nil }
         panel.openPane = { [weak self] in self?.openWindow($0) }
         hotkey.onPress = { [weak self] in self?.panel.toggle() }
+        scanKey.onPress = { [weak self] in self?.scanWindow() }
+        model.pickWindow = { [weak self] nav in self?.scan(for: nav) }
+        // 选好了窗口，就把面板亮出来，让人看到正在认
+        model.scanner.onShot = { [weak self] in self?.showReading($0) }
+        model.scanner.onDone = { [weak self] in self?.scanned($0, $1) }
         MainMenu.install()
         cards.onOpen = { [weak self] in self?.openPanel(mail: $0) }
         system.onOpen = { [weak self] in self?.openPanel(mail: $0) }
@@ -81,7 +86,7 @@ final class App: NSObject, NSApplicationDelegate {
         return .terminateLater
     }
 
-    func applicationWillTerminate(_ notification: Notification) { model?.save(); model?.mail.save() }
+    func applicationWillTerminate(_ notification: Notification) { model?.scanner.cancel(); model?.save(); model?.mail.save() }
 
     /// 已经有一份 Mio 开着（比如旧版本），让它先存好退出，免得两份抢同一个数据文件。同时打开的，后开的留下。
     /// 返回假表示旧的没退出，这一份就不开了
@@ -179,12 +184,31 @@ final class App: NSObject, NSApplicationDelegate {
         }
     }
 
+    // MARK: 看账单
+
+    /// 请系统打开选窗口界面。面板先让开，免得挡着要选的窗口
+    private func scan(for nav: Nav) { panel.close(); model.scanner.pick(today: model.today, for: nav) }
+
+    /// 从管理窗口里开始的，结果也回到管理窗口
+    private func showReading(_ nav: Nav) {
+        if nav === model.window { if window.isOpen { NSApp.activate() }; return }
+        panel.open { [nav = model.panel] in if nav.pages.last != .add { nav.rest(); nav.pages = [.add] } }
+    }
+
+    /// 看完了。还停在添加页的就填上，退回去了就是不要了；人已经走开的，留到下次点开
+    private func scanned(_ bills: [Bill]?, _ nav: Nav) {
+        guard nav === model.window ? window.isOpen : panel.isOpen else { model.land(bills); status.bump(); return }
+        if nav.pages.last == .add { model.deliver(bills, to: nav) }
+    }
+
     /// 让变了的设置生效。在窗口里改、导入备份，走的都是这里。
     private func apply() {
         let new = model.settings, old = applied
         applied = new
         NSApp.appearance = new.theme.appearance
-        if !hotkey.use(new.hotkey) { model.window.say(T("这个快捷键被别的应用占用了")) }
+        let taken = !hotkey.use(new.hotkey), works = scanKey.use(new.scanKey.isEmpty ? nil : new.scanKey)
+        model.scanner.shortcut = works && !new.scanKey.isEmpty ? Hotkey.title(new.scanKey) : ""
+        if taken || !works { model.window.say(T("这个快捷键被别的应用占用了")) }
         if new.primaryOnly != old.primaryOnly { model.mail.show(primaryOnly: new.primaryOnly) }
     }
 
@@ -193,11 +217,13 @@ final class App: NSObject, NSApplicationDelegate {
     private func menu() -> NSMenu {
         let m = NSMenu()
         func add(_ title: String, _ key: String = "", _ action: Selector) { let i = NSMenuItem(title: title, action: action, keyEquivalent: key); i.target = self; m.addItem(i) }
-        add(T("添加订阅"), "", #selector(addSubscription)); add(T("设置…"), ",", #selector(openSettings)); m.addItem(.separator()); add(T("退出 Mio"), "q", #selector(quit))
+        add(T("添加订阅"), "", #selector(addSubscription)); add(T("选账单窗口，自动填"), "", #selector(scanWindow)); add(T("设置…"), ",", #selector(openSettings)); m.addItem(.separator()); add(T("退出 Mio"), "q", #selector(quit))
         return m
     }
 
     @objc private func addSubscription() { panel.open { [nav = model.panel] in if nav.pages.last != .add, nav.pages.last != .new { nav.add() } } }
+    /// 管理窗口正开在添加页，就填到那里；不然都用面板
+    @objc private func scanWindow() { scan(for: window.isOpen && model.window.pages.last == .add ? model.window : model.panel) }
     @objc private func openSettings() { openWindow(.remind) }
     @objc private func quit() { NSApp.terminate(nil) }
 }

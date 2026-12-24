@@ -41,6 +41,7 @@ struct ManageView: View {
         switch page {
         case .add: AddPage()
         case .new: NewPage()
+        case .found: FoundPage()
         case .edit(let id): EditPage(id: id, leave: { if let s = model.sub(id) { flights.home(s, model.brand(s)) }; model.window.pop() })
         }
     }
@@ -391,13 +392,18 @@ private struct GeneralPane: View {
                 Line(T("菜单栏显示")) { Segments(options: [(false, T("只有猫")), (true, T("猫和数量"))], value: s.showCount) { v in model.set { $0.showCount = v } } }
             }
             Title(T("快捷键"))
-            Rows { Line(T("打开面板")) { KeyRecorder(text: s.hotkey) { v in if service.setHotkey(v) { model.set { $0.hotkey = v } } else { nav.say(T("这个快捷键被别的应用占用了")) } } } }
+            Rows {
+                Line(T("打开面板")) { KeyRecorder(text: s.hotkey) { v in if service.setHotkey(v) { model.set { $0.hotkey = v } } else { taken() } } }
+                Line(T("选账单窗口，自动填"), note: T("按一下，再点账单所在的窗口")) { KeyRecorder(text: s.scanKey.isEmpty ? nil : s.scanKey) { v in if service.setScanKey(v) { model.set { $0.scanKey = v ?? "" } } else { taken() } } }
+            }
             Title(T("数据"))
             Rows { Line(T("备份订阅"), note: T("不包含邮箱密码")) { Button(T("导出")) { service.export(nav) }.buttonStyle(Pill()); Button(T("导入")) { service.restore(nav) }.buttonStyle(Pill()) } }
             Text(T("Mio %@，现在占用内存 %d MB", service.version, Int(memory.rounded()))).note12().monospacedDigit().padding(.horizontal, 14).padding(.top, 4)
         }
         .onAppear { memory = Memory.footprint }
     }
+
+    private func taken() { nav.say(T("这个快捷键被别的应用占用了")) }
 }
 
 /// 按一下，再按想要的组合键。Esc 取消，删除键清掉。

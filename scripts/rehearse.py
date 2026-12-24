@@ -26,11 +26,12 @@ def told(due, on): return {'told': {'due': due, 'on': on}}
 class Mio:
     """启动一份 Mio，now 是假装的当前时间"""
 
-    def __init__(self, subs=(), now=None, settings=None, home=None, zone='Asia/Shanghai', gmail=None, wait=0.5, mode='quiet', notes=False, locked=False):
+    def __init__(self, subs=(), now=None, settings=None, home=None, zone='Asia/Shanghai', gmail=None, wait=0.5, mode='quiet', notes=False, locked=False, reader=None):
         self.home = home or tempfile.mkdtemp(prefix='mio-')
         if home is None:
             Path(self.home, 'mio.json').write_text(json.dumps({'subscriptions': list(subs), 'settings': {'theme': 'light', **(settings or {})}}))
-        env = {**os.environ, 'MIO_HOME': self.home, 'MIO_REHEARSE': mode, 'TZ': zone, **({'MIO_NOW': now} if now else {}), **({'MIO_MAIL': str(gmail.port), 'MIO_PASS': gmail.password} if gmail else {}), **({'MIO_LOCKED': '1'} if locked else {}), **({'MIO_NOTES': '1' if notes == 'slow' else '0.02'} if notes else {})}
+        if reader is not None: Path(self.home, 'reader.json').write_text(json.dumps(reader))
+        env = {**os.environ, **({'MIO_READER': str(ROOT / 'scripts/reader.py')} if reader is not None else {}), 'MIO_HOME': self.home, 'MIO_REHEARSE': mode, 'TZ': zone, **({'MIO_NOW': now} if now else {}), **({'MIO_MAIL': str(gmail.port), 'MIO_PASS': gmail.password} if gmail else {}), **({'MIO_LOCKED': '1'} if locked else {}), **({'MIO_NOTES': '1' if notes == 'slow' else '0.02'} if notes else {})}
         self.p = subprocess.Popen([APP], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
         time.sleep(wait)
 
@@ -313,6 +314,105 @@ def 点通知进来不被草稿挡住():
 def 编辑是随改随存_再打开回到首页():
     m = Mio([sub('Claude', '2027-01-20')], now='2026-12-29T14:00:00'); m.do('open', 0.7, 'edit Claude', 0.5); m.fill('金额', '25'); m.do('close', 0.6)
     same(m.saved()['subscriptions'][0]['amount'], '25'); m.do('open', 0.7); same(m.state()['停在'], []); m.quit()
+
+# ---- 看账单 ----
+
+def bill(name='Claude', amount=20, cycle=(1, 'month'), day='2027-01-09', **more):
+    b = {'name': name, 'currency': 'USD', 'trial': False, 'stopped': False, 'amounts': [], 'days': [], **more}
+    if amount: b['amount'] = amount
+    if cycle: b['cycle'] = {'count': cycle[0], 'unit': cycle[1]}
+    if day: b['day'] = day
+    return b
+
+def called(m): return Path(m.home, 'reader.log').read_text().split()
+def at(*pages): return lambda s: s['停在'] == list(pages) and not s['在看']
+
+@scene
+def 粘贴账单就填好_点添加才保存():
+    m = Mio(now=NOW, reader=[[bill(brand='claude', amount=17.99, cycle=(3, 'month'))]]); m.do('open', 0.7, 'copy image', 'paste'); s = m.state(); same(s['停在'], ['add'], '在列表里按 ⌘V 就行'); same(s['在看'], True); assert '正在看账单' in m.text()
+    m.until('填好', at('add', 'new')); same(m.state()['草稿'], 'Claude 17.99 '); assert '按截图填好了' in m.text(); same(m.saved()['subscriptions'], [], '还没保存')
+    m.press('添加'); m.do(0.6); s = one(m, 'Claude'); same((s['amount'], s['currency'], s['cycle'], s['anchor'], s['icon'], s.get('trial', False)), ('17.99', 'USD', {'count': 3, 'unit': 'month'}, '2027-01-09', 'claude', False)); same(called(m), ['2026-12-24']); m.quit()
+
+@scene
+def 截图里拿不准的_要点一下才能添加():
+    m = Mio(now=NOW, reader=[[bill('甲', cycle=None, day=None, days=['2027-01-08', '2027-08-01'])]]); m.do('open add', 0.7, 'copy image', 'paste'); m.until('填好', at('add', 'new')); time.sleep(0.5)
+    t = m.text(); assert '还差扣款周期、扣款日' in t and '分不清是哪天' in t, t
+    try: m.press('添加'); raise SystemError('没填完也能添加')
+    except AssertionError: pass
+    m.press('8月1日', '年', '添加'); m.do(0.6); s = one(m, '甲'); same((s['cycle'], s['anchor']), ({'count': 1, 'unit': 'year'}, '2027-08-01')); m.quit()
+
+@scene
+def 只写了符号的_要选是哪种货币():
+    m = Mio(now=NOW, settings={'language': 'zh-Hans'}, reader=[[bill('甲', amount=10.99, currency=None)]]); m.do('open add', 0.7, 'copy image', 'paste'); m.until('填好', at('add', 'new')); time.sleep(0.5); t = m.text(); assert '还差货币' in t and '16 天后扣款' in t, t
+    try: m.press('添加'); raise SystemError('没选货币也能添加')
+    except AssertionError: pass
+    m.quit()
+
+@scene
+def 一张截图里好几个_一个个加():
+    m = Mio(now=NOW, reader=[[bill('甲'), bill('乙', day='2027-02-03'), bill('丙')]]); m.do('open add', 0.7, 'copy image', 'paste'); m.until('列出来', at('add', 'found')); time.sleep(0.5); assert '找到 3 个订阅' in m.text()
+    m.press('甲', '添加'); same(m.state()['认到'], ['甲，加了', '乙', '丙'], '加完一个回到单子'); same(m.state()['停在'], ['add', 'found'])
+    m.press('撤销'); same(m.state()['认到'], ['甲', '乙', '丙'], '撤销后又能加'); same(m.saved()['subscriptions'], [])
+    m.press('乙', '添加'); m.do('close', 0.6, 'open', 0.7); same(m.state()['认到'], ['甲', '乙，加了', '丙'], '收起再打开，单子还在')
+    m.press('甲', '添加', '丙', '添加'); m.do(0.4); same(m.state()['停在'], [], '全加完回到列表'); same([s['name'] for s in m.saved()['subscriptions']], ['乙', '甲', '丙']); m.quit()
+
+@scene
+def 不再扣款的先问_看不出来的说清楚():
+    m = Mio(now=NOW, reader=[[bill('甲', day=None, stopped=True)], [], {'code': 3}, [bill('甲', day=None, stopped=True)]]); m.do('open add', 0.7, 'copy image', 'paste'); s = m.until('先问', lambda s: s['问']); same(s['问'], '这个订阅不会再扣款了'); time.sleep(0.4); m.press('不用记了'); same(m.state()['停在'], ['add'])
+    m.do('paste'); m.until('没看出来', lambda s: s['提示'].startswith('没看出订阅信息')); same(m.state()['停在'], ['add'])
+    m.do('paste'); m.until('没看成', lambda s: s['提示'].startswith('这张图没看成'))
+    m.do('paste'); m.until('先问', lambda s: s['问']); time.sleep(0.4); m.press('还是要记'); same(m.state()['停在'], ['add', 'new']); m.quit()
+
+@scene
+def 小进程不回话就换一个再来():
+    # 等待时间按十分之一算：平常 8 秒，最后一次 150 秒
+    m = Mio(now=NOW, reader=[[bill('甲')], {'hang': True}, {'hang': True}, [bill('乙')], {'code': 9}, {'after': 1.8, 'bills': [bill('丙')]}]); m.do('open add', 0.7, 'copy image', 'paste'); m.until('第一次', at('add', 'new')); same(m.state()['草稿'], '甲 20 '); m.press('返回')
+    m.do('paste'); m.until('第三个回话了', at('add', 'new')); same(m.state()['草稿'], '乙 20 '); same(len(called(m)), 4); same(m.state()['头一次'], False); m.press('返回')
+    # 出过一次错，下一次就当没准备过：等久一点，并且说明
+    m.do('paste'); m.until('没看成', lambda s: s['提示']); m.do('paste', 1.6); same(m.state()['头一次'], True); assert '第一次用要准备半分钟左右' in m.text(); m.until('还是填好了', at('add', 'new')); same(m.state()['草稿'], '丙 20 '); m.quit()
+
+@scene
+def 看到一半走开_回来接着填():
+    slow = {'after': 0.7, 'bills': [bill('甲')]}
+    m = Mio(now=NOW, reader=[{'after': 1.6, 'bills': [bill('甲')]}, slow, {'after': 0.7, 'bills': []}]); m.do('open add', 0.7, 'copy image', 'paste', 0.3, 'close', 0.6, 'open', 0.5); s = m.state(); same((s['停在'], s['在看']), (['add'], True), '还没看完就回来'); m.until('填好', at('add', 'new')); m.press('返回', '返回')
+    m.do('open add', 'paste', 0.3, 'close'); m.until('看完了', lambda s: not s['在看']); same(m.state()['面板'], False, '不会自己弹出来'); m.do('open', 0.7); s = m.state(); same((s['停在'], s['草稿']), (['add', 'new'], '甲 20 '), '看完了才回来'); m.press('返回', '返回')
+    m.do('open add', 'paste', 0.3, 'close'); m.until('看完了', lambda s: not s['在看']); m.do('open', 0.5); same(m.state()['提示'][:7], '没看出订阅信息', '没看出来的，回来也说一声'); m.quit()
+
+@scene
+def 看账单时取消或退回去_就不要了():
+    slow = {'after': 1, 'bills': [bill('甲')]}
+    m = Mio(now=NOW, reader=[slow]); m.do('open add', 0.7, 'copy image', 'paste', 0.4); m.press('取消'); same(m.state()['在看'], False); m.do(1); same(m.state()['停在'], ['add'], '取消')
+    m.do('paste', 0.3); m.press('返回'); m.do(1.4); s = m.state(); same((s['停在'], s['草稿']), ([], ''), '退回去')
+    # 等着的时候自己挑了一个，不会被截图的结果顶掉
+    m.do('open add', 0.4, 'paste', 0.3, 'new 自己填的', 1.4); s = m.state(); same((s['停在'], s['草稿']), (['add', 'new'], '自己填的 0 ')); m.quit()
+
+@scene
+def 手填到一半又去截图_两份都在():
+    m = Mio(now=NOW, reader=[{}, [bill('截图的')]]); m.do('open', 0.7, 'new 手填的', 0.4, 'scan'); same(m.state()['面板'], False, '给要选的窗口让开'); m.until('选好就亮出来', lambda s: s['面板']); m.until('填好', at('add', 'new')); same(m.state()['草稿'], '截图的 20 '); same(called(m), ['pick', '2026-12-24'])
+    time.sleep(0.4); m.press('添加'); m.do(0.4, 'close', 0.6, 'open', 0.7); s = m.state(); same((s['停在'], s['草稿']), (['new'], '手填的 0 ')); m.quit()
+
+@scene
+def 选窗口时点了取消_什么都不发生():
+    m = Mio(now=NOW, reader=[{'code': 5}, {'code': 6}]); m.do('scan', 1); s = m.state(); same((s['面板'], s['在看'], s['停在']), (False, False, [])); m.do('open', 0.6); same(m.state()['提示'], ''); m.do('close', 0.6)
+    m.do('scan', 1, 'open', 0.5); same(m.state()['提示'], '这张图没看成，再试一次', '出了错要说'); m.quit()
+
+@scene
+def 在管理窗口里也能看账单():
+    m = Mio(now=NOW, reader=[[bill('甲')], {}, [bill('乙')]]); m.do('window subs', 1, 'copy image', 'paste window', 1.4); m.press('添加'); m.do(0.4); same([s['name'] for s in m.saved()['subscriptions']], ['甲'])
+    m.press('添加', '选账单窗口'); m.do(1.6); assert '按截图填好了' in m.text(); same(m.state()['面板'], False, '结果回到窗口里'); m.press('添加'); m.do(0.4); same([s['name'] for s in m.saved()['subscriptions']], ['甲', '乙']); m.quit()
+
+@scene
+def 复制的是什么_分得清():
+    m = Mio(now=NOW, reader=[[]]); png = str(ROOT / 'Resources/Mio.png'); Path(m.home, '截图.png').write_bytes(b'x'); m.do('open add', 0.7)
+    assert '没当成图' not in m.do('copy image', 'paste'); assert '没当成图' not in m.do(f'copy file {m.home}/截图.png', 'paste'), '访达里复制的图片'
+    assert '没当成图' in m.do('copy cells', 'paste'), '表格里复制的几格还是文字'; assert '没当成图' in m.do('copy text', 'paste')
+    m.until('都看完了', lambda s: not s['在看']); time.sleep(0.5); m.press('粘贴账单截图'); same(m.state()['提示'], '剪贴板里没有图。先按 ⌃⇧⌘4 截下账单，再来粘贴'); m.quit()
+
+@scene
+def 真的认一张图():
+    """用真的小进程。刚编译完第一次认，系统要准备半分钟左右"""
+    m = Mio(now='2026-12-24T14:00:00'); m.do('open add', 0.7, f'copy image {ROOT}/scripts/sample.png', 'paste'); s = m.until('认出来', lambda s: not s['在看'], 160); same((s['停在'], s['草稿']), (['add', 'new'], 'Spotify 11.99 ')); m.do(0.4); m.press('添加'); m.do(0.5)
+    s = one(m, 'Spotify'); same((s['amount'], s['currency'], s['cycle'], s['anchor'], s['icon']), ('11.99', 'GBP', {'count': 1, 'unit': 'month'}, '2027-01-21', 'spotify')); m.quit()
 
 # ---- 许可 ----
 

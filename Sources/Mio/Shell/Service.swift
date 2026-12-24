@@ -5,9 +5,9 @@ import UniformTypeIdentifiers
 
 /// 设置页要用的系统功能：通知、登录启动、快捷键、备份
 final class Service {
-    private let model: Model, cards: CardController, system: SystemNotes, hotkey: Hotkey
+    private let model: Model, cards: CardController, system: SystemNotes, hotkey: Hotkey, scanKey: Hotkey
 
-    init(model: Model, cards: CardController, system: SystemNotes, hotkey: Hotkey) { self.model = model; self.cards = cards; self.system = system; self.hotkey = hotkey }
+    init(model: Model, cards: CardController, system: SystemNotes, hotkey: Hotkey, scanKey: Hotkey) { self.model = model; self.cards = cards; self.system = system; self.hotkey = hotkey; self.scanKey = scanKey }
 
     // MARK: 通知
 
@@ -55,6 +55,7 @@ final class Service {
     }
 
     func setHotkey(_ text: String?) -> Bool { hotkey.use(text) }
+    func setScanKey(_ text: String?) -> Bool { scanKey.use(text) }
 
     var version: String { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "" }
 

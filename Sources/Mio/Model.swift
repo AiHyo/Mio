@@ -9,7 +9,7 @@ enum Access: String { case allowed, denied, unasked }
 /// 面板或窗口里的一叠页面，加上提示和确认框
 @Observable final class Nav {
     enum Page: Hashable {
-        case add, new, edit(UUID)
+        case add, new, found, edit(UUID)
     }
     struct Toast: Identifiable { let id = UUID(); let text: String; let undo: (() -> Void)? }
     struct Ask: Identifiable {
@@ -17,39 +17,42 @@ enum Access: String { case allowed, denied, unasked }
         let id = UUID(); let title: String; let text: String; var cat = true; let choices: [Choice]
     }
 
-    /// 正在新建、还没点“添加”的订阅
-    struct Draft { var sub: Subscription; var dated = false }
+    /// 正在新建、还没点“添加”的订阅。dated、cycled、priced 是日期、周期、货币定下来没有；bill 是从账单页上认出来的原样
+    struct Draft { var sub: Subscription; var dated = false, cycled = true, priced = true; var bill: Bill? }
+    /// 一张截图里认出来好几个订阅时，一个一个地加
+    struct Found: Identifiable { let id = UUID(); let bill: Bill; var added = false }
 
     var pages: [Page] = []
     var draft: Draft?
     /// 添加页里写的字
     var query = ""
+    var found: [Found] = []
     var toast: Toast?
     var ask: Ask?
     private var toastTimer: Timer?
-    /// 面板收起时还没填完的新订阅。草稿一直留着；只在搜索框里写了几个字的，留十分钟
-    @ObservationIgnored private var kept: (pages: [Page], draft: Draft?, query: String, until: Date)?
+    /// 面板收起时还没填完的新订阅，后放下的先拿起来。草稿一直留着；只在搜索框里写了几个字的，留十分钟
+    @ObservationIgnored private var kept: [(pages: [Page], draft: Draft?, query: String, found: [Found], until: Date)] = []
 
     func push(_ page: Page) { closeToast(); Motion.run { pages.append(page) } }
     /// 点加号：有没填完的就接着填
-    func add() { closeToast(); Motion.run { if kept?.draft == nil || !resume() { pages.append(.add) } } }
+    func add() { closeToast(); Motion.run { if !keeping || !resume() { pages.append(.add) } } }
+    private var keeping: Bool { kept.contains { $0.pages != [.add] } }
     /// 退回上一页。退到底就是不要了
     func pop() { Motion.run { _ = pages.popLast(); if pages.isEmpty { clear() } } }
-    func clear() { pages = []; draft = nil; query = "" }
+    func clear() { pages = []; draft = nil; query = ""; found = [] }
 
     /// 收起面板：点到外面、切去别的应用都会走到这里。编辑是随改随存的，不用留
     func rest() {
-        if pages.last == .new, let draft { kept = (pages, draft, query, .distantFuture) }
-        else if pages.last == .add, !query.allSatisfy(\.isWhitespace), kept?.draft == nil { kept = (pages, nil, query, Date() + 600) }
+        kept.removeAll { $0.pages == [.add] }
+        if (pages.last == .new && draft != nil) || pages.last == .found { kept.append((pages, draft, query, found, .distantFuture)) }
+        else if pages.last == .add, !query.allSatisfy(\.isWhitespace), !keeping { kept.append((pages, nil, query, [], Date() + 600)) }
         reset()
     }
 
     /// 接着填上次没填完的。没有就返回假
     @discardableResult func resume() -> Bool {
-        guard let k = kept else { return false }
-        kept = nil
-        guard Date() < k.until else { return false }
-        pages = k.pages; draft = k.draft; query = k.query
+        guard let k = kept.popLast(), Date() < k.until else { return false }
+        pages = k.pages; draft = k.draft; query = k.query; found = k.found
         return true
     }
 
@@ -97,6 +100,9 @@ enum Access: String { case allowed, denied, unasked }
     /// 去打开系统通知、登录时打开。返回给用户看的问题，没问题就是空
     @ObservationIgnored var openNotes: () -> Void = {}
     @ObservationIgnored var openLogin: () -> String? = { nil }
+    let scanner = Scanner()
+    /// 打开系统的选窗口界面，看选中的那个窗口
+    @ObservationIgnored var pickWindow: (Nav) -> Void = { _ in }
 
     init(store: Store, saved: Database, from: Store.Source) {
         self.store = store; db = saved; fresh = from == .fresh
@@ -224,6 +230,50 @@ enum Access: String { case allowed, denied, unasked }
         var s = Subscription(name: name, currency: line?.currency ?? usualCurrency, cycle: line?.cycle ?? .monthly, anchor: line?.day ?? today)
         s.icon = icon ?? line?.brand; s.amount = line?.amount ?? 0; s.monthDay = line?.monthDay; s.leads = settings.defaultLeads(for: s.cycle, trial: false)
         return Nav.Draft(sub: s, dated: line?.day != nil)
+    }
+
+    /// 不知道是哪种货币的，只写数
+    static func price(_ a: Decimal, _ code: String?) -> String { code.map { Money.text(a, $0) } ?? "\(a)" }
+
+    /// 从账单页上认出来的：认出来几项填几项，没把握的空着
+    func draft(from b: Bill) -> Nav.Draft {
+        var s = Subscription(name: b.name, amount: b.amount ?? 0, currency: b.currency ?? usualCurrency, cycle: b.cycle ?? .monthly, anchor: b.day ?? today)
+        s.icon = b.brand ?? brands.match(b.name)?.key; s.leads = settings.defaultLeads(for: s.cycle, trial: b.trial); s.trial = b.trial
+        return Nav.Draft(sub: s, dated: b.day != nil, cycled: b.cycle != nil, priced: b.currency != nil || (b.amount == nil && b.amounts.isEmpty), bill: b)
+    }
+
+    /// 在订阅列表或添加页按 ⌘V，剪贴板里是图：拿去看账单
+    func pasteImage(into nav: Nav) -> Bool {
+        guard nav.ask == nil, nav.pages.isEmpty ? nav === window || tab == .subs : nav.pages.last == .add, Clip.isImage else { return false }
+        paste(into: nav); return true
+    }
+
+    func paste(into nav: Nav) {
+        guard Clip.hasImage else { nav.say(T("剪贴板里没有图。先按 ⌃⇧⌘4 截下账单，再来粘贴")); return }
+        guard let image = Clip.image() else { nav.say(T("没拿到剪贴板里的图。系统问能不能粘贴时，点“允许”")); return }
+        if nav.pages.last != .add { nav.push(.add) }
+        scanner.read(image, today: today, for: nav)
+    }
+
+    /// 面板收着的时候看完的，等人回来
+    @ObservationIgnored private var landed: [Bill]??
+
+    func land(_ bills: [Bill]?) { landed = .some(bills) }
+
+    /// 打开面板：先接着看账单，再接着上次没填完的
+    func resume() {
+        if let bills = landed { landed = nil; panel.pages = [.add]; deliver(bills, to: panel) } else if scanner.reading, scanner.target === panel { panel.pages = [.add] } else { panel.resume() }
+    }
+
+    /// 截图看完了。什么都没保存，只是把“新建订阅”页填好
+    func deliver(_ bills: [Bill]?, to nav: Nav) {
+        nav.found = []
+        guard let bills else { nav.say(T("这张图没看成，再试一次")); return }
+        func fill(_ b: Bill) { nav.draft = draft(from: b); nav.push(.new) }
+        guard let first = bills.first else { nav.say(T("没看出订阅信息。截图里要有名称、金额或扣款日")); return }
+        if bills.count > 1 { nav.found = bills.map { Nav.Found(bill: $0) }; nav.push(.found); return }
+        guard first.stopped else { fill(first); return }
+        Motion.run { nav.ask = .init(title: T("这个订阅不会再扣款了"), text: T("页面上写着已经取消，或者关掉了自动续费。"), choices: [.init(title: T("还是要记")) { fill(first) }, .init(title: T("不用记了"), kind: .primary) {}]) }
     }
 
     func add(_ draft: Subscription) {

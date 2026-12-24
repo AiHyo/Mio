@@ -7,10 +7,18 @@ struct SubscriptionForm: View {
     @Environment(\.look) private var look
     let sub: Subscription
     var dated = true
+    /// 周期定下来了没有。截图里没写明的，一个都不选
+    var cycled = true
+    /// 货币定下来了没有。页面上只写了 $、¥，分不出是哪国的，要人选
+    var priced = true
+    /// 从截图里认出来的，有几个选项分不清时，列出来让人点
+    var bill: Bill?
     var isNew = false
     /// 第二个参数为真时表示正在打字，稍等一下再存
     let edit: ((inout Subscription) -> Void, Bool) -> Void
     let setDate: (Day) -> Void
+    var setCycled: () -> Void = {}
+    var setPriced: () -> Void = {}
     var submit: () -> Void = {}
 
     private enum Field { case name, amount, count, card, group }
@@ -39,14 +47,17 @@ struct SubscriptionForm: View {
 
             group {
                 row(T("金额")) {
-                    CurrencyMenu(code: sub.currency) { code in edit({ $0.currency = code }, false); amount = Money.plainText(sub.amount, code) }
+                    CurrencyMenu(code: sub.currency, known: priced) { code in setPriced(); edit({ $0.currency = code }, false); amount = Money.plainText(sub.amount, code) }
                     TextField("0.00", text: $amount).textFieldStyle(.plain).multilineTextAlignment(.trailing).monospacedDigit().focused($focus, equals: .amount)
                         .padding(.horizontal, 10).frame(width: 92, height: 29).inputBox(focused: focus == .amount, wrong: amountWrong).accessibilityLabel(T("金额")).onSubmit(done)
                 }
+                if let b = bill, !b.amounts.isEmpty {
+                    choose(b.amounts.count > 1 ? T("页面上有几个金额，是哪个？") : T("是这个吗？")) { ForEach(b.amounts, id: \.self) { o in let code = o.currency ?? sub.currency; Chip(title: Model.price(o.amount, o.currency), on: sub.amount == o.amount && sub.currency == code) { Motion.run { edit({ $0.amount = o.amount; $0.currency = code }, false); if o.currency != nil { setPriced() } }; amount = o.currency == nil ? typed(o.amount) : Money.plainText(o.amount, code) } } }
+                }
                 line
                 row(T("多久扣一次")) {
-                    Segments(options: [(0, T("月")), (1, T("季")), (2, T("半年")), (3, T("年")), (4, T("其他"))], value: custom ? 4 : Cycle.presets.firstIndex(of: sub.cycle) ?? 4, tight: Say.english) { i in
-                        custom = i == 4
+                    Segments(options: [(0, T("月")), (1, T("季")), (2, T("半年")), (3, T("年")), (4, T("其他"))], value: custom ? 4 : !cycled ? -1 : Cycle.presets.firstIndex(of: sub.cycle) ?? 4, tight: Say.english) { i in
+                        custom = i == 4; setCycled()
                         if i < 4 { setCycle(Cycle.presets[i]) } else { count = "\(sub.cycle.count)" }
                     }
                 }
@@ -63,6 +74,9 @@ struct SubscriptionForm: View {
                     Button { picking = true } label: { Text(dated ? Say.dateWithWeekday(next.day, from: model.today) : T("选择日期")).monospacedDigit().padding(.horizontal, 10).frame(height: 29).background(Ink.fill, in: .rect(cornerRadius: 9, style: .continuous)) }
                         .buttonStyle(Press(scale: 0.96))
                         .popover(isPresented: $picking, arrowEdge: .bottom) { MonthGrid(today: model.today, value: dated ? next.day : nil) { day in picking = false; setDate(day) } }
+                }
+                if let b = bill, !b.days.isEmpty {
+                    choose(b.days.count > 1 ? T("页面上分不清是哪天，点一个") : T("是这天吗？")) { ForEach(b.days, id: \.self) { d in Chip(title: Say.date(d, from: model.today), on: dated && next.day == d) { setDate(d) } } }
                 }
                 line
                 row(T("正在试用")) { Toggle("", isOn: Binding(get: { sub.trial }, set: { on in Motion.run { edit({ $0.setTrial(on, today: model.today, now: Now.date); $0.leads = model.settings.defaultLeads(for: $0.cycle, trial: on) }, false) } })).labelsHidden().toggleStyle(.switch).controlSize(.small).accessibilityLabel(T("正在试用")) }
@@ -96,7 +110,7 @@ struct SubscriptionForm: View {
         }
         .body13().foregroundStyle(Ink.text)
         .onAppear {
-            name = sub.name; amount = Money.plainText(sub.amount, sub.currency); payment = sub.card; count = "\(sub.cycle.count)"; custom = !Cycle.presets.contains(sub.cycle)
+            name = sub.name; amount = typed(sub.amount); payment = sub.card; count = "\(sub.cycle.count)"; custom = !Cycle.presets.contains(sub.cycle)
             if isNew { DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { focus = name.isEmpty ? .name : sub.amount == 0 ? .amount : nil } }
         }
         .onChange(of: name) { _, new in
@@ -110,17 +124,23 @@ struct SubscriptionForm: View {
         .onChange(of: payment) { _, new in if new != sub.card { edit({ $0.card = new }, true) } }
         .onChange(of: focus) { old, _ in
             // 离开输入框时把没填对的恢复成原来的值
-            if old == .amount, sub.amount > 0 { amount = Money.plainText(sub.amount, sub.currency) }
+            if old == .amount, sub.amount > 0 { amount = typed(sub.amount) }
             if old == .name, !isNew, name.trimmingCharacters(in: .whitespaces).isEmpty { name = sub.name }
             if old == .count { count = "\(sub.cycle.count)" }
             if old == .group { saveGroup() }
         }
     }
 
+    /// 还不知道是哪种货币时，小数照原样留着
+    private func typed(_ a: Decimal) -> String { priced ? Money.plainText(a, sub.currency) : a > 0 ? "\(a)" : "" }
     private var amountWrong: Bool { Money.parse(amount) == nil && !(isNew && amount.isEmpty) }
     private var groupNames: [String] { model.groups + (sub.group.isEmpty || model.groups.contains(sub.group) ? [] : [sub.group]) }
     private var what: String { next.trialEnd ? T("%@试用到期", Say.relative(next.day - model.today)) : T("%@扣款", Say.relative(next.day - model.today)) }
-    private var summary: String { sub.amount > 0 && dated ? T("%@，一年约 %@", what, Money.text(sub.perYear, sub.currency)) : isNew ? T("填好金额和日期就能添加") : what }
+    private var summary: String {
+        guard sub.amount > 0, cycled, priced else { return isNew && (bill == nil || !dated) ? T("填好金额和日期就能添加") : what }
+        let year = Money.text(sub.perYear, sub.currency)
+        return dated ? T("%@，一年约 %@", what, year) : T("一年约 %@", year)
+    }
 
     private var hint: String {
         guard dated else { return T("选好日期后，这里会显示哪天提醒你") }
@@ -140,11 +160,16 @@ struct SubscriptionForm: View {
     private func row(_ title: String, @ViewBuilder _ content: () -> some View) -> some View {
         HStack(spacing: 14) { Text(title).fixedSize(); Spacer(minLength: 0); HStack(spacing: 6, content: content) }.padding(.init(top: 7, leading: 14, bottom: 7, trailing: 12)).frame(minHeight: 43)
     }
+    /// 拿不准的，把页面上写的几个摆出来点
+    private func choose(_ title: String, @ViewBuilder _ chips: () -> some View) -> some View {
+        HStack(spacing: 8) { Text(title).note12(); Spacer(minLength: 0); HStack(spacing: 6, content: chips).monospacedDigit() }.padding(.init(top: 0, leading: 14, bottom: 9, trailing: 12))
+    }
     private var line: some View { Ink.line.frame(height: 1).padding(.leading, 14) }
 }
 
 struct CurrencyMenu: View {
     let code: String
+    var known = true
     let pick: (String) -> Void
 
     static func name(_ code: String) -> String { Locale(identifier: Words.lang.rawValue).localizedString(forCurrencyCode: code) ?? code }
@@ -154,9 +179,9 @@ struct CurrencyMenu: View {
             ForEach(Money.common, id: \.self, content: item)
             Menu(T("更多货币")) { ForEach(Money.others, id: \.self, content: item) }
         } label: {
-            HStack(spacing: 6) { Text(Self.name(code)); GlyphView(glyph: .down, size: 11, weight: 2) }.padding(.horizontal, 10).frame(height: 29).background(Ink.fill, in: .rect(cornerRadius: 9, style: .continuous)).contentShape(.rect)
+            HStack(spacing: 6) { Text(known ? Self.name(code) : T("选择货币")); GlyphView(glyph: .down, size: 11, weight: 2) }.padding(.horizontal, 10).frame(height: 29).background(Ink.fill, in: .rect(cornerRadius: 9, style: .continuous)).contentShape(.rect)
         }
-        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().accessibilityLabel(T("货币"))
+        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().accessibilityLabel(T("货币")).accessibilityValue(known ? Self.name(code) : T("选择货币"))
     }
 
     private func item(_ c: String) -> some View { Button("\(Self.name(c))  \(Money.symbol(c).trimmingCharacters(in: .whitespaces))") { pick(c) } }

@@ -3,10 +3,14 @@ import Carbon.HIToolbox
 
 /// 全局快捷键。用系统登记的方式，不需要“辅助功能”权限，平时也不占用什么。
 final class Hotkey {
+    /// 有几个快捷键时，靠编号分清按的是哪个
+    private let id: UInt32
     private var ref: EventHotKeyRef?
     private var handler: EventHandlerRef?
     private var current: String?
     var onPress: () -> Void = {}
+
+    init(id: UInt32) { self.id = id }
 
     /// 存成“修饰键-按键”。至少要有 ⌃⌥⌘ 之一，免得和打字冲突。
     static func encode(_ code: UInt16, _ flags: NSEvent.ModifierFlags) -> String? {
@@ -39,7 +43,7 @@ final class Hotkey {
         var new: EventHotKeyRef?
         if let text, let (mods, code) = Self.split(text) {
             install()
-            guard RegisterEventHotKey(code, mods, EventHotKeyID(signature: 0x4D49_4F21, id: 1), GetEventDispatcherTarget(), 0, &new) == noErr else { return false }
+            guard RegisterEventHotKey(code, mods, EventHotKeyID(signature: 0x4D49_4F21, id: id), GetEventDispatcherTarget(), 0, &new) == noErr else { return false }
         }
         if let ref { UnregisterEventHotKey(ref) }
         ref = new; current = text
@@ -49,8 +53,11 @@ final class Hotkey {
     private func install() {
         guard handler == nil else { return }
         var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
-        InstallEventHandler(GetEventDispatcherTarget(), { _, _, me in
+        InstallEventHandler(GetEventDispatcherTarget(), { _, event, me in
             let hotkey = Unmanaged<Hotkey>.fromOpaque(me!).takeUnretainedValue()
+            var key = EventHotKeyID()
+            GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil, MemoryLayout<EventHotKeyID>.size, nil, &key)
+            guard key.id == hotkey.id else { return OSStatus(eventNotHandledErr) }
             DispatchQueue.main.async { MainActor.assumeIsolated { hotkey.onPress() } }
             return noErr
         }, 1, &spec, Unmanaged.passUnretained(self).toOpaque(), &handler)

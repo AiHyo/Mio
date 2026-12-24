@@ -7,6 +7,7 @@ final class WindowController: NSObject, NSWindowDelegate {
     private let service: Service
     private var window: NSWindow?
     private let stage = ManageStage()
+    private var monitor: Any?
 
     init(model: Model, service: Service) { self.model = model; self.service = service }
 
@@ -27,6 +28,14 @@ final class WindowController: NSObject, NSWindowDelegate {
         w.center()
         if !Shelf.quiet { w.setFrameAutosaveName("Mio") }
         window = w
+        // 在“订阅”那一页按 ⌘V，剪贴板里是图就拿去看账单
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
+            nonisolated(unsafe) let event = e
+            return MainActor.assumeIsolated { () -> Bool in
+                guard let self, let w = self.window, event.window === w, event.isPaste, self.stage.pane == .subs else { return false }
+                return self.model.pasteImage(into: self.model.window)
+            } ? nil : e
+        }
         front()
         // 一打开不选中搜索框
         DispatchQueue.main.async { w.makeFirstResponder(nil) }
@@ -48,6 +57,7 @@ final class WindowController: NSObject, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         guard let w = window else { return }
         window = nil; model.save(); model.window.reset()
+        if let m = monitor { NSEvent.removeMonitor(m) }; monitor = nil
         w.delegate = nil
         // 等关闭动画走完再拆
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in

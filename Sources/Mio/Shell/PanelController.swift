@@ -39,7 +39,7 @@ final class PanelController: NSObject, NSWindowDelegate {
     func open(_ first: (() -> Void)? = nil) {
         guard !isOpen else { first?(); window?.makeKeyAndOrderFront(nil); return }
         if window != nil { teardown() }
-        if let first { first() } else { model.panel.resume() }
+        if let first { first() } else { model.resume() }
         guard let screen = status.screen else { return }
         let icon = status.frame ?? NSRect(x: screen.frame.maxX - 300, y: screen.visibleFrame.maxY, width: 30, height: 24)
         let side = PanelMetrics.side, area = screen.visibleFrame, top = min(icon.minY, area.maxY) - 6
@@ -121,9 +121,15 @@ final class PanelController: NSObject, NSWindowDelegate {
             guard let id = model.cursor else { return false }
             nav.push(.edit(id)); return true
         case 13 where e.modifierFlags.contains(.command): close(); return true
+        case _ where e.isPaste: return model.pasteImage(into: nav)
         default: return false
         }
     }
+}
+
+extension NSEvent {
+    /// 按的是 ⌘V
+    var isPaste: Bool { modifierFlags.intersection([.command, .option, .control, .shift]) == .command && charactersIgnoringModifiers?.lowercased() == "v" }
 }
 
 extension MioTheme {

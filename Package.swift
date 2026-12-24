@@ -20,6 +20,8 @@ let package = Package(
             swiftSettings: small + [.defaultIsolation(MainActor.self)],
             linkerSettings: [.unsafeFlags(["-Xlinker", "-dead_strip"], .when(configuration: .release))]
         ),
-        .testTarget(name: "MioCoreTests", dependencies: ["MioCore"], swiftSettings: testing),
+        // 认账单截图的小进程，用的时候才打开，认完就退出
+        .executableTarget(name: "MioRead", dependencies: ["MioCore"], swiftSettings: small + [.defaultIsolation(MainActor.self)], linkerSettings: [.unsafeFlags(["-Xlinker", "-dead_strip"], .when(configuration: .release))]),
+        .testTarget(name: "MioCoreTests", dependencies: ["MioCore"], exclude: ["Bills"], swiftSettings: testing),
     ]
 )

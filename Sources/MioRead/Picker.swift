@@ -1,0 +1,60 @@
+import AppKit
+@preconcurrency import ScreenCaptureKit
+import UniformTypeIdentifiers
+
+/// 系统自带的“选窗口”界面。用户亲手选了，macOS 才把那个窗口的画面交过来，不需要“屏幕录制”权限
+final class Picker: NSObject {
+    static let shared = Picker()
+    private var stream: SCStream?, done = false
+
+    func open() {
+        let picker = SCContentSharingPicker.shared; picker.add(self)
+        var c = SCContentSharingPickerConfiguration(); c.allowedPickerModes = [.singleWindow]; c.allowsChangingSelectedContent = false
+        picker.defaultConfiguration = c; picker.isActive = true; picker.present(using: .window)
+        // 一直没选就算了，不留着
+        DispatchQueue.main.asyncAfter(deadline: .now() + 60) { [self] in if !done { exit(5) } }
+    }
+
+    private func take(_ filter: SCContentFilter) {
+        guard !done else { return }
+        done = true
+        let c = SCStreamConfiguration(), k = Double(filter.pointPixelScale)
+        c.width = Int(filter.contentRect.width * k); c.height = Int(filter.contentRect.height * k); c.showsCursor = false
+        SCScreenshotManager.captureImage(contentFilter: filter, configuration: c) { image, _ in
+            DispatchQueue.main.async { if let image { self.got(image) } else { self.grab(filter, c) } }
+        }
+    }
+
+    /// 直接拍不成时，开一路画面，取到第一帧就关
+    private func grab(_ filter: SCContentFilter, _ c: SCStreamConfiguration) {
+        let s = SCStream(filter: filter, configuration: c, delegate: nil); stream = s
+        do { try s.addStreamOutput(self, type: .screen, sampleHandlerQueue: .main) } catch { exit(6) }
+        s.startCapture { if $0 != nil { exit(6) } }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [self] in if stream != nil { exit(6) } }
+    }
+
+    private func got(_ image: CGImage) {
+        stream = nil; SCContentSharingPicker.shared.isActive = false
+        let data = NSMutableData()
+        guard let to = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil) else { exit(6) }
+        CGImageDestinationAddImage(to, image, nil)
+        guard CGImageDestinationFinalize(to) else { exit(6) }
+        FileHandle.standardOutput.write(data as Data); exit(0)
+    }
+}
+
+extension Picker: SCContentSharingPickerObserver {
+    nonisolated func contentSharingPicker(_ picker: SCContentSharingPicker, didUpdateWith filter: SCContentFilter, for stream: SCStream?) { DispatchQueue.main.async { self.take(filter) } }
+    nonisolated func contentSharingPicker(_ picker: SCContentSharingPicker, didCancelFor stream: SCStream?) { exit(5) }
+    nonisolated func contentSharingPickerStartDidFailWithError(_ error: any Error) { exit(6) }
+}
+
+extension Picker: SCStreamOutput {
+    nonisolated func stream(_ s: SCStream, didOutputSampleBuffer buffer: CMSampleBuffer, of type: SCStreamOutputType) {
+        guard let pixels = buffer.imageBuffer else { return }
+        let ci = CIImage(cvImageBuffer: pixels)
+        guard let image = CIContext().createCGImage(ci, from: ci.extent) else { return }
+        s.stopCapture { _ in }
+        DispatchQueue.main.async { if self.stream != nil { self.got(image) } }
+    }
+}

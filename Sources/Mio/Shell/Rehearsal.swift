@@ -32,7 +32,7 @@ enum Rehearsal {
         /// 给自动检查看的：卡片标题、几条该处理、下一次几点醒、面板开着没有
         private func state() -> String {
             let f = DateFormatter(); f.locale = Money.plain; f.dateFormat = "MM-dd HH:mm:ss"
-            let all: [String: Any] = ["现在": Now.date.timeIntervalSince1970, "卡片": cards.showing?.title ?? "", "内容": cards.showing?.lines ?? [], "待处理": model.due.count, "下次": alarm.next.map(f.string) ?? "", "面板": panel.isOpen, "许可": model.notes?.rawValue ?? "", "停在": model.panel.pages.map { "\($0)" }, "草稿": model.panel.draft.map { "\($0.sub.name) \($0.sub.amount) \($0.sub.card)" } ?? "", "搜索": model.panel.query, "问": model.panel.ask?.title ?? "", "订阅": model.active.count,
+            let all: [String: Any] = ["现在": Now.date.timeIntervalSince1970, "卡片": cards.showing?.title ?? "", "内容": cards.showing?.lines ?? [], "待处理": model.due.count, "下次": alarm.next.map(f.string) ?? "", "面板": panel.isOpen, "许可": model.notes?.rawValue ?? "", "停在": model.panel.pages.map { "\($0)" }, "草稿": model.panel.draft.map { "\($0.sub.name) \($0.sub.amount) \($0.sub.card)" } ?? "", "搜索": model.panel.query, "问": model.panel.ask?.title ?? "", "提示": model.panel.toast?.text ?? "", "在看": model.scanner.reading, "头一次": model.scanner.first, "认到": model.panel.found.map { "\($0.bill.name)\($0.added ? "，加了" : "")" }, "订阅": model.active.count,
                 "邮箱": "\(model.mail.state)", "未读": model.mail.unread.count, "系统弹了": FakeCenter.main?.shown.map(\.title) ?? [], "系统排着": FakeCenter.main?.waiting.map { f.string(from: $0.date) } ?? [], "信": model.mail.letters.map { [$0.from, $0.subject, $0.snippet, $0.unread ? "未读" : "已读"] }]
             return String(decoding: (try? JSONSerialization.data(withJSONObject: all, options: .sortedKeys)) ?? Data(), as: UTF8.self)
         }
@@ -80,6 +80,18 @@ enum Rehearsal {
             // 系统通知允许、关掉、还没问过；登录时开不开
             case "access": if let a = Access(rawValue: arg) { if let c = FakeCenter.main { c.access = a } else { model.notes = a } }
             case "login": model.login = arg == "on"
+            // 在演练自己的剪贴板里放一张图、一个图片文件、表格里复制的几格，然后按 ⌘V；按下“选账单窗口”的快捷键
+            case "copy":
+                let k = arg.split(separator: " ", maxSplits: 1).map(String.init), b = NSPasteboard(name: .init("mio-\(ProcessInfo.processInfo.processIdentifier)")), data = FileManager.default.contents(atPath: k.last ?? "") ?? Data("图".utf8)
+                Clip.board = b; b.clearContents()
+                switch k[0] {
+                case "file": b.writeObjects([URL(filePath: k[1]) as NSURL]); b.addTypes([.string], owner: nil); b.setString("文件名.png", forType: .string)
+                case "cells": b.declareTypes([.string, .tiff], owner: nil); b.setString("300", forType: .string); b.setData(data, forType: .tiff)
+                case "text": b.setString("文字", forType: .string)
+                default: b.setData(data, forType: .png)
+                }
+            case "paste": if !model.pasteImage(into: arg == "window" ? model.window : model.panel) { print("没当成图") }
+            case "scan": if let item = status.menu().items.first(where: { $0.title == T("选账单窗口，自动填") }) { _ = item.target?.perform(item.action) }
             case "cursor": model.cursor = pick()
             case "lock": Rehearsal.locked = true
             case "unlock": Rehearsal.locked = false; NotificationCenter.default.post(name: .NSSystemClockDidChange, object: nil)
@@ -220,6 +232,22 @@ enum Shelf {
         if staged { return FakeCenter.main }
         #endif
         return Bundle.main.bundleIdentifier == nil ? nil : NoteCenter()
+    }
+
+    /// 演练时可以换成照剧本回答的小进程，等它的时间也按比例缩短
+    static var reader: URL? {
+        #if DEBUG || REHEARSAL
+        ProcessInfo.processInfo.environment["MIO_READER"].map { URL(filePath: $0) }
+        #else
+        nil
+        #endif
+    }
+    static var patience: Double {
+        #if DEBUG || REHEARSAL
+        reader == nil ? 1 : 0.1
+        #else
+        1
+        #endif
     }
 
     /// 演练时锁没锁屏听剧本的，不看真的
