@@ -1,0 +1,89 @@
+import Foundation
+import Testing
+@testable import MioCore
+
+let brands = Brands(contentsOf: URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../Resources/brands.json"))
+
+@Suite struct 一句话 {
+    let today = Day(2026, 12, 24)
+    func read(_ s: String) -> QuickLine { QuickLine(s, today: today, brands: brands) ?? QuickLine() }
+
+    @Test func 常见写法() {
+        let gym = read("健身房 300元 每季 1月19日")
+        #expect(gym.name == "健身房" && gym.amount == 300 && gym.currency == "CNY" && gym.cycle == .quarterly && gym.day == Day(2027, 1, 19) && gym.brand == nil)
+        let claude = read("Claude 20 明天")
+        #expect(claude.brand == "claude" && claude.name == "Claude" && claude.amount == 20 && claude.currency == nil && claude.day == today + 1)
+        let one = read("1Password $35.88 每年 1月9日")
+        #expect(one.brand == "1password" && one.name == "1Password" && one.amount == Decimal(string: "35.88")! && one.cycle == .yearly && one.day == Day(2027, 1, 9))
+        let tube = read("YouTube ₺79.99 12月26日")
+        #expect(tube.currency == "TRY" && tube.amount == Decimal(string: "79.99")! && tube.day == Day(2026, 12, 26))
+    }
+
+    @Test func 英文账单() {
+        let c = read("Cursor Pro $20.00/mo Next payment January 6, 2027")
+        #expect(c.name == "Cursor Pro" && c.amount == 20 && c.currency == "USD" && c.cycle == .monthly && c.day == Day(2027, 1, 6))
+        #expect(read("Notion $96 / year renews on Mar 3").cycle == .yearly && read("Notion $96 / year renews on Mar 3").day == Day(2027, 3, 3))
+    }
+
+    @Test func 分不清的日期留空() {
+        #expect(read("Vultr $6 1/8").day == nil && read("Vultr $6 1/15").day == Day(2027, 1, 15) && read("Vultr $6 25/12").day == Day(2026, 12, 25))
+    }
+
+    @Test func 货币() {
+        for (text, code) in [("NT$300", "TWD"), ("A$12", "AUD"), ("CA$12", "CAD"), ("HK$38", "HKD"), ("€9.99", "EUR"), ("£8", "GBP"), ("1200日元", "JPY"), ("30块", "CNY"), ("￥25", "CNY"), ("12美金", "USD"), ("100 TL", "TRY")] {
+            #expect(read("某服务 \(text)").currency == code, "\(text)")
+            #expect(read("某服务 \(text)").name == "某服务", "\(text)")
+        }
+    }
+
+    @Test func 没写的不编造() {
+        let bare = read("某个服务")
+        #expect(bare.amount == nil && bare.day == nil && !bare.saysCycle && bare.name == "某个服务")
+        #expect(QuickLine("   ", today: today, brands: brands) == nil)
+        #expect(read("2026年2月31日 A 5").day == Day(2026, 2, 28) && read("A 99月99日 5").day == nil)
+    }
+
+    @Test func 服务名不会误认() {
+        #expect(brands.match("Promotion 工具") == nil && brands.match("my Notion") != nil && brands.match("YouTube Premium")?.key == "youtube" && brands.match("我的GitHub账号")?.key == "github")
+        #expect(brands.all.count >= 20 && Set(brands.all.map(\.key)).count == brands.all.count)
+    }
+}
+
+@Suite struct 存储 {
+    func temporary() -> Store { Store(folder: FileManager.default.temporaryDirectory.appending(path: "mio-test-\(UUID().uuidString)")) }
+    func sample(_ n: Int = 1) -> Database { var d = Database(); d.subscriptions = (0..<n).map { sub("订阅\($0)", 10, Day(2026, 12, 25)) }; return d }
+
+    @Test func 存了再读完全一样() throws {
+        let store = temporary(); defer { try? FileManager.default.removeItem(at: store.folder) }
+        var db = sample(3); db.subscriptions[0].handled = Day(2026, 12, 25); db.subscriptions[1].snooze = .init(due: Day(2026, 12, 25), until: Date(timeIntervalSince1970: 1_800_000_000))
+        db.settings.coat = .calico; db.settings.muted = ["a@example.com"]; db.reminded = Date(timeIntervalSince1970: 1_790_000_000)
+        try store.save(db, today: Day(2026, 12, 24))
+        #expect(store.load().0 == db && store.load().1 == .file)
+        let mode = try FileManager.default.attributesOfItem(atPath: store.file.path)[.posixPermissions] as? Int
+        #expect(mode == 0o600)
+    }
+
+    @Test func 第一次打开是空的() { #expect(temporary().load() == (Database(), .fresh)) }
+
+    @Test func 主文件坏了退到备份_坏文件留着() throws {
+        let store = temporary(); defer { try? FileManager.default.removeItem(at: store.folder) }
+        try store.save(sample(1), today: Day(2026, 12, 23))
+        try store.save(sample(2), today: Day(2026, 12, 24))
+        try Data("{坏掉".utf8).write(to: store.file)
+        let (db, from) = store.load()
+        #expect(db.subscriptions.count == 1 && from == .backup("mio-2026-12-24.json"))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: store.folder.path).contains { $0.hasPrefix("mio-damaged-") })
+    }
+
+    @Test func 备份只留最近七份() throws {
+        let store = temporary(); defer { try? FileManager.default.removeItem(at: store.folder) }
+        for n in 0..<12 { try store.save(sample(n), today: Day(2026, 12, 1) + n) }
+        #expect(store.backupNames().count == Store.keptBackups && store.backupNames().last == "mio-2026-12-12.json")
+    }
+
+    @Test func 缺了字段的旧文件也能读() throws {
+        let old = #"{"subscriptions":[{"anchor":"2026-12-25","name":"旧","amount":"9.99"}],"settings":{"coat":"不存在的颜色","quiet":false}}"#
+        let db = try Store.decode(Data(old.utf8))
+        #expect(db.subscriptions[0].amount == Decimal(string: "9.99")! && db.subscriptions[0].cycle == .monthly && db.settings.coat == .orange && !db.settings.quiet && db.settings.remindAt == 540)
+    }
+}

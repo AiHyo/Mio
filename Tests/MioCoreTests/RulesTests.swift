@@ -1,0 +1,251 @@
+import Foundation
+import Testing
+@testable import MioCore
+
+let tokyo = TimeZone(identifier: "Asia/Tokyo")!, newYork = TimeZone(identifier: "America/New_York")!, shanghai = TimeZone(identifier: "Asia/Shanghai")!
+func at(_ day: Day, _ h: Int, _ m: Int = 0, _ zone: TimeZone = shanghai) -> Date { day.date(atMinute: h * 60 + m, in: zone) }
+func sub(_ name: String, _ amount: Decimal, _ currency: String, _ cycle: Cycle, _ day: Day) -> Subscription {
+    Subscription(name: name, amount: amount, currency: currency, cycle: cycle, anchor: day, leads: [3, 1])
+}
+func sub(_ name: String, _ amount: Decimal, _ day: Day) -> Subscription { sub(name, amount, "USD", .monthly, day) }
+func sub(_ day: Day, leads: [Int] = [3, 1]) -> Subscription { sub("测试", cycle: .monthly, day, leads: leads) }
+func sub(cycle: Cycle, _ day: Day) -> Subscription { sub("测试", cycle: cycle, day) }
+func sub(_ name: String, cycle: Cycle = .monthly, _ day: Day, leads: [Int] = [3, 1]) -> Subscription {
+    Subscription(name: name, amount: 10, cycle: cycle, anchor: day, leads: leads)
+}
+
+@Suite struct 日期 {
+    @Test func 与系统日历一致() {
+        var c = Calendar(identifier: .gregorian); c.timeZone = .gmt
+        for n in stride(from: -40_000, to: 60_000, by: 37) {
+            let day = Day(number: n), date = Date(timeIntervalSince1970: Double(n) * 86_400), p = day.parts
+            let q = c.dateComponents([.year, .month, .day, .weekday], from: date)
+            #expect(p.year == q.year && p.month == q.month && p.day == q.day && day.weekday == q.weekday! - 1)
+            #expect(Day(p.year, p.month, p.day) == day && Day(iso: day.iso) == day)
+        }
+    }
+
+    @Test func 月底从最初的日期推算() {
+        let start = Day(2027, 1, 31)
+        #expect((0...5).map { Cycle.monthly.day($0, from: start).iso } == ["2027-01-31", "2027-02-28", "2027-03-31", "2027-04-30", "2027-05-31", "2027-06-30"])
+        #expect(Cycle.quarterly.day(1, from: Day(2026, 11, 30)) == Day(2027, 2, 28))
+        #expect(Cycle.quarterly.day(2, from: Day(2026, 11, 30)) == Day(2027, 5, 30))
+    }
+
+    @Test func 闰年() {
+        let leap = Day(2028, 2, 29)
+        #expect((1...4).map { Cycle.yearly.day($0, from: leap).iso } == ["2029-02-28", "2030-02-28", "2031-02-28", "2032-02-29"])
+        #expect(Day.length(ofMonth: 2, in: 2100) == 28 && Day.length(ofMonth: 2, in: 2000) == 29)
+        #expect(Day(iso: "2027-02-29") == nil && Day(iso: "2027-13-01") == nil && Day(iso: "乱写") == nil)
+    }
+
+    @Test func 下一期永远不早于今天() {
+        for cycle in [Cycle.weekly, .monthly, .quarterly, .halfYearly, .yearly, Cycle(2, .week), Cycle(5, .month), Cycle(3, .year)] {
+            let s = sub(cycle: cycle, Day(2024, 1, 31))
+            for n in stride(from: 0, to: 4000, by: 13) {
+                let today = Day(2024, 1, 31) + n, next = s.next(from: today)
+                #expect(next.day >= today && (next.index == 0 || s.charge(next.index - 1).day < today))
+            }
+        }
+    }
+
+    @Test func 夏令时前后都是上午九点() {
+        // 纽约 2027-03-14 拨快一小时，2027-11-07 拨慢一小时
+        for d in [Day(2027, 3, 13), Day(2027, 3, 14), Day(2027, 3, 15), Day(2027, 11, 6), Day(2027, 11, 7), Day(2027, 11, 8)] {
+            let nine = d.date(atMinute: 540, in: newYork)
+            #expect(Clock.minute(of: nine, in: newYork) == 540 && Day(nine, in: newYork) == d)
+        }
+    }
+}
+
+@Suite struct 状态 {
+    let today = Day(2026, 12, 24)
+
+    @Test func 到提醒日才标红() {
+        let s = sub(Day(2026, 12, 27))
+        #expect(!s.status(on: today - 1).isDue)
+        #expect(s.status(on: today).isDue && s.status(on: Day(2026, 12, 27)).isDue)
+        #expect(!s.status(on: Day(2026, 12, 28)).isDue)
+    }
+
+    @Test func 知道了只影响这一期() {
+        var s = sub(Day(2026, 12, 25))
+        s.handled = Day(2026, 12, 25)
+        #expect(s.status(on: today) == .handled(s.charge(0)))
+        #expect(s.status(on: Day(2026, 12, 26)) == .waiting(s.charge(1)))
+        #expect(s.status(on: Day(2027, 1, 22)).isDue)
+    }
+
+    @Test func 过期未处理保留七天() {
+        let s = sub(Day(2026, 12, 25))
+        #expect(s.status(on: Day(2026, 12, 26)) == .passed(s.charge(0), next: s.charge(1)))
+        #expect(s.status(on: Day(2027, 1, 1)) == .passed(s.charge(0), next: s.charge(1)))
+        #expect(s.status(on: Day(2027, 1, 2)) == .waiting(s.charge(1)))
+        #expect(Subscription.passedDays == 7)
+    }
+
+    @Test func 从来不提醒的不标红也不算过期() {
+        let s = sub(Day(2026, 12, 25), leads: [])
+        #expect(s.status(on: Day(2026, 12, 25)) == .waiting(s.charge(0)))
+        #expect(s.status(on: Day(2026, 12, 26)) == .waiting(s.charge(1)))
+    }
+
+    @Test func 试用到期就是首次扣款日() {
+        var s = sub(Day(2026, 12, 26)); s.trial = true
+        #expect(s.status(on: today).charge?.trialEnd == true)
+        #expect(s.next(from: Day(2026, 12, 27)) == Charge(index: 1, day: Day(2027, 1, 26), trialEnd: false))
+    }
+
+    @Test func 退订后停止提醒和统计_重新启用顺延() {
+        var s = sub(Day(2026, 1, 31)); s.ended = Day(2026, 11, 2)
+        #expect(s.status(on: today) == .ended(Day(2026, 11, 2)))
+        #expect(Ledger.upcoming([s], today: today).isEmpty)
+        s.revive(now: at(today, 12))
+        #expect(s.status(on: today).charge?.day == Day(2026, 12, 31))
+    }
+
+    @Test func 改周期时下次扣款日不变_也不丢掉三十一号() {
+        var s = sub(Day(2027, 1, 31))
+        s.setCycle(.quarterly, today: Day(2027, 2, 10), now: at(Day(2027, 2, 10), 9))
+        #expect((0...3).map { s.charge($0).day.iso } == ["2027-02-28", "2027-05-31", "2027-08-31", "2027-11-30"])
+        s.setDate(Day(2027, 3, 15), now: at(Day(2027, 2, 10), 9))
+        #expect(s.charge(1).day == Day(2027, 6, 15))
+    }
+
+    @Test func 改日期清掉确认_改金额不清() {
+        var s = sub(Day(2026, 12, 25)); s.handled = Day(2026, 12, 25)
+        s.amount = 99; s.leads = [7, 1]
+        #expect(s.handled != nil)
+        s.setDate(Day(2026, 12, 26), now: at(today, 12))
+        #expect(s.handled == nil && s.status(on: today).isDue)
+    }
+
+    @Test func 已过期的试用改周期后变成普通订阅() {
+        var s = sub(Day(2026, 11, 30)); s.trial = true
+        s.setCycle(.yearly, today: today, now: at(today, 9))
+        #expect(!s.trial && s.next(from: today).day == Day(2026, 12, 30))
+    }
+
+    @Test func 提前天数必须小于间隔() {
+        let weekly = sub(cycle: .weekly, today)
+        #expect(weekly.allows(lead: 3) && !weekly.allows(lead: 7) && !sub(cycle: .monthly, today).allows(lead: 28))
+        var settings = Settings(); settings.leads["month"] = [30, 7, 3]
+        #expect(settings.defaultLeads(for: .monthly, trial: false) == [7, 3])
+        #expect(settings.defaultLeads(for: .weekly, trial: false) == [1])
+        #expect(settings.defaultLeads(for: Cycle(5, .month), trial: false) == [7, 1])
+        #expect(settings.defaultLeads(for: Cycle(2, .week), trial: false) == [3, 1])
+        #expect(settings.defaultLeads(for: .yearly, trial: false) == [14, 3, 1] && settings.defaultLeads(for: .yearly, trial: true) == [3, 1])
+    }
+}
+
+@Suite struct 提醒 {
+    let today = Day(2026, 12, 24), plan = ReminderPlan(zone: shanghai)
+
+    @Test func 按提前天数在九点提醒() {
+        let s = sub(Day(2026, 12, 27))
+        let dates = plan.upcoming([s], after: at(today - 1, 12), days: 5).map(\.date)
+        #expect(dates == [at(today, 9), at(Day(2026, 12, 26), 9)])
+    }
+
+    @Test func 同一时刻合并_每个订阅一条() {
+        let a = sub("甲", Day(2026, 12, 27)), b = sub("乙", Day(2026, 12, 25)), c = sub("丙", Day(2027, 1, 20))
+        let due = plan.due([a, b, c], after: at(today, 8), now: at(today, 9))
+        #expect(due.map(\.subscription) == [b.id, a.id])
+        #expect(plan.upcoming([a, b, c], after: at(today, 8))[0].items.count == 2)
+    }
+
+    @Test func 离开几天后只补一条_过了扣款日的不补() {
+        let old = sub("已扣", Day(2026, 12, 22)), soon = sub("快扣", Day(2026, 12, 25))
+        let due = plan.due([old, soon], after: at(today - 5, 9), now: at(today, 20))
+        #expect(due.map(\.subscription) == [soon.id] && due[0].date == at(today, 9))
+    }
+
+    @Test func 点过知道了就安静_下一期照常() {
+        var s = sub(Day(2026, 12, 25)); s.handled = Day(2026, 12, 25)
+        #expect(plan.due([s], after: at(today, 8), now: at(today, 10)).isEmpty)
+        #expect(plan.upcoming([s], after: at(today, 8)).first?.date == at(Day(2027, 1, 22), 9))
+    }
+
+    @Test func 新加的已经错过提醒时间就不补弹() {
+        var s = sub(Day(2026, 12, 25)); s.since = at(today, 15)
+        #expect(plan.due([s], after: at(today, 8), now: at(today, 15, 1)).isEmpty)
+        #expect(s.status(on: today).isDue)
+    }
+
+    @Test func 稍后期间不重复打扰_到点只发一条() {
+        var s = sub(Day(2026, 12, 25)); s.snooze = .init(due: Day(2026, 12, 25), until: at(today, 10, 30))
+        #expect(plan.due([s], after: at(today, 8), now: at(today, 9, 30)).isEmpty)
+        #expect(plan.due([s], after: at(today, 9, 30), now: at(today, 10, 30)).count == 1)
+        s.snooze = .init(due: Day(2026, 12, 25), until: at(today, 9))
+        #expect(plan.upcoming([s], after: at(today, 8)).first?.items.count == 1)
+        #expect(plan.due([s], after: at(today, 8), now: at(today, 9)).count == 1)
+    }
+
+    @Test func 稍后只给来得及的选项() {
+        let two = Charge(index: 0, day: today + 2, trialEnd: false), one = Charge(index: 0, day: today + 1, trialEnd: false), now = Charge(index: 0, day: today, trialEnd: false)
+        #expect(plan.laterOptions(two, now: at(today, 11, 45)).map(\.1) == [at(today, 13, 45), at(today + 1, 9)])
+        #expect(plan.laterOptions(one, now: at(today, 11, 45)).map(\.0) == [.twoHours])
+        // 晚上十点半的两小时后落在夜里，顺延到早上；明天就扣款的来不及，不显示
+        #expect(plan.laterOptions(two, now: at(today, 22, 30)).map(\.1) == [at(today + 1, 8, 30), at(today + 1, 9)])
+        #expect(plan.laterOptions(one, now: at(today, 22, 30)).isEmpty)
+        #expect(plan.laterOptions(now, now: at(today, 11)).map(\.0) == [.twoHours])
+        #expect(plan.laterOptions(now, now: at(today, 22, 30)).isEmpty)
+    }
+
+    @Test func 夜间顺延到早上八点半() {
+        #expect(Quiet.after(at(today, 23), in: shanghai) == at(today + 1, 8, 30))
+        #expect(Quiet.after(at(today, 0, 30), in: shanghai) == at(today, 8, 30))
+        #expect(Quiet.after(at(today, 8, 30), in: shanghai) == at(today, 8, 30) && Quiet.after(at(today, 22, 59), in: shanghai) == at(today, 22, 59))
+    }
+
+    @Test func 换时区后仍在当地九点() {
+        let s = sub(Day(2026, 12, 25), leads: [1])
+        for zone in [tokyo, newYork, shanghai] {
+            let next = ReminderPlan(zone: zone).upcoming([s], after: at(today - 1, 0, 0, zone)).first!.date
+            #expect(Clock.minute(of: next, in: zone) == 540 && Day(next, in: zone) == today)
+        }
+    }
+
+    @Test func 一次最多安排六十条() {
+        let many = (0..<40).map { sub("订阅\($0)", cycle: .weekly, today + $0 % 7, leads: [1, 3, 5]) }
+        #expect(plan.upcoming(many, after: at(today, 0), days: 200).count == 60)
+    }
+}
+
+@Suite struct 金额 {
+    let today = Day(2026, 12, 24)
+
+    @Test func 写法() {
+        #expect(Money.text(1234.5, "USD") == "$1,234.50" && Money.text(1200, "JPY") == "JP¥1,200" && Money.text(Decimal(string: "79.99")!, "TRY") == "₺79.99")
+        #expect(Money.text(1_299_000, "CNY") == "¥1,299,000.00" && Money.text(5, "HKD") == "HK$5.00" && Money.text(12, "CHF") == "CHF 12.00" && Money.text(0, "USD") == "$0.00")
+        #expect(Money.plainText(Decimal(string: "35.88")!, "USD") == "35.88" && Money.plainText(0, "USD") == "" && Money.plainText(1200, "JPY") == "1200")
+    }
+
+    @Test func 手打的金额() {
+        #expect(Money.parse("1,299.00") == 1299 && Money.parse(" 20 ") == 20 && Money.parse("２０．５") == Decimal(string: "20.5"))
+        for bad in ["", "0", "-3", "abc", "1.234", "1.2.3", ".", "12元"] { #expect(Money.parse(bad) == nil, "\(bad)") }
+    }
+
+    @Test func 小数不走样() throws {
+        let s = sub("A", Decimal(string: "20.99")!, today)
+        #expect(Ledger.add((0..<100).map { _ in (s.amount, "USD") }).first?.amount == 2099)
+        let copy = try JSONDecoder().decode(Subscription.self, from: JSONEncoder().encode(s))
+        #expect(copy.amount == Decimal(string: "20.99")!)
+    }
+
+    @Test func 未来三十天逐笔计入_各币种分开() {
+        let all = [sub("周付", 2, "USD", .weekly, today), sub("月付", 20, "USD", .monthly, today + 1), sub("里拉", 80, "TRY", .monthly, today + 29), sub("太远", 99, "EUR", .monthly, today + 30)]
+        #expect(Ledger.upcoming(all, today: today) == [Total(currency: "USD", amount: 30), Total(currency: "TRY", amount: 80)])
+    }
+
+    @Test func 点过知道了仍计入_试用的首次扣款也计入() {
+        var a = sub("A", 20, today + 1), b = sub("B", 5, today + 2)
+        a.handled = today + 1; b.trial = true
+        #expect(Ledger.upcoming([a, b], today: today) == [Total(currency: "USD", amount: 25)])
+    }
+
+    @Test func 一年合计() {
+        #expect(sub("季付", Decimal(string: "36.90")!, "USD", .quarterly, today).perYear == Decimal(string: "147.6")!)
+        #expect(sub("周付", 1, "USD", .weekly, today).perYear == 52 && sub("两年", 100, "USD", Cycle(2, .year), today).perYear == 50)
+    }
+}
