@@ -1,8 +1,9 @@
-#if DEBUG || REHEARSAL
 import AppKit
+#if DEBUG || REHEARSAL
 import ImageIO
 import MioCore
 import SwiftUI
+import UserNotifications
 
 /// 只在开发版里有：照着指令演一遍，给截图和测试用。MIO_REHEARSE=quiet 时从标准输入一行行读指令。
 /// quiet 藏在别的窗口后面演，不抢键盘、不占菜单栏；loud 才到前面来。
@@ -24,14 +25,14 @@ enum Rehearsal {
     }
 
     final class Stage {
-        let model: Model, panel: PanelController, status: StatusItem, cards: CardController, alarm: Alarm, window: WindowController
-        init(model: Model, panel: PanelController, status: StatusItem, cards: CardController, alarm: Alarm, window: WindowController) { self.model = model; self.panel = panel; self.status = status; self.cards = cards; self.alarm = alarm; self.window = window }
+        let model: Model, panel: PanelController, status: StatusItem, cards: CardController, alarm: Alarm, window: WindowController, system: SystemNotes
+        init(model: Model, panel: PanelController, status: StatusItem, cards: CardController, alarm: Alarm, window: WindowController, system: SystemNotes) { self.model = model; self.panel = panel; self.status = status; self.cards = cards; self.alarm = alarm; self.window = window; self.system = system }
 
         /// 给自动检查看的：卡片标题、几条该处理、下一次几点醒、面板开着没有
         private func state() -> String {
             let f = DateFormatter(); f.locale = Money.plain; f.dateFormat = "MM-dd HH:mm:ss"
             let all: [String: Any] = ["卡片": cards.showing?.title ?? "", "内容": cards.showing?.lines ?? [], "待处理": model.due.count, "下次": alarm.next.map(f.string) ?? "", "面板": panel.isOpen, "订阅": model.active.count,
-                "邮箱": "\(model.mail.state)", "未读": model.mail.unread.count, "信": model.mail.letters.map { [$0.from, $0.subject, $0.snippet, $0.unread ? "未读" : "已读"] }]
+                "邮箱": "\(model.mail.state)", "未读": model.mail.unread.count, "系统弹了": FakeCenter.main?.shown.map(\.title) ?? [], "系统排着": FakeCenter.main?.waiting.map { f.string(from: $0.date) } ?? [], "信": model.mail.letters.map { [$0.from, $0.subject, $0.snippet, $0.unread ? "未读" : "已读"] }]
             return String(decoding: (try? JSONSerialization.data(withJSONObject: all, options: .sortedKeys)) ?? Data(), as: UTF8.self)
         }
 
@@ -80,6 +81,14 @@ enum Rehearsal {
             case "blind": Rehearsal.blind = true
             case "see": Rehearsal.blind = false; NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: nil)
             case "wake": NotificationCenter.default.post(name: .NSSystemClockDidChange, object: nil)
+            // 时间一下子过去这么多秒，像是睡了一觉
+            case "jump": Now.shift += Double(arg) ?? 0
+            // 系统不收通知了，或者又肯收了
+            case "refuse": FakeCenter.main?.refuse = arg != "no"
+            // 点系统通知上的按钮
+            case "click": if let b = FakeCenter.main?.shown.last { system.act(arg, b.items, b.letters, mail: b.thread == "mail") }
+            // 当作很久没核对过邮箱了
+            case "stale": model.mail.age()
             case "hit":
                 let n = arg.split(separator: " ").compactMap { Double($0) }
                 if let w = NSApp.windows.first(where: { $0.title == "Mio" && $0.isVisible }), let root = w.contentView?.superview { print("点到", root.hitTest(NSPoint(x: n[0], y: w.frame.height - n[1])).map { String(describing: type(of: $0)) } ?? "空") }
@@ -112,6 +121,31 @@ enum Camera {
         guard let image, let out = CGImageDestinationCreateWithURL(URL(filePath: path) as CFURL, "public.png" as CFString, 1, nil) else { print("没拍成"); return }
         CGImageDestinationAddImage(out, image, nil); CGImageDestinationFinalize(out)
     }
+}
+
+/// 假的通知中心：照样排队、到点弹出、隔着重启也记得，只是什么都不会真的亮出来。MIO_NOTES=ok 时启用
+final class FakeCenter: NoteCenter {
+    struct Item: Codable { var id, title, thread: String, items, letters: [String], date: Date }
+    static let main = ProcessInfo.processInfo.environment["MIO_NOTES"] == nil ? nil : FakeCenter()
+
+    private let file = App.folder.appending(path: "假的通知中心.json")
+    private var all: [Item] = [] { didSet { try? JSONEncoder().encode(all).write(to: file) } }
+    var refuse = false
+    var shown: [Item] { all.filter { $0.date <= Now.date } }
+    var waiting: [Item] { all.filter { $0.date > Now.date }.sorted { $0.date < $1.date } }
+
+    override func setUp(_ delegate: UNUserNotificationCenterDelegate) { all = (try? JSONDecoder().decode([Item].self, from: Data(contentsOf: file))) ?? []; all = shown }
+    override func set(_ list: Set<UNNotificationCategory>) {}
+    override func permission(_ done: @escaping @Sendable (Bool, Bool) -> Void) { done(true, false) }
+    override func ask(_ done: @escaping @Sendable () -> Void) { done() }
+    override func add(_ id: String, _ c: UNNotificationContent, at date: Date?, _ done: @escaping @Sendable (Bool) -> Void) {
+        let item = Item(id: id, title: c.title, thread: c.threadIdentifier, items: c.userInfo["items"] as? [String] ?? [], letters: c.userInfo["letters"] as? [String] ?? [], date: date ?? Now.date), ok = !refuse
+        if ok { all.removeAll { $0.id == id }; all.append(item) }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.02) { done(ok) }
+    }
+    override func drop(_ ids: [String]) { let old = Set(shown.map(\.id)); all.removeAll { ids.contains($0.id) && !old.contains($0.id) } }
+    override func delivered(_ done: @escaping @Sendable ([Banner]) -> Void) { let list = shown.map { Banner(id: $0.id, thread: $0.thread, items: $0.items, date: $0.date) }; DispatchQueue.global().asyncAfter(deadline: .now() + 0.02) { done(list) } }
+    override func clear(_ threads: Set<String>) { let now = Now.date; all.removeAll { threads.contains($0.thread) && $0.date <= now } }
 }
 
 enum Demo {
@@ -162,6 +196,14 @@ enum Shelf {
         #else
         false
         #endif
+    }
+
+    /// 用真的通知中心，还是演练用的假的。单独运行、不在应用包里时没有
+    static var center: NoteCenter? {
+        #if DEBUG || REHEARSAL
+        if staged { return FakeCenter.main }
+        #endif
+        return Bundle.main.bundleIdentifier == nil ? nil : NoteCenter()
     }
 
     /// 演练时锁没锁屏听剧本的，不看真的

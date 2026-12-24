@@ -214,12 +214,12 @@ extension Subscription {
         restart(now: now)
     }
 
-    /// 试用早就转成正常扣款了：从下一期起当普通订阅。提醒天数还是试用默认值的，换成 paid。
-    /// 刚过扣款日的 7 天里还要显示“已过预计扣款日”，先不动。
+    /// 试用早就转成正常扣款了：当普通订阅看。提醒天数还是试用默认值的，换成 paid。
+    /// 刚过扣款日的 7 天里还要显示“已过预计扣款日”，先不动。日期始终不改，电脑的时钟一时走错，也不会丢了原来的日子。
     public mutating func graduate(on today: Day, from trialLeads: [Int], to paid: [Int]) -> Bool {
         guard trial, ended == nil, next(from: today).index > 0 else { return false }
         if case .passed = status(on: today) { return false }
-        rebase(on: today)
+        trial = false
         if leads == trialLeads { leads = paid }
         return true
     }

@@ -293,5 +293,8 @@
  "数据文件坏了，已用备份恢复": "Your data file was damaged, so Mio restored a backup",
  "用的是%@那份，之后改过的内容要再看一眼。坏的文件也留着。": "It’s the copy from %@. Check anything you changed after that. The damaged file is still there too.",
  "密码没删掉，请到“钥匙串访问”里删掉“Mio”": "Couldn’t delete the password. Remove “Mio” in Keychain Access",
- "这份备份来自更新版本的 Mio，请先更新": "This backup is from a newer Mio. Update first"
+ "这份备份来自更新版本的 Mio，请先更新": "This backup is from a newer Mio. Update first",
+ "之前开着的 Mio 没有反应": "The Mio that’s already open isn’t responding",
+ "可以强制退出它，再打开这一份。最后几秒的改动可能没存上。": "You can force it to quit and open this one instead. Changes from the last few seconds may not have been saved.",
+ "强制退出": "Force Quit"
 }

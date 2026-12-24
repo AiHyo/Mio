@@ -29,6 +29,8 @@ public actor Mailman {
     private static let flood = 24_000_000
     /// Gmail 说来了新邮件，搜索有时要过几秒才搜得到，所以隔一会儿再找两次
     private static let again = [Duration.seconds(5), .seconds(25)]
+    /// 一分钟里核对到这么多次还说有变化，就歇一分钟，免得服务器一直说、我们一直问
+    private static let mostRounds = 20
 
     private let server: Server, account: String, password: String
     private let onState: @Sendable (State) -> Void
@@ -53,10 +55,13 @@ public actor Mailman {
     private var dirty = false
     private var state: State?
     private var task: Task<Void, Never>?
-    private let monitor = NWPathMonitor()
     private var online = true, way = ""
-    /// 密码不对，已经停下来了
+    /// 网络断了，正在等它恢复；太久没恢复就重新连
+    private var shaky: Task<Void, Never>?
+    /// 密码不对或者被换掉了，不再干活
     private var over = false
+    /// 最近一分钟里核对的时刻
+    private var rounds: [ContinuousClock.Instant] = []
     /// 这个密码以前登录成功过
     private var trusted: Bool
     private let line = DispatchQueue(label: "mio.mail", qos: .utility)
@@ -69,13 +74,12 @@ public actor Mailman {
     // MARK: 外面能做的
 
     public func start() {
-        guard task == nil else { return }
-        monitor.pathUpdateHandler = { [weak self] p in let ok = p.status == .satisfied, way = "\(p.availableInterfaces.map(\.name)) \(p.gateways)"; Task { await self?.network(ok, way) } }
-        monitor.start(queue: line)
+        guard task == nil, !over else { return }
         task = Task { await run() }
     }
 
-    public func stop() { monitor.cancel(); task?.cancel(); task = nil; hangUp(); post(.broken) }
+    /// 停下来就不能再开始。返回时连接已经挂断
+    public func stop() { task?.cancel(); task = nil; hangUp(); post(.broken); over = true }
 
     /// 刚唤醒、刚换网络、打开了邮件页：看看连接还通不通，顺便核对一遍
     public func check() { stale = true; post(.nudge) }
@@ -87,7 +91,13 @@ public actor Mailman {
 
     public func show(primaryOnly on: Bool) { guard on != primaryOnly else { return }; primaryOnly = on; era += 1; shelf.letters = []; shelf.next = 0; looks = []; check() }
 
-    /// 系统连 Wi-Fi 信号强弱变了都会来报一声，只有断网恢复、换了网卡或网关才需要动
+    /// 连接说网络断了或者恢复了。断了十秒就当断线，重新连；很快恢复的，看看它还通不通
+    private func viable(_ ok: Bool, _ e: Int) {
+        guard e == epoch else { return }
+        if !ok { if shaky == nil { shaky = Task { if (try? await Task.sleep(for: .seconds(10))) != nil { post(.closed(e)) } } } } else if let s = shaky { s.cancel(); shaky = nil; post(.nudge) }
+    }
+
+    /// 断网恢复、换了网卡或网关才需要动，信号强弱变了不用管
     private func network(_ ok: Bool, _ now: String) {
         let moved = ok && (!online || (!way.isEmpty && now != way))
         online = ok; way = now
@@ -100,10 +110,14 @@ public actor Mailman {
     private func take() async -> Signal { if !queue.isEmpty { return queue.removeFirst() }; if dirty { dirty = false; onUpdate(shelf, []) }; return await withCheckedContinuation { waiter = $0 } }
 
     /// 到时间后往队里放一个 timeout。返回编号，只认自己那一个。
-    private func alarm(_ after: Duration) -> (id: Int, task: Task<Void, Never>) {
+    /// 用系统的定时器：取消了就真的没了；Task.sleep 取消之后，到点还会白醒一次
+    private func alarm(_ after: Duration) -> (id: Int, timer: any DispatchSourceTimer) {
         timer += 1
-        let id = timer
-        return (id, Task { [weak self] in if (try? await Task.sleep(for: after, tolerance: after / 20)) != nil { await self?.post(.timeout(id)) } })
+        let id = timer, seconds = after / .seconds(1), t = DispatchSource.makeTimerSource(queue: line)
+        t.schedule(wallDeadline: .now() + seconds, leeway: .milliseconds(Int(seconds * 50)))
+        t.setEventHandler { [weak self] in Task { await self?.post(.timeout(id)) } }
+        t.resume()
+        return (id, t)
     }
 
     // MARK: 主循环
@@ -117,15 +131,15 @@ public actor Mailman {
                 try await open(); try await login(); refusals = 0; trusted = true; try await select()
                 while !Task.isCancelled {
                     try await work()
-                    if arrived, shelf.next > 0 { try await look() }
-                    if stale || changed { try await sync() }
+                    if arrived, shelf.next > 0 { tick(); try await look() }
+                    if stale || changed { tick(); try await sync() }
                     report(.live); if since == nil { since = .now }
                     try await idle()
                 }
             } catch MailError.refused(let why) {
                 hangUp(); refusals += 1
                 // 以前登录成功过的，Google 偶尔也会误说密码不对，隔几秒再试一次才算数
-                if refusals > 1 || !trusted { monitor.cancel(); over = true; queue = []; report(.refused(why)); return }
+                if refusals > 1 || !trusted { over = true; queue = []; report(.refused(why)); return }
             } catch { hangUp() }
             guard !Task.isCancelled else { return }
             // 连上没多久就断的，越等越久，免得反复登录惹恼 Google
@@ -135,11 +149,16 @@ public actor Mailman {
         }
     }
 
+    private func tick() { let now = ContinuousClock.now; rounds = rounds.filter { now - $0 < .seconds(60) } + [now] }
+
     private func report(_ s: State) { if s != state { state = s; onState(s) } }
 
-    /// 没网时一直等到有网；有网时等一会儿再试
+    /// 没网时一直等到有网；有网时等一会儿再试。只有这时才盯着网络：平时也盯的话，Wi-Fi 信号一变就要醒一次
     private func pause(_ time: Duration) async {
-        let a = alarm(time); defer { a.task.cancel() }
+        let monitor = NWPathMonitor(), a = alarm(time); defer { monitor.cancel(); a.timer.cancel() }
+        way = ""
+        monitor.pathUpdateHandler = { [weak self] p in let ok = p.status == .satisfied, way = "\(p.availableInterfaces.map(\.name)) \(p.gateways)"; Task { await self?.network(ok, way) } }
+        monitor.start(queue: line)
         while !Task.isCancelled { switch await take() { case .timeout(a.id) where online: return; case .nudge where online: return; case .broken: return; default: continue } }
     }
 
@@ -154,8 +173,9 @@ public actor Mailman {
         c.stateUpdateHandler = { [weak self] s in
             switch s { case .ready: Task { await self?.post(.opened(e)) }; case .waiting: Task { await self?.post(.blocked(e)) }; case .failed, .cancelled: Task { await self?.post(.closed(e)) }; default: break }
         }
+        c.viabilityUpdateHandler = { [weak self] ok in Task { await self?.viable(ok, e) } }
         link = c; c.start(queue: line)
-        let a = alarm(.seconds(25)); defer { a.task.cancel() }
+        let a = alarm(.seconds(25)); defer { a.timer.cancel() }
         wait: while true {
             switch await take() {
             case .opened(e): break wait
@@ -183,7 +203,7 @@ public actor Mailman {
         if end { post(.closed(e)) } else { receive(e) }
     }
 
-    private func hangUp() { link?.stateUpdateHandler = nil; link?.cancel(); link = nil; epoch += 1 }
+    private func hangUp() { shaky?.cancel(); shaky = nil; link?.stateUpdateHandler = nil; link?.viabilityUpdateHandler = nil; link?.cancel(); link = nil; epoch += 1 }
 
     private func write(_ s: String) throws {
         guard let link else { throw MailError.closed }
@@ -202,7 +222,7 @@ public actor Mailman {
     }
 
     private func answer(_ mine: String, _ limit: Duration) async throws -> [Reply] {
-        let a = alarm(limit), e = epoch; defer { a.task.cancel() }
+        let a = alarm(limit), e = epoch; defer { a.timer.cancel() }
         var notes: [Reply] = []
         while true {
             switch await take() {
@@ -281,25 +301,24 @@ public actor Mailman {
 
     /// 找新来的。最后一次找完，才把起点往后挪；在那之前靠列表里有没有来判断是不是新的
     private func look() async throws {
-        arrived = false
+        // 让 Gmail 先刷新一下，不然搜到的可能还是旧结果。它顺口说的变化，接着一搜就都有了
+        try await command("NOOP"); arrived = false
         let mine = era, from = shelf.next, last = looks.isEmpty
-        // 让 Gmail 先刷新一下，不然搜到的可能还是旧结果
-        try await command("NOOP")
         let top = last ? try await search("UID \(from):*").filter { $0 >= from }.max() : nil
         let found = try await search("UID \(from):* UNSEEN\(filter)").filter { $0 >= from }.suffix(Self.most), known = Set(shelf.letters.map(\.id))
-        let new = try await fetch(found.filter { !known.contains($0) })
+        let ids = found.filter { !known.contains($0) }, new = try await fetch(ids), got = Set(new.map(\.id))
         guard mine == era else { return }
-        // 找的时候又来了新的，就还不能挪
-        if let top, looks.isEmpty { shelf.next = min(top, .max - 1) + 1 }
+        // 找的时候又来了新的，就还不能挪。有一时取不到的，停在它前面，下次核对时再取、再说
+        if let top, looks.isEmpty { shelf.next = ids.first { !got.contains($0) } ?? min(top, .max - 1) + 1 }
         keep(new, fresh: new)
     }
 
     /// 核对一遍：哪些没读、哪些在别处读过或归档了。不管新来的，那是 look 的事
     private func sync() async throws {
-        stale = false; changed = false; noted = []
+        // 它顺口说的变化，接着一搜就都有了
+        try await command("NOOP"); stale = false; changed = false; noted = []
         let mine = era, first = shelf.next == 0, p = (Day(Date(), in: .gmt) + -Self.keepDays).parts
         let month = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][p.month - 1]
-        try await command("NOOP")
         let unread = try await search("UNSEEN SINCE \(p.day)-\(month)-\(p.year)\(filter)"), known = Set(shelf.letters.map(\.id))
         let new = try await fetch(unread.suffix(first ? Self.firstMost : Self.most).filter { !known.contains($0) && (first || $0 < shelf.next) })
         // 以为没读、但服务器没列出来的，再单独问一次
@@ -351,7 +370,10 @@ public actor Mailman {
             let replies: [Reply]
             do { replies = try await command("UID FETCH \(list(group)) (UID BODY.PEEK[\(part.number)]<0.\(part.html ? 12_000 : 2_000)>)") } catch MailError.failed { continue }
             for f in replies.compactMap(\.fetched) {
-                guard let id = Self.uid(f), let body = f.first(where: { $0.key.hasPrefix("BODY[") })?.value.data else { continue }
+                guard let id = Self.uid(f) else { continue }
+                // 就在这会儿，在手机上读了
+                if let flags = f["FLAGS"]?.items { letters[id]?.unread = !Self.seen(flags) }
+                guard let body = f.first(where: { $0.key.hasPrefix("BODY[") })?.value.data else { continue }
                 letters[id]?.snippet = MIME.snippet(body, encoding: part.encoding, charset: part.charset, html: part.html)
             }
         }
@@ -361,24 +383,27 @@ public actor Mailman {
     // MARK: 等
 
     private func idle() async throws {
-        guard !arrived, !changed, !stale, jobs.isEmpty else { return }
+        // 歇着的时候，服务器再说有变化也先记着；人要看、要标记，照样马上办
+        var tired = rounds.count > Self.mostRounds
+        guard jobs.isEmpty, tired || (!arrived && !changed && !stale) else { return }
         tag += 1; intake = 0
         let mine = "M\(tag)", e = epoch
         try write("\(mine) IDLE\r\n")
-        let hello = alarm(.seconds(30)), long = alarm(Self.renew), next = looks.first.map { alarm($0) }, nextID = next?.id ?? 0
-        defer { hello.task.cancel(); long.task.cancel(); next?.task.cancel() }
+        let hello = alarm(.seconds(30)), long = alarm(Self.renew), next = looks.first.map { alarm($0) }, nextID = next?.id ?? 0, rest = tired ? alarm(.seconds(60)) : nil, restID = rest?.id ?? 0
+        defer { hello.timer.cancel(); long.timer.cancel(); next?.timer.cancel(); rest?.timer.cancel() }
         // 要等服务器答应了，才能说“不等了”
         var ready = false, leave = false
         while !ready || !leave {
             switch await take() {
-            case .reply(.ready): ready = true; hello.task.cancel()
+            case .reply(.ready): ready = true; hello.timer.cancel()
             // 没等我们说，它自己就不等了，或者根本不答应：当断线处理，隔一会儿再来
             case .reply(.done(tag: mine, _, _, _)): throw MailError.closed
-            case .reply(let r): notice(r); if r.event == "BYE" { throw MailError.closed }; if arrived || changed { leave = true }
+            case .reply(let r): notice(r); if r.event == "BYE" { throw MailError.closed }; if !tired, arrived || changed { leave = true }
             case .closed(e), .broken: throw MailError.closed
             case .timeout(hello.id): throw MailError.timeout
             // 反正要续期，顺便核对一遍：Gmail 不一定会说哪些在手机上读过了
             case .timeout(long.id): stale = true; leave = true
+            case .timeout(restID): tired = false; rounds = []; if arrived || changed || stale { leave = true }
             case .timeout(nextID): if !looks.isEmpty { looks.removeFirst() }; arrived = true; leave = true
             case .nudge, .work: leave = true
             default: continue

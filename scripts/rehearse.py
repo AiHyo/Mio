@@ -26,11 +26,11 @@ def told(due, on): return {'told': {'due': due, 'on': on}}
 class Mio:
     """启动一份 Mio，now 是假装的当前时间"""
 
-    def __init__(self, subs=(), now=None, settings=None, home=None, zone='Asia/Shanghai', gmail=None, wait=0.5, mode='quiet'):
+    def __init__(self, subs=(), now=None, settings=None, home=None, zone='Asia/Shanghai', gmail=None, wait=0.5, mode='quiet', notes=False):
         self.home = home or tempfile.mkdtemp(prefix='mio-')
         if home is None:
             Path(self.home, 'mio.json').write_text(json.dumps({'subscriptions': list(subs), 'settings': {'theme': 'light', **(settings or {})}}))
-        env = {**os.environ, 'MIO_HOME': self.home, 'MIO_REHEARSE': mode, 'TZ': zone, **({'MIO_NOW': now} if now else {}), **({'MIO_MAIL': str(gmail.port), 'MIO_PASS': gmail.password} if gmail else {})}
+        env = {**os.environ, 'MIO_HOME': self.home, 'MIO_REHEARSE': mode, 'TZ': zone, **({'MIO_NOW': now} if now else {}), **({'MIO_MAIL': str(gmail.port), 'MIO_PASS': gmail.password} if gmail else {}), **({'MIO_NOTES': 'ok'} if notes else {})}
         self.p = subprocess.Popen([APP], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
         time.sleep(wait)
 
@@ -154,7 +154,64 @@ def 扣款的先说_邮件排到后面():
 @scene
 def 试用过完变成普通订阅():
     m = Mio([sub('Claude', '2026-12-20', trial=True, cycle={'count': 1, 'unit': 'year'})], now='2026-12-27T09:30:00'); m.do('open', 0.6); assert '已过预计扣款日' in m.text(); home = m.quit(); m = Mio(home=home, now='2026-12-28T09:30:00')
-    s = one(m, 'Claude'); same((s['trial'], s['anchor'], s['leads']), (False, '2027-12-20', [14, 3, 1])); m.quit()
+    s = one(m, 'Claude'); same((s['trial'], s['anchor'], s['leads']), (False, '2026-12-20', [14, 3, 1])); m.quit()
+
+@scene
+def 时钟拨错又拨回来_试用到期日还在():
+    m = Mio([sub('Claude', '2026-12-30', trial=True)], now='2026-12-24T14:00:00'); m.do('jump 1468800', 'wake', 0.3); same(m.state()['下次'], '01-27 09:00:00', '拨到 1 月 10 日'); m.do('jump -1468800', 'wake', 0.3); same(m.state()['下次'], '12-27 09:00:00', '拨回来'); m.quit()
+
+@scene
+def 面板停在别的页面时到点_收起再弹():
+    subs = [sub('Claude', '2026-12-30', **told('2026-12-30', '2026-12-27'))]; m = Mio(subs, now='2026-12-29T08:50:00'); m.do('open', 0.6, 'tab mail', 0.3, 'jump 660', 'wake', 0.3); same((m.state()['卡片'], one(m, 'Claude')['told']['on']), ('', '2026-12-27'), '正看着邮件页')
+    m.do('close', 0.6); same((m.state()['卡片'], one(m, 'Claude')['told']['on']), ('Claude 明天扣款', '2026-12-29'), '收起之后'); m.quit()
+    m = Mio(subs, now='2026-12-29T08:50:00'); m.do('open', 0.6, 'jump 660', 'wake', 0.3); same(one(m, 'Claude')['told']['on'], '2026-12-29', '首页开着就算看到了'); m.do('close', 0.8); same(m.state()['卡片'], ''); m.quit()
+
+@scene
+def 改别的设置不会吞掉夜里压着的():
+    subs = [sub('Claude', '2026-12-30')]; m = Mio(subs, now='2026-12-29T23:30:00'); m.do('theme dark', 0.3); same(m.state()['卡片'], '', '夜里'); m.do('jump 32460', 'wake', 0.4); same(m.state()['卡片'], 'Claude 今天扣款', '早上照样弹'); m.quit()
+    m = Mio(subs, now='2026-12-29T23:30:00'); m.do('window remind', 0.8); m.press('夜间不打扰'); m.do(0.3); same(m.state()['卡片'], 'Claude 明天扣款', '关掉夜间不打扰，马上补弹'); m.quit()
+
+@scene
+def 排着队就退出_重启后补弹():
+    m = Mio([sub('Claude', '2026-12-30', **told('2026-12-30', '2026-12-27'))], now='2026-12-29T08:50:00'); m.do('letter 1', 0.8, 'jump 660', 'wake'); same(m.state()['卡片'], 'GitHub', '邮件还没让开'); home = m.quit()
+    m = Mio(home=home, now='2026-12-29T09:02:00'); m.do(0.4); same(m.state()['卡片'], 'Claude 明天扣款'); m.quit()
+
+
+# ---- 系统通知，用的是假的通知中心 ----
+
+SYS = {'noteStyle': 'system'}
+def claude(**more): return [sub('Claude', '2026-12-30', **{**told('2026-12-30', '2026-12-27'), **more})]
+
+@scene
+def 系统通知_准点弹一条_后备撤掉():
+    m = Mio(claude(), now='2026-12-29T08:59:58', settings=SYS, notes=True); same(m.state()['系统排着'][0], '12-29 09:00:45', '后备'); time.sleep(3); s = m.state(); same((s['系统弹了'], s['卡片'], s['系统排着'][0]), (['Claude 明天扣款'], '', '01-27 09:00:45')); same(one(m, 'Claude')['told']['on'], '2026-12-29')
+    m.do('open', 0.6); same(m.state()['系统弹了'], [], '打开面板就清掉'); m.quit()
+
+@scene
+def 没开着时系统替弹_启动后不重复():
+    for style in ['cat', 'system']:
+        home = Mio(claude(), now='2026-12-29T08:50:00', settings={'noteStyle': style}, notes=True).quit(); m = Mio(home=home, now='2026-12-29T09:05:00', notes=True); m.do(0.4); s = m.state(); same((s['系统弹了'], s['卡片']), (['Claude 明天扣款'], ''), style); same(one(m, 'Claude')['told']['on'], '2026-12-29'); m.quit()
+
+@scene
+def 睡醒时后备先弹了_只留一条():
+    m = Mio(claude(), now='2026-12-29T08:50:00', settings=SYS, notes=True); m.do('jump 900', 'wake', 0.4); s = m.state(); same((s['系统弹了'], s['卡片']), (['Claude 明天扣款'], '')); same(one(m, 'Claude')['told']['on'], '2026-12-29'); m.quit()
+    m = Mio(claude(), now='2026-12-29T08:50:00', notes=True); m.do('jump 900', 'wake', 0.4); s = m.state(); same((s['系统弹了'], s['卡片']), ([], 'Claude 明天扣款'), '猫送来时换成卡片'); m.quit()
+
+@scene
+def 系统没收下就由猫来送():
+    m = Mio(claude(), now='2026-12-29T08:50:00', settings=SYS, notes=True); m.do('refuse', 'jump 620', 'wake', 0.4); same(m.state()['卡片'], 'Claude 明天扣款'); same(one(m, 'Claude')['told']['on'], '2026-12-29'); m.quit()
+    m = Mio(claude(), now='2026-12-29T08:50:00', settings=SYS, notes=True); m.do('refuse', 'blind', 'jump 620', 'wake', 0.4); same((m.state()['卡片'], one(m, 'Claude')['told']['on']), ('', '2026-12-27'), '也没有屏幕'); m.do('see', 0.4); same(m.state()['卡片'], 'Claude 明天扣款', '接上屏幕'); m.quit()
+
+@scene
+def 锁屏和夜里后备也不弹():
+    m = Mio(claude(), now='2026-12-29T08:50:00', settings=SYS, notes=True); m.do('lock', 'jump 630', 'wake', 0.3); s = m.state(); same((s['系统弹了'], s['系统排着'][0]), ([], '01-27 09:00:45'), '锁屏'); m.do('unlock', 0.4); same(m.state()['系统弹了'], ['Claude 明天扣款'], '解锁'); m.quit()
+    m = Mio([sub('Claude', '2026-12-30', leads=(1,))], now='2026-12-29T14:00:00', settings={**SYS, 'remindAt': 23 * 60 + 30}, notes=True); same(m.state()['系统排着'][0], '12-29 22:59:45', '不跨进夜里'); m.quit()
+
+@scene
+def 系统通知上的按钮():
+    m = Mio(claude(), now='2026-12-29T09:30:00', settings=SYS, notes=True); m.do(0.3, 'click two', 0.3); same(one(m, 'Claude')['snooze']['until'], '2026-12-29T03:30:00Z', '2 小时后'); s = m.state(); same((s['下次'], s['系统排着'][0]), ('12-29 11:30:00', '12-29 11:30:45'))
+    m.do('jump 7230', 'wake', 0.4); same(len(m.state()['系统弹了']), 2, '到点再弹'); m.do('click ok', 0.3); same(one(m, 'Claude')['handled'], '2026-12-30'); m.quit()
+    g = Gmail(); a = g.put('Chase <bank@example.com>', '旧的'); m = linked(g, notes=True, **SYS); b = g.put('Chase <bank@example.com>', '账单'); m.until('系统弹了', lambda s: s['系统弹了'] == ['Chase']); same(m.state()['卡片'], ''); m.do('click read', 0.4); same((a.seen, b.seen), (False, True)); m.quit()
 
 
 # ---- 按按钮 ----
@@ -229,7 +286,7 @@ def 备份能导出和导入():
 @scene
 def 导入后设置马上生效():
     g = Gmail(); g.put('商店 <shop@example.com>', '全场五折', category='promotions'); m = linked(g); same(m.state()['未读'], 0); f = Path(m.home, '别处来的.json')
-    f.write_text(json.dumps({'subscriptions': [sub('Claude', '2026-12-25')], 'settings': {'primaryOnly': False, 'theme': 'dark'}})); m.do(f'import {f}'); m.until('推广邮件也列出来', lambda s: s['未读'] == 1); s = m.state(); same((s['订阅'], s['卡片'], s['邮箱']), (1, '', 'live'))
+    f.write_text(json.dumps({'subscriptions': [sub('Claude', '2026-12-25')], 'settings': {'primaryOnly': False, 'theme': 'dark'}})); m.do(f'import {f}'); m.until('推广邮件也列出来', lambda s: s['未读'] == 1); s = m.state(); same((s['订阅'], s['卡片'], s['邮箱']), (1, 'Claude 明天扣款', 'live'), '该提醒的也照常提醒')
     f.write_text(json.dumps({'version': 9, 'subscriptions': []})); assert 'newer' in ''.join(m.do(f'import {f}')); same(len(m.saved()['subscriptions']), 1, '新版的备份不能导入'); m.quit()
 
 @scene
@@ -238,7 +295,7 @@ def 撤销只改回那一项():
 
 @scene
 def 试试看不碰真数据():
-    g = Gmail(); a = g.put('Chase <bank@example.com>', '账单'); m = linked(g); m.do('import ' + str(write(m.home, [sub('Claude', '2026-12-25')])), 'window remind', 0.9); m.press('来一条试试'); m.do(0.6); same(m.state()['卡片'], 'Claude 明天扣款'); m.press('知道了'); m.do(0.6); same((m.state()['卡片'], one(m, 'Claude').get('handled')), ('', None))
+    g = Gmail(); a = g.put('Chase <bank@example.com>', '账单'); m = linked(g); m.do('import ' + str(write(m.home, [sub('Claude', '2026-12-25', **told('2026-12-25', '2026-12-24'))])), 'window remind', 0.9); m.press('来一条试试'); m.do(0.6); same(m.state()['卡片'], 'Claude 明天扣款'); m.press('知道了'); m.do(0.6); same((m.state()['卡片'], one(m, 'Claude').get('handled')), ('', None))
     m.do('window mail', 0.6); m.press('来一封试试'); m.do(0.6); same(m.state()['卡片'], 'Chase'); m.press('标为已读'); m.do(0.8); same((m.state()['未读'], a.seen), (1, False)); m.quit()
 
 @scene
@@ -263,11 +320,11 @@ def 换语言马上生效():
 
 ME = 'me@example.com'
 def write(home, subs): f = Path(home, '临时备份.json'); f.write_text(json.dumps({'subscriptions': subs})); return f
-def linked(g, home=None, **settings):
+def linked(g, home=None, notes=False, **settings):
     """已经连好、第一次列完的状态"""
     if home is None:
         home = tempfile.mkdtemp(prefix='mio-'); Path(home, 'mio.json').write_text(json.dumps({'subscriptions': [], 'settings': {'theme': 'light', 'mailAccount': ME, **settings}}))
-    m = Mio(home=home, now=NOW, gmail=g); m.until('连上', lambda s: s['邮箱'] == 'live'); return m
+    m = Mio(home=home, now=NOW, gmail=g, notes=notes); m.until('连上', lambda s: s['邮箱'] == 'live'); return m
 
 @scene
 def 第一次连接_列出未读但不弹():
@@ -288,10 +345,34 @@ def 新邮件马上弹_多封合并():
 @scene
 def 搜索慢半拍也只弹一次_之后不再问():
     """Gmail 说来了信，有时要过几秒才搜得到。隔 5 秒、25 秒再各找一次，然后就安静地等。"""
-    g = Gmail(); m = linked(g); g.settle(); g.put('Chase <bank@example.com>', '账单', lag=3); time.sleep(2); same(m.state()['卡片'], '', '还搜不到')
-    s = m.until('再找一次就有了', lambda s: s['卡片'], 7); same(s['内容'][0], '账单'); m.do('fold', 0.6); n = g.count('SEARCH'); end = time.time() + 32
-    while g.count('SEARCH') < n + 2 and time.time() < end: time.sleep(0.3); same(m.state()['卡片'], '', '不该再弹')
-    g.settle(); n = len(g.log); time.sleep(3); same(g.log[n:], [], '空闲时不该再去问服务器'); home = m.quit(); m = linked(g, home); m.do(1.5); same(m.state()['卡片'], '', '重启后也不再弹'); m.quit()
+    g = Gmail(); m = linked(g); g.settle(); start = len(g.log); g.put('Chase <bank@example.com>', '账单', lag=3); time.sleep(2); same(m.state()['卡片'], '', '还搜不到')
+    s = m.until('再找一次就有了', lambda s: s['卡片'], 7); same(s['内容'][0], '账单'); m.do('fold', 0.6); wait(g, 'UID SEARCH UID 101:*', lambda: same(m.state()['卡片'], '', '不该再弹'))
+    g.settle(); same([' '.join(l.split()[:2]) for l in g.log[start:]], ['NOOP', 'UID SEARCH', 'IDLE', 'NOOP', 'UID SEARCH', 'UID FETCH', 'UID FETCH', 'IDLE', 'NOOP', 'UID SEARCH', 'UID SEARCH', 'IDLE'], '一封邮件前后问的话'); n = len(g.log); time.sleep(3); same(g.log[n:], [], '空闲时不该再去问服务器'); home = m.quit(); m = linked(g, home); m.do(1.5); same(m.state()['卡片'], '', '重启后也不再弹'); m.quit()
+
+def wait(g, line, check=lambda: None, limit=36):
+    """等服务器收到这一句：找新邮件的第三遍，最后才会不带条件地搜一次"""
+    end = time.time() + limit
+    while line not in g.log:
+        assert time.time() < end, f'等了 {limit} 秒没等到 {line}'
+        time.sleep(0.3); check()
+
+@scene
+def 一时取不到的_取到了照样弹():
+    """三遍都取不到，就停在它前面，下次核对时再取"""
+    g = Gmail(); m = linked(g); g.settle(); g.refuse = 'UID FETCH 101 '; g.put('Chase <bank@example.com>', '账单'); wait(g, 'UID SEARCH UID 101:*'); g.settle(); s = m.state(); same((s['卡片'], s['未读']), ('', 0), '还取不到')
+    g.refuse = None; m.do('wake'); same(m.until('取到了', lambda s: s['卡片'])['内容'][0], '账单'); m.quit()
+
+@scene
+def 刚到就在手机上读了_不弹():
+    g = Gmail(); m = linked(g); g.sneak = True; g.put('Chase <bank@example.com>', '账单'); m.until('收到', lambda s: s['信']); m.do(1); s = m.state(); same((s['卡片'], s['未读']), ('', 0)); m.quit()
+
+@scene
+def 服务器说个不停也不跟着转():
+    g = Gmail(); g.put(subject='甲'); m = linked(g); g.chatty = True; g.put(subject='乙'); time.sleep(5); n = len(g.log); assert n < 120, f'5 秒里问了 {n} 句'; time.sleep(2); assert len(g.log) - n <= 10, f'该歇着了，又问了 {len(g.log) - n} 句'; g.put(subject='丙'); m.do('wake'); m.until('人要看，还是马上去看', lambda s: s['未读'] == 3); m.quit()
+
+@scene
+def 自动重试不打断手动连接():
+    g = Gmail(); g.put(); m = linked(g); g.password = 'changedchangedch'; g.drop(); m.until('失效', lambda s: s['邮箱'] == 'broken', 8); g.slow = 2; m.do('window mail', 0.9); m.fill('应用专用密码', 'changedchangedch'); m.press('连接'); m.do('stale', 'wake', 0.2, 'stale', 'open', 0.5); m.until('用新密码连上', lambda s: s['邮箱'] == 'live'); m.quit()
 
 @scene
 def 标记被拒绝也照样收信():
@@ -315,7 +396,7 @@ def 邮件编号作废后重新列():
 def 连到一半重来_只留一条连接():
     g = Gmail(); g.put(); g.slow = 4; m = Mio(now=NOW, gmail=g)
     for i in range(2): m.do('window mail', 0.8); m.fill('Gmail 地址', ME); m.fill('应用专用密码', 'abcd efgh ijkl mnop'); m.press('连接'); m.do('shut', 0.5)
-    m.until('连上', lambda s: s['邮箱'] == 'live', 12); m.do(1); same(len(g.live), 1, '连接数'); same(m.saved()['settings']['mailAccount'], ME); m.quit()
+    m.until('连上', lambda s: s['邮箱'] == 'live', 12); m.do(1); same((len(g.live), g.most), (1, 1), '现在的、同时最多的连接数'); same(m.saved()['settings']['mailAccount'], ME); m.quit()
 
 @scene
 def 断线会重连并补上():

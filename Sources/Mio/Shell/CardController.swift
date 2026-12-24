@@ -14,6 +14,8 @@ final class CardController: NSObject {
     private var watcher: Any?
     private(set) var showing: Note?
     var onOpen: (_ mail: Bool) -> Void = { _ in }
+    /// 扣款卡片真的亮出来了。只是排着队的不算
+    var onShown: ([Reminder]) -> Void = { _ in }
 
     init(model: Model, status: StatusItem) { self.model = model; self.status = status }
 
@@ -24,13 +26,15 @@ final class CardController: NSObject {
         let up = stage.phase != .shrink && stage.phase != .gone
         if up, now.demo || (!note.demo && now.isMail == note.isMail) {
             let new = now.demo ? note : merge(now, note)
-            showing = new; Motion.run { stage.note = new }; countdown()
+            showing = new; Motion.run { stage.note = new }; countdown(); tell(note)
             return true
         }
         queue(note)
         if up, now.isMail, !note.isMail, !note.demo { queue(now); close() }
         return true
     }
+
+    private func tell(_ note: Note) { if !note.demo, !note.isMail { onShown(note.charges) } }
 
     private func merge(_ old: Note, _ new: Note) -> Note {
         if old.isMail { return Note(letters: new.letters + old.letters.filter { m in !new.letters.contains { $0.id == m.id } }, details: model.settings.mailDetails) }
@@ -63,7 +67,7 @@ final class CardController: NSObject {
         status.bump()
         DispatchQueue.main.async { stage.drop() }
         NSAccessibility.post(element: p, notification: .announcementRequested, userInfo: [.announcement: ([note.title] + note.lines).joined(separator: T("，")), .priority: NSAccessibilityPriorityLevel.high.rawValue])
-        countdown()
+        countdown(); tell(note)
         return true
     }
 

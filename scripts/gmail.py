@@ -1,5 +1,5 @@
 """只在本机跑的假 Gmail，给 rehearse.py 用。说的是同一套 IMAP，可以随时投信、断线、改密码、装死、拒绝某条命令。"""
-import base64, re, socket, threading, time
+import base64, re, select, socket, threading, time
 from email.header import Header
 
 
@@ -23,6 +23,8 @@ class Gmail:
     def __init__(self, password='abcdefghijklmnop'):
         self.password, self.letters, self.next, self.log, self.idle, self.live, self.down, self.dead = password, [], 101, [], set(), set(), False, False
         self.refuse, self.validity, self.slow = None, 7, 0
+        # 每次都顺口说一句没有编号的“有变化”；取正文时插一句“这封在手机上读过了”；同时最多有过几条连接
+        self.chatty, self.sneak, self.most = False, False, 0
         self.lock = threading.RLock(); self.sock = socket.create_server(('127.0.0.1', 0)); self.port = self.sock.getsockname()[1]
         threading.Thread(target=self._listen, daemon=True).start()
 
@@ -78,13 +80,14 @@ class Gmail:
             threading.Thread(target=self._talk, args=(c,), daemon=True).start()
 
     def _talk(self, c):
-        self.live.add(c); self._send(c, '* OK Gimap ready for requests')
+        if self.slow: time.sleep(0.05)
+        self.live.add(c); self.most = max(self.most, len(self.live)); self._send(c, '* OK Gimap ready for requests')
         waiting = None
         try:
             for raw in c.makefile('rb'):
                 line = raw.decode().rstrip('\r\n')
                 if self.dead: continue
-                if self.slow and 'AUTHENTICATE' in line: time.sleep(self.slow)
+                if self.slow and 'AUTHENTICATE' in line and select.select([c], [], [], self.slow)[0]: break  # 对方等不及，先挂断了
                 with self.lock:
                     if waiting:
                         assert line == 'DONE', line
@@ -92,7 +95,9 @@ class Gmail:
                     tag, cmd = line.split(' ', 1); self.log.append(re.sub(r'(AUTHENTICATE PLAIN) .*', r'\1', cmd))
                     if self.refuse and cmd.startswith(self.refuse): self._send(c, f'{tag} NO [CANNOT] Not allowed (Failure)')
                     elif cmd == 'IDLE': waiting = tag; self.idle.add(c); self._send(c, '+ idling')
-                    else: self._send(c, self._answer(tag, cmd))
+                    else:
+                        if self.chatty: self._send(c, '* 1 FETCH (FLAGS (\\Seen))')
+                        self._send(c, self._answer(tag, cmd))
         except OSError: pass
         finally: self.idle.discard(c); self.live.discard(c); c.close()
 
@@ -118,6 +123,7 @@ class Gmail:
             for n, m in enumerate(self.letters, 1):
                 if str(m.uid) not in r[1].split(','): continue
                 want, item = r[2], [f'UID {m.uid}'.encode()]
+                if self.sneak and 'BODY.PEEK[1]' in want: m.seen = True; out += b'* %d FETCH (UID %d FLAGS (\\Seen))\r\n' % (n, m.uid)
                 if 'X-GM-THRID' in want: item.insert(0, f'X-GM-THRID {0x1234567890 + m.uid}'.encode())
                 if 'INTERNALDATE' in want: item.append(f'INTERNALDATE "{m.date}"'.encode())
                 if 'FLAGS' in want: item.append(b'FLAGS (\\Seen)' if m.seen else b'FLAGS ()')

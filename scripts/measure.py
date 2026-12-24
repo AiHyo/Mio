@@ -3,10 +3,13 @@
 
     scripts/measure.py            先编译再量
     scripts/measure.py --quick    直接量上次编译的
+    scripts/measure.py --long 30  开着 30 分钟，每分钟记一次，看会不会越用越多（不编译）
 
-量的是和正式版同样优化的版本：12 个订阅，连着本机的假 Gmail，40 封邮件。
+大小量的是正式版，其余量的是和它同样优化、能照剧本演的版本：12 个订阅，连着本机的假 Gmail，40 封邮件。
+刚连上邮箱的头半分钟要多找两遍新邮件，“空闲”量的是那之后。
 """
 import ctypes, json, os, subprocess, sys, tempfile, time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -18,7 +21,7 @@ from gmail import Gmail
 # 项目：(预算, 单位, 说明)
 BUDGET = {
     '安装大小': (5, 'MB'), '启动到能用': (600, '毫秒'), '启动后内存': (20, 'MB'), '用过之后的内存': (40, 'MB'), '再开关 20 次多占': (3, 'MB'), '面板开着时内存': (45, 'MB'), '管理窗口关掉后内存': (48, 'MB'),
-    '第一次点开': (200, '毫秒'), '之后点开': (100, '毫秒'), '空闲处理器': (0.05, '%'), '空闲唤醒': (1, '次/秒'), '面板开着不动时处理器': (1, '%'), '收一封邮件并弹卡片': (250, '毫秒处理器时间'),
+    '第一次点开': (200, '毫秒'), '之后点开': (100, '毫秒'), '空闲处理器': (0.01, '%'), '空闲唤醒': (0.2, '次/秒'), '面板开着不动时处理器': (1, '%'), '收一封邮件并弹卡片': (250, '毫秒处理器时间'),
 }
 
 
@@ -37,36 +40,64 @@ def usage(pid):
     return {'cpu': (u.user + u.system) * TICK, 'wake': u.idle_wake + u.wake, 'mem': u.footprint / 1048576}
 
 
-def main():
-    if '--quick' not in sys.argv: subprocess.run([ROOT / 'scripts/build.sh', 'check'], check=True, stdout=subprocess.DEVNULL)
-    app = ROOT / 'build/Mio-check.app'; rehearse.APP = app / 'Contents/MacOS/Mio'
-    got = {'安装大小': sum(f.stat().st_size for f in app.rglob('*') if f.is_file()) / 1e6}
-
+def start():
+    """开一份装着日常数据的 Mio。返回它、它的邮箱、启动用了多少毫秒"""
     g = Gmail()
     for i in range(40): g.put(f'发件人{i % 9} <{i % 9}@example.com>', f'第 {i} 封邮件的标题', '正文的第一行，写得稍微长一点，和平时收到的差不多。', age=(40 - i) * 3600, seen=i % 3 == 0)
     today = date.today(); names = ['Claude Pro', 'ChatGPT Plus', 'iCloud+', 'YouTube Premium', 'GitHub Copilot', '1Password', 'DMIT', 'Netflix', 'Spotify', '健身房', 'Notion', '域名']
     day = lambda i: (today + timedelta(1 + i * 5)).isoformat(); subs = [rehearse.sub(n, day(i), group=['AI', '服务器', ''][i % 3], **rehearse.told(day(i), today.isoformat())) for i, n in enumerate(names)]
     home = tempfile.mkdtemp(prefix='mio-')
     Path(home, 'mio.json').write_text(json.dumps({'subscriptions': subs, 'settings': {'theme': 'light', 'mailAccount': 'me@example.com', 'quiet': False}}))
+    t = time.time(); m = rehearse.Mio(home=home, gmail=g, wait=0); m.do('state'); took = (time.time() - t) * 1000
+    m.until('连上', lambda s: s['邮箱'] == 'live'); return m, g, took
+
+
+def over(pid, seconds):
+    """这几秒里平均用了多少处理器（%），一秒醒几次"""
+    a = usage(pid); time.sleep(seconds); b = usage(pid)
+    return (b['cpu'] - a['cpu']) / seconds * 100, (b['wake'] - a['wake']) / seconds
+
+
+def idle():
+    """等连接后的补查都做完，再看平时挂着的样子"""
+    m, _, _ = start(); time.sleep(36); got = over(m.p.pid, 20); m.quit(); return got
+
+
+def long(minutes):
+    """像平时那样挂着：每 5 分钟来一封邮件、打开一次面板，其余时间不碰"""
+    m, g, _ = start(); m.do(3); pid = m.p.pid; print('分钟    处理器%   唤醒/秒   内存MB', flush=True)
+    for i in range(1, minutes + 1):
+        busy = i % 5 == 0
+        if busy: g.put(f'发件人 <{i}@example.com>', f'第 {i} 分钟的邮件'); m.do(4, 'open', 1, 'tab mail', 0.5, 'close')
+        cpu, wake = over(pid, 60 - 5.6 * busy); print(f'{i:4d}   {cpu:7.3f}   {wake:7.2f}   {usage(pid)["mem"]:7.2f}{"   来邮件，开过面板" if busy else ""}', flush=True)
+    m.quit()
+
+
+def main():
+    app = ROOT / 'build/Mio-check.app'; rehearse.APP = app / 'Contents/MacOS/Mio'
+    if '--long' in sys.argv: return long(int(sys.argv[-1]))
+    if '--quick' not in sys.argv:
+        # 正式版也编一遍：大小以它为准，也免得只有演练版能编过
+        for p in [subprocess.Popen([ROOT / 'scripts/build.sh', kind], stdout=subprocess.DEVNULL) for kind in ('check', 'release')]:
+            if p.wait(): sys.exit('没有编译成功')
+    got = {'安装大小': sum(f.stat().st_size for f in (ROOT / 'build/Mio.app').rglob('*') if f.is_file()) / 1e6}
 
     # 刚编译完第一次运行，系统要先检查签名，不算数
     warm = rehearse.Mio(wait=0); warm.do('state'); warm.quit()
-    t = time.time(); m = rehearse.Mio(home=home, gmail=g, wait=0); m.do('state'); got['启动到能用'] = (time.time() - t) * 1000
-    pid = m.p.pid; clock = lambda what: float(next(l for l in m.do(what) if l.startswith('耗时'))[3:])
-    m.until('连上', lambda s: s['邮箱'] == 'live'); m.do(3); got['启动后内存'] = usage(pid)['mem']
+    with ThreadPoolExecutor() as pool:
+        calm = pool.submit(idle); time.sleep(2)
+        m, g, got['启动到能用'] = start(); pid = m.p.pid; clock = lambda what: float(next(l for l in m.do(what) if l.startswith('耗时'))[3:])
+        m.do(3); got['启动后内存'] = usage(pid)['mem']
 
-    a = usage(pid); time.sleep(20); b = usage(pid)
-    got['空闲处理器'] = (b['cpu'] - a['cpu']) / 20 * 100; got['空闲唤醒'] = (b['wake'] - a['wake']) / 20
+        got['第一次点开'] = clock('clock panel'); m.do(1.2); got['面板开着不动时处理器'], _ = over(pid, 5); m.do('tab mail', 0.6); got['面板开着时内存'] = usage(pid)['mem']
+        m.do('close', 1.6); got['用过之后的内存'] = first = usage(pid)['mem']
+        times = []
+        for i in range(20): times.append(clock('clock panel')); m.do(0.35, *(['tab mail', 0.2] if i % 2 else []), 'close', 0.3)
+        m.do(1.6); got['之后点开'] = sorted(times)[len(times) // 2]; got['再开关 20 次多占'] = usage(pid)['mem'] - first
 
-    got['第一次点开'] = clock('clock panel'); m.do(1.2); a = usage(pid); time.sleep(5); b = usage(pid)
-    got['面板开着不动时处理器'] = (b['cpu'] - a['cpu']) / 5 * 100; m.do('tab mail', 0.6); got['面板开着时内存'] = usage(pid)['mem']
-    m.do('close', 1.6); got['用过之后的内存'] = first = usage(pid)['mem']
-    times = []
-    for i in range(20): times.append(clock('clock panel')); m.do(0.35, *(['tab mail', 0.2] if i % 2 else []), 'close', 0.3)
-    m.do(1.6); got['之后点开'] = sorted(times)[len(times) // 2]; got['再开关 20 次多占'] = usage(pid)['mem'] - first
-
-    a = usage(pid); g.put('Chase <bank@example.com>', '账单', '1 月 18 日还款'); m.do(2.6, 'fold', 1.2); b = usage(pid); got['收一封邮件并弹卡片'] = (b['cpu'] - a['cpu']) * 1000
-    m.do('window subs', 1.2, 'window mail', 0.5, 'window look', 0.5, 'shut', 2); got['管理窗口关掉后内存'] = usage(pid)['mem']; m.quit()
+        a = usage(pid); g.put('Chase <bank@example.com>', '账单', '1 月 18 日还款'); m.do(2.6, 'fold', 1.2); b = usage(pid); got['收一封邮件并弹卡片'] = (b['cpu'] - a['cpu']) * 1000
+        m.do('window subs', 1.2, 'window mail', 0.5, 'window look', 0.5, 'shut', 2); got['管理窗口关掉后内存'] = usage(pid)['mem']; m.quit()
+        got['空闲处理器'], got['空闲唤醒'] = calm.result()
 
     bad = 0
     for name, (limit, unit) in BUDGET.items():
@@ -75,4 +106,4 @@ def main():
     print('都在预算内' if not bad else f'{bad} 项超出预算'); return bad
 
 
-if __name__ == '__main__': sys.exit(main() > 0)
+if __name__ == '__main__': sys.exit((main() or 0) > 0)

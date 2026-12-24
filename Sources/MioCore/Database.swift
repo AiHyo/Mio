@@ -33,7 +33,7 @@ public struct Settings: Hashable, Sendable {
     public func defaultLeads(for cycle: Cycle, trial: Bool) -> [Int] {
         let days = cycle.shortestDays
         let list = trial ? leads["trial"] : leads[cycle.key]
-        return (list ?? (days > 100 ? [7, 1] : days > 7 ? [3, 1] : [1])).filter { $0 < days }.sorted(by: >)
+        return (list ?? (days > 100 ? [7, 1] : days > 7 ? [3, 1] : [1])).filter { $0 >= 0 && $0 < days }.sorted(by: >)
     }
 }
 

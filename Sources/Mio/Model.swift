@@ -92,6 +92,8 @@ enum Tab { case subs, mail }
     static func short(_ s: String) -> String { var room = 24; return String(s.prefix { c in room -= c.isASCII ? 1 : 2; return room >= 0 }) }
     var groups: [String] { var seen: [String] = []; for s in subs where !s.group.isEmpty && !seen.contains(s.group) { seen.append(s.group) }; return seen }
     var plan: ReminderPlan { ReminderPlan(remindAt: settings.remindAt, quiet: settings.quiet) }
+    /// 面板停在订阅首页，该处理的扣款就摆在最上面
+    var atHome: Bool { tab == .subs && panel.pages.isEmpty }
 
     func sub(_ id: UUID) -> Subscription? { subs.first { $0.id == id } }
     /// 没记图标的按名字认，以后图标表变大了，旧数据也能用上
@@ -124,8 +126,12 @@ enum Tab { case subs, mail }
     func change(_ id: UUID, soon: Bool = false, _ edit: (inout Subscription) -> Void) {
         guard let i = db.subscriptions.firstIndex(where: { $0.id == id }) else { return }
         // 先改副本再放回去：改的过程中可能还要读别的数据
-        var s = db.subscriptions[i]; edit(&s)
-        if s != db.subscriptions[i] { db.subscriptions[i] = s; changed(soon: soon) }
+        let old = db.subscriptions[i], now = Now.date
+        var s = old; edit(&s)
+        guard s != old else { return }
+        // 因为这一改才到点的，改的人就在眼前，不用再弹。本来就该弹的不受影响
+        if plan.due([old], now: now).isEmpty, let r = plan.due([s], now: now).first { plan.tell(&s, r) }
+        db.subscriptions[i] = s; changed(soon: soon)
     }
 
     func set(_ edit: (inout Settings) -> Void) {
@@ -137,12 +143,12 @@ enum Tab { case subs, mail }
         changed()
     }
 
-    /// 这些提醒送到了。不写是哪些，就是现在该弹的全部：打开面板、正在编辑，都算看到了。
-    func reminded(_ list: [Reminder]? = nil, save now: Bool = true) {
+    /// 这些提醒送到了。不写是哪些，就是现在该弹的全部
+    func reminded(_ list: [Reminder]? = nil) {
         let plan = plan
         var all = subs
         for r in list ?? plan.due(all, now: Now.date) { if let i = all.firstIndex(where: { $0.id == r.subscription }) { plan.tell(&all[i], r) } }
-        if all != subs { db.subscriptions = all; if now { save() } }
+        if all != subs { db.subscriptions = all; save() }
     }
 
     private func changed(soon: Bool = false) {
@@ -281,7 +287,7 @@ enum Tab { case subs, mail }
 
 /// 现在几点。测试时可以整体挪动，例如 MIO_NOW=2026-12-25T08:59:50
 enum Now {
-    static let shift: TimeInterval = {
+    static var shift: TimeInterval = {
         guard let text = ProcessInfo.processInfo.environment["MIO_NOW"] else { return 0 }
         let f = DateFormatter(); f.locale = Money.plain; f.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
         return f.date(from: text)?.timeIntervalSinceNow ?? 0

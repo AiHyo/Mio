@@ -22,6 +22,8 @@ final class PanelController: NSObject, NSWindowDelegate {
     private var closing = false
     var openPane: (Pane?) -> Void = { _ in }
     var onOpen: () -> Void = {}
+    /// 收起来了。home 是收起前停在订阅首页
+    var onClose: (_ home: Bool) -> Void = { _ in }
 
     init(model: Model, status: StatusItem) { self.model = model; self.status = status }
 
@@ -33,9 +35,11 @@ final class PanelController: NSObject, NSWindowDelegate {
 
     func toggle() { if isOpen { close() } else if Date().timeIntervalSince(left) > 0.35 { open() } }
 
-    func open() {
-        guard !isOpen else { window?.makeKeyAndOrderFront(nil); return }
+    /// first 在亮出来之前先翻到要看的那一页
+    func open(_ first: () -> Void = {}) {
+        guard !isOpen else { first(); window?.makeKeyAndOrderFront(nil); return }
         if window != nil { teardown() }
+        first()
         guard let screen = status.screen else { return }
         let icon = status.frame ?? NSRect(x: screen.frame.maxX - 300, y: screen.visibleFrame.maxY, width: 30, height: 24)
         let side = PanelMetrics.side, area = screen.visibleFrame, top = min(icon.minY, area.maxY) - 6
@@ -60,7 +64,11 @@ final class PanelController: NSObject, NSWindowDelegate {
         guard let w = window, let stage, !closing else { return }
         closing = true; unwatch(); status.highlight(false); model.save()
         withAnimation(.easeOut(duration: Motion.calm ? 0.08 : 0.15)) { stage.shown = false }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { [weak self] in if self?.window === w { self?.teardown() } }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { [weak self] in
+            guard let self, window === w else { return }
+            let home = model.atHome
+            teardown(); onClose(home)
+        }
     }
 
     private func teardown() {

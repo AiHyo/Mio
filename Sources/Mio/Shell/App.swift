@@ -25,7 +25,7 @@ final class App: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        takeOver()
+        guard takeOver() else { return }
         let store = Store(folder: Self.folder), (saved, from) = store.load()
         if from == .newer || from == .stuck { refuse(from, store.file); return }
         model = Model(store: store, saved: saved, from: from)
@@ -34,7 +34,7 @@ final class App: NSObject, NSApplicationDelegate {
         cards = CardController(model: model, status: status)
         system = SystemNotes(model: model)
         alarm = Alarm(model: model, cards: cards, system: system)
-        alarm.panelIsOpen = { [weak self] in self?.panel.isOpen ?? false }
+        alarm.sight = { [weak self] in guard let self, panel.isOpen else { return .closed }; return model.atHome ? .home : .away }
         system.onChange = { [weak self] in guard let self else { return }; model.notesDenied = system.denied; alarm.replan() }
         service = Service(model: model, cards: cards, system: system, hotkey: hotkey)
         window = WindowController(model: model, service: service)
@@ -44,6 +44,8 @@ final class App: NSObject, NSApplicationDelegate {
         cards.onOpen = { [weak self] in self?.openPanel(mail: $0) }
         system.onOpen = { [weak self] in self?.openPanel(mail: $0) }
         panel.onOpen = { [weak self] in self?.seen() }
+        // 在别的页面时到点的，收起面板再弹
+        panel.onClose = { [weak self] home in guard let self, started else { return }; if home { model.reminded() }; alarm.check() }
         status.onClick = { [weak self] in self?.panel.toggle() }
         status.menu = { [weak self] in self?.menu() ?? NSMenu() }
         model.onChange = { [weak self] in self?.updateIcon() }
@@ -52,36 +54,46 @@ final class App: NSObject, NSApplicationDelegate {
         let center = NotificationCenter.default, refresh: @Sendable (Notification) -> Void = { [weak self] _ in MainActor.assumeIsolated { self?.wakeUp() } }
         for name in [Notification.Name.NSCalendarDayChanged, .NSSystemClockDidChange, .NSSystemTimeZoneDidChange] { center.addObserver(forName: name, object: nil, queue: .main, using: refresh) }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main, using: refresh)
-        DistributedNotificationCenter.default().addObserver(forName: .init("com.apple.screenIsUnlocked"), object: nil, queue: .main, using: refresh)
+        DistributedNotificationCenter.default().addObserver(forName: .init("com.apple.screenIsUnlocked"), object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.unlocked() } }
         center.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.screenBack() } }
         model.mail.onChange = { [weak self] in self?.updateIcon() }
         model.mail.onFresh = { [weak self] in self?.newMail($0) }
         model.mail.start(model.settings.mailAccount, primaryOnly: model.settings.primaryOnly)
         apply(); ready = true; updateIcon()
         // 先弄清系统替我们弹过哪些，再看有没有该提醒的，免得同一条说两遍
-        system.begin { [weak self] shown in
-            guard let self else { return }
+        Task {
+            let shown = await system.begin()
             started = true; model.reminded(model.plan.covered(model.plan.due(model.subs, now: Now.date), by: shown)); alarm.check(); askOnce()
         }
         // 第一次打开时直接亮出面板，让人知道它在哪；等图标先在菜单栏里站好
         if model.fresh, !Shelf.staged { DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in self?.panel.open() } }
         #if DEBUG || REHEARSAL
-        Rehearsal.start(.init(model: model, panel: panel, status: status, cards: cards, alarm: alarm, window: window))
+        Rehearsal.start(.init(model: model, panel: panel, status: status, cards: cards, alarm: alarm, window: window, system: system))
         #endif
     }
 
     func applicationWillTerminate(_ notification: Notification) { model?.save(); model?.mail.save() }
 
     /// 已经有一份 Mio 开着（比如旧版本），让它先存好退出，免得两份抢同一个数据文件。同时打开的，后开的留下。
-    private func takeOver() {
-        guard !Shelf.staged, let id = Bundle.main.bundleIdentifier else { return }
+    /// 返回假表示旧的没退出，这一份就不开了
+    private func takeOver() -> Bool {
+        guard !Shelf.staged, let id = Bundle.main.bundleIdentifier else { return true }
         func order(_ a: NSRunningApplication) -> (Date, pid_t) { (a.launchDate ?? .distantPast, a.processIdentifier) }
         let others = NSRunningApplication.runningApplications(withBundleIdentifier: id).filter { $0 != .current && order($0) < order(.current) }
-        guard !others.isEmpty else { return }
+        func gone(within seconds: Double) -> Bool {
+            let limit = Date() + seconds
+            while others.contains(where: { !$0.isTerminated }) { if Date() > limit { return false }; RunLoop.current.run(until: Date() + 0.05) }
+            return true
+        }
         others.forEach { $0.terminate() }
-        let limit = Date() + 3
-        while others.contains(where: { !$0.isTerminated }), Date() < limit { RunLoop.current.run(until: Date() + 0.05) }
-        others.filter { !$0.isTerminated }.forEach { $0.forceTerminate() }
+        if gone(within: 8) { return true }
+        // 卡死了才强制退出，而且先问过用户
+        let a = NSAlert()
+        a.messageText = T("之前开着的 Mio 没有反应"); a.informativeText = T("可以强制退出它，再打开这一份。最后几秒的改动可能没存上。"); a.addButton(withTitle: T("强制退出")); a.addButton(withTitle: T("取消"))
+        NSApp.activate()
+        if a.runModal() == .alertFirstButtonReturn { others.forEach { $0.forceTerminate() }; if gone(within: 5) { return true } }
+        NSApp.terminate(nil)
+        return false
     }
 
     /// 数据动不得时说清楚就退出，不冒险覆盖
@@ -109,6 +121,13 @@ final class App: NSObject, NSApplicationDelegate {
         if !held.isEmpty, !Presence.locked { let list = held; held = []; DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.newMail(list) } }
     }
 
+    /// 解锁动画走完再说话。系统偶尔慢一拍才承认已经解锁，所以多看几次。
+    private func unlocked(_ tries: Int = 3) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+            if Presence.locked, tries > 0 { self?.unlocked(tries - 1) } else { self?.wakeUp() }
+        }
+    }
+
     /// 屏幕有变化：之前没地方放的，现在送
     private func screenBack() { cards.next(); if alarm.waiting || !held.isEmpty { wakeUp() } }
 
@@ -120,20 +139,23 @@ final class App: NSObject, NSApplicationDelegate {
         let list = letters.filter { m in !model.settings.muted.contains(m.address) && model.mail.letters.contains { $0.id == m.id && $0.thread == m.thread && $0.unread } }
         guard let newest = list.first, !(model.settings.quiet && Quiet.contains(Now.date, in: .current)) else { return }
         if Presence.locked { held += list; return }
-        guard panel.isOpen else { if !service.deliver(list) { held += list }; return }
+        guard panel.isOpen else { Task { if !(await service.deliver(list)) { held += list } }; return }
         // 面板开着就在面板里说一声，不再叠一张卡片
         if model.tab == .subs, model.panel.toast?.undo == nil { model.panel.say(list.count > 1 ? T("来了 %d 封新邮件", list.count) : model.settings.mailDetails ? T("%@ 发来新邮件", newest.from) : T("来了一封新邮件")) }
     }
 
-    /// 打开面板就等于看到了
-    private func seen() { cards.close(all: true); model.reminded(); system.clearDelivered(mail: true); system.refresh() }
+    /// 打开面板，卡片就收起来。扣款要首页露出来了，才算看到
+    private func seen() {
+        cards.close(all: true); system.refresh()
+        if model.atHome { model.reminded(); system.clear(.charges, .mail) } else { system.clear(.mail) }
+    }
 
     /// 打开窗口时面板自动收起
     private func openWindow(_ pane: Pane?) { panel.close(); window.open(pane) }
 
-    private func openPanel(mail: Bool) { panel.open(); if mail { model.tab = .mail } }
+    private func openPanel(mail: Bool) { panel.open { if mail { model.tab = .mail } } }
 
-    private func edited() { guard ready else { return }; apply(); alarm.edited(); askOnce() }
+    private func edited() { guard ready else { return }; apply(); if started { alarm.check() }; askOnce() }
 
     /// 让变了的设置生效。在窗口里改、导入备份，走的都是这里。
     private func apply() {
@@ -156,7 +178,7 @@ final class App: NSObject, NSApplicationDelegate {
         return m
     }
 
-    @objc private func addSubscription() { panel.open(); model.panel.push(.add) }
+    @objc private func addSubscription() { panel.open { if model.panel.pages.last != .add { model.panel.push(.add) } } }
     @objc private func openSettings() { openWindow(.remind) }
     @objc private func quit() { NSApp.terminate(nil) }
 }

@@ -131,6 +131,7 @@ func sub(_ name: String, cycle: Cycle = .monthly, _ day: Day, leads: [Int] = [3,
         #expect(!tidy(Day(2026, 12, 20)) && !tidy(today), "没到期，和刚过期的 7 天里都不动")
         #expect(tidy(Day(2026, 12, 28)) && !s.trial && s.leads == [14, 3, 1] && s.next(from: today).day == Day(2027, 12, 20))
         #expect(!tidy(Day(2026, 12, 29)))
+        #expect(s.anchor == Day(2026, 12, 20), "起点不动：时钟一时走错又拨回来，原来的日子还在")
         // 自己改过提醒天数的，不动它
         var own = sub("自己改过", cycle: .yearly, Day(2026, 12, 20), leads: [7]); own.trial = true
         #expect(own.graduate(on: Day(2026, 12, 28), from: [3, 1], to: [14, 3, 1]) && own.leads == [7])
@@ -153,7 +154,7 @@ func sub(_ name: String, cycle: Cycle = .monthly, _ day: Day, leads: [Int] = [3,
     @Test func 提前天数必须小于间隔() {
         let weekly = sub(cycle: .weekly, today)
         #expect(weekly.allows(lead: 3) && !weekly.allows(lead: 7) && !sub(cycle: .monthly, today).allows(lead: 28))
-        var settings = Settings(); settings.leads["month"] = [30, 7, 3]
+        var settings = Settings(); settings.leads["month"] = [30, 7, 3, -1, .min]
         #expect(settings.defaultLeads(for: .monthly, trial: false) == [7, 3])
         #expect(settings.defaultLeads(for: .weekly, trial: false) == [1])
         #expect(settings.defaultLeads(for: Cycle(5, .month), trial: false) == [7, 1])

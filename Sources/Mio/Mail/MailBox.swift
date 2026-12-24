@@ -49,6 +49,7 @@ import Synchronization
         self.primaryOnly = primaryOnly
         if old != address { shelf = .init(); letters = [] }
         let mine = hire(address, password, trusted: false) { feed.yield($0) }
+        manual = mine
         var problem: String? = T("连不上 Google，检查一下网络再试")
         let limit = Task { try await Task.sleep(for: .seconds(30)); feed.finish() }
         wait: for await s in states {
@@ -61,6 +62,7 @@ import Synchronization
         }
         limit.cancel()
         guard mine == term else { return problem ?? "" }
+        manual = nil
         if problem == nil, !Secrets.save(password, for: address) { problem = T("密码没能存进钥匙串") }
         if let problem { dismiss(); if state != .off, old != nil { state = .broken }; onChange(); return problem }
         account = address; state = .live
@@ -83,17 +85,25 @@ import Synchronization
 
     /// 第几任。已经换掉的那一任，晚到的消息不再理会。
     @ObservationIgnored private var term = 0
+    /// 用户正在手动连接的那一任，自动重试不能打断它
+    @ObservationIgnored private var manual: Int?
+    /// 前面几任都挂断了没有
+    @ObservationIgnored private var leaving: Task<Void, Never>?
 
-    private func dismiss() { term += 1; if let man { Task { await man.stop() } }; man = nil }
+    private func dismiss() {
+        term += 1
+        if let man { let before = leaving; leaving = Task { await before?.value; await man.stop() } }
+        man = nil
+    }
 
-    /// 换一任新的，旧的先停掉。返回这是第几任
+    /// 换一任新的，等旧的挂断了才开始，不会同时有两条连接。返回这是第几任
     private func hire(_ account: String, _ password: String, trusted: Bool, _ onState: @escaping @MainActor @Sendable (Mailman.State) -> Void) -> Int {
         dismiss()
         let mine = term
         let new = Mailman(server: Self.server, account: account, password: password, trusted: trusted, shelf: shelf, primaryOnly: primaryOnly,
             onState: { [weak self] s in DispatchQueue.main.async { MainActor.assumeIsolated { if self?.term == mine { onState(s) } } } },
             onUpdate: { [weak self] shelf, fresh in DispatchQueue.main.async { MainActor.assumeIsolated { if self?.term == mine { self?.update(shelf, fresh) } } } })
-        Task { await new.start() }
+        Task { [leaving] in await leaving?.value; await new.start() }
         man = new
         return mine
     }
@@ -145,6 +155,7 @@ import Synchronization
     /// 唤醒、解锁、打开面板时核对一遍；太频繁就跳过。
     /// 停下来说过密码失效的，也趁这时用存着的密码再试一次，最多十分钟一次
     func check(force: Bool = false) {
+        guard manual == nil || manual != term else { return }
         let quiet = Date().timeIntervalSince(lastCheck)
         if state == .broken { if quiet > 600, let account { lastCheck = Date(); dismiss(); start(account, primaryOnly: primaryOnly) }; return }
         guard let man, force || quiet > 45 else { return }
@@ -169,6 +180,7 @@ import Synchronization
 
     /// 只给界面演示和测试用
     func preview(_ list: [Letter], state: State) { letters = list; self.state = state }
+    func age() { lastCheck = .distantPast }
 }
 
 /// 钥匙串。邮箱密码只放在这里。
