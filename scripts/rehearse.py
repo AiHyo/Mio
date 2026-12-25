@@ -408,6 +408,12 @@ def 盖在下面的页不抢快捷键():
     m.do('tap return', 0.6); same(m.state()['停在'], []); same(cards(m), ['Visa 信用卡，尾号 1234：DMIT']); m.do('edit DMIT', 0.6, 'tap n', 0.4); same(len(m.state()['停在']), 1); m.do('back', 0.5, 'tap n', 0.5); same(m.state()['停在'], ['add']); m.quit()
 
 @scene
+def 外面的程序来监听_一概不收_界面照样能读():
+    m = Mio([sub('Claude', '2027-01-20')], now=NOW); m.do('open', 0.6, 'window subs', 0.9)
+    same(subprocess.run([AX, str(m.p.pid), 'listen'], capture_output=True, text=True).stdout.split(), ['不收'] * 3); assert 'Claude' in m.text(); m.quit()
+
+
+@scene
 def 没存上的不写已保存_窗口里也说一声():
     m = Mio([sub('Claude', '2027-01-20', card='Visa 1234')], now=NOW); m.do('window cards', 0.9); m.press('Visa，尾号 1234', '借记卡'); m.do(0.3); assert '已保存' in m.text()
     try: os.chmod(m.home, 0o500); m.press('虚拟卡'); m.do(0.3); t = m.text(); assert '没有存上' in t and '已保存' not in t, t
