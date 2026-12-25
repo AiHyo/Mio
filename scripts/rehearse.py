@@ -3,6 +3,7 @@
 
     scripts/build.sh debug && scripts/rehearse.py          全部
     scripts/rehearse.py 准点 夜里                           只跑名字里有这些字的
+    scripts/build.sh check && scripts/rehearse.py --check  演和正式版同样优化的那份
 """
 import calendar, json, os, plistlib, shutil, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
@@ -336,7 +337,7 @@ def 填到一半面板收起_再打开接着填():
     m = Mio([sub('Claude', '2027-01-20')], now='2026-12-29T14:00:00'); m.do('open', 0.7)
     m.press('添加订阅'); m.do('type dmit 10.9 as3-pro-tiny', 0.3, 'close', 0.6); same(m.state()['面板'], False)
     m.do('open', 0.7); s = m.state(); same(s['停在'], ['add'], '回到添加页'); same(s['搜索'], 'dmit 10.9 as3-pro-tiny')
-    m.press('添加“DMIT as3-pro-tiny”'); same(m.state()['草稿'], 'DMIT as3-pro-tiny 10.9 '); m.fill('付款卡', 'Visa 1234')
+    m.press('添加“DMIT as3-pro-tiny”'); same(m.state()['草稿'], 'DMIT as3-pro-tiny 10.9 '); m.press('添加银行卡', 'Visa'); m.fill('末四位', '1234'); m.press('添加')
     m.do('close', 0.6, 'open', 0.7); s = m.state(); same(s['停在'], ['add', 'new'], '回到新建页'); same(s['草稿'], 'DMIT as3-pro-tiny 10.9 Visa 1234')
     # 隔了一夜，草稿也还在
     m.do('close', 0.6, 'jump 60000', 'open', 0.7); same(m.state()['草稿'], 'DMIT as3-pro-tiny 10.9 Visa 1234', '第二天')
@@ -354,10 +355,127 @@ def 编辑是随改随存_再打开回到首页():
     m = Mio([sub('Claude', '2027-01-20')], now='2026-12-29T14:00:00'); m.do('open', 0.7, 'edit Claude', 0.5); m.fill('金额', '25'); m.do('close', 0.6)
     same(m.saved()['subscriptions'][0]['amount'], '25'); m.do('open', 0.7); same(m.state()['停在'], []); m.quit()
 
+# ---- 银行卡 ----
+
+def cards(m): return m.state()['卡']
+
+@scene
+def 表单里点一下就选卡_再点取消():
+    m = Mio([sub('Claude', '2027-01-20', card='招行 Visa 信用卡 1234'), sub('Notion', '2027-01-21')], now=NOW); same(cards(m), ['Visa 信用卡，尾号 1234，招行：Claude']); m.do('open', 0.7, 'edit Notion', 0.6)
+    m.press('Visa 信用卡，尾号 1234，招行'); same(cards(m), ['Visa 信用卡，尾号 1234，招行：Claude、Notion']); same(one(m, 'Notion')['card'], one(m, 'Claude')['card']); m.press('Visa 信用卡，尾号 1234，招行'); assert 'card' not in one(m, 'Notion')
+    # 没有的当场加，加完回来就选着；同一张不会存两份
+    m.press('添加银行卡', '万事达', '借记卡'); m.fill('末四位', '5678'); m.press('添加'); same(m.state()['停在'][-1][:4], 'edit'); same(cards(m)[-1], '万事达 借记卡，尾号 5678：Notion')
+    m.press('添加银行卡', 'Visa'); m.fill('末四位', '1234'); m.press('添加'); same(cards(m), ['Visa 信用卡，尾号 1234，招行：Claude、Notion', '万事达 借记卡，尾号 5678：']); m.do('close', 0.5, 'note 2'); same(m.state()['内容'][0], 'Claude 27 天后扣款，$20.00')
+    m.do('fold', 0.6, 'note'); same(m.state()['内容'], ['$20.00，Visa 1234']); m.quit()
+
+@scene
+def 加卡填到一半面板收起_再打开接着填():
+    m = Mio([sub('Claude', '2027-01-20'), sub('Notion', '2027-01-21')], now=NOW); m.do('open', 0.7, 'new DMIT', 0.4); m.press('添加银行卡'); m.do('close', 0.6, 'open', 0.7); same(m.state()['停在'], ['new'], '一个字没写的卡不用留')
+    m.press('添加银行卡', 'Visa'); m.fill('末四位', '12'); m.do('close', 0.6, 'open', 0.7); s = m.state(); same((s['停在'], s['新卡']), (['new', 'card(nil)'], 'Visa 信用卡，尾号 12')); same(m.typed('末四位'), '12'); m.fill('末四位', '1234'); m.press('添加'); same(m.state()['草稿'], 'DMIT 0 Visa 1234')
+    # 盖在编辑页上的也留着。导入了一份没有这个订阅的备份，也不会剩一张空白页
+    f = Path(m.home, '别处来的.json'); f.write_text(json.dumps({'subscriptions': [sub('Notion', '2027-01-21')], 'cards': m.saved()['cards'], 'version': 2})); m.press('返回'); m.do('edit Claude', 0.4); m.press('添加银行卡', 'JCB'); m.do('close', 0.6, f'import {f}', 0.3, 'open', 0.7); same(m.state()['停在'], ['card(nil)']); m.press('返回')
+    # 这中间订阅删掉了，卡照样加得进去
+    m.do('edit Notion', 0.5); m.press('添加银行卡', '银联'); m.do('close', 0.6, 'window subs', 0.8); m.press('Notion', '删除', '永久删除'); m.do('shut', 0.5, 'open', 0.7); same(m.state()['停在'], ['card(nil)']); m.fill('末四位', '0088'); m.press('添加'); m.do(0.3)
+    same(cards(m), ['Visa 信用卡，尾号 1234：', '银联 信用卡，尾号 0088：']); assert '已添加 银联 0088' in m.text(); m.press('撤销'); same(cards(m), ['Visa 信用卡，尾号 1234：']); m.quit()
+
+@scene
+def 只选了借记卡的也留着():
+    m = Mio([sub('Claude', '2027-01-20')], now=NOW); m.do('open', 0.7, 'card', 0.5); m.press('借记卡'); m.do('close', 0.6, 'open', 0.7); s = m.state(); same((s['停在'], s['新卡']), (['card(nil)'], '借记卡')); m.quit()
+
+@scene
+def 新建到一半绕去改卡_草稿还在():
+    m = Mio([sub('Claude', '2027-01-20', card='Visa 1234')], now=NOW); m.do('open', 0.7, 'new DMIT', 0.4); m.press('Visa，尾号 1234'); m.do('card 1234', 0.5); m.press('Claude'); m.do(0.3); same(len(m.state()['停在']), 3)
+    m.do('close', 0.6, 'open', 0.7); s = m.state(); same((s['停在'], s['草稿']), (['new'], 'DMIT 0 Visa 1234')); m.quit()
+
+@scene
+def 新分组写完直接点添加():
+    m = Mio([sub('Claude', '2027-01-20', group='AI')], now=NOW); m.do('open add', 0.8, 'type DMIT 10元 每月 1月19日', 0.4); m.press('添加“DMIT”', '新分组'); m.do('type 服务器', 0.3, 'close', 0.6, 'open', 0.7); assert '服务器' in m.text(), '收起面板时丢了'
+    m.press('添加银行卡', 'Visa'); m.fill('末四位', '1234'); m.press('新分组'); m.do('type 招行', 0.2); m.press('添加'); same(m.saved()['cards'][0]['group'], '招行'); m.press('新分组'); m.do('type 云', 0.2); m.press('添加'); m.do(0.3); same(one(m, 'DMIT')['group'], '云')
+    # 写到一半删光了，还是原来那个
+    m.do('edit DMIT', 0.5); m.press('新分组'); m.do('type 临时', 0.9); same(one(m, 'DMIT')['group'], '临时'); m.do('retype ', 0.9); same(one(m, 'DMIT')['group'], '云'); m.quit()
+
+@scene
+def 写新分组时按Esc_只退掉它():
+    m = Mio([sub('Claude', '2027-01-20', group='AI')], now=NOW); m.do('open', 0.7, 'edit Claude', 0.6); m.press('新分组'); m.do('type 临时', 0.8); same(one(m, 'Claude')['group'], '临时')
+    m.do('tap esc', 0.8); same(len(m.state()['停在']), 1, '还在这一页'); same(one(m, 'Claude')['group'], 'AI', '回到原来的'); m.do('tap esc', 0.5); same(m.state()['停在'], [], '再按一次才退回去')
+    # 填到一半的新卡，不会跟着一起丢
+    m.do('card', 0.5); m.press('Visa'); m.fill('末四位', '1234'); m.press('新分组'); m.do('type 招', 0.3, 'tap esc', 0.4); same(m.state()['新卡'], 'Visa 信用卡，尾号 1234')
+    m.do('window cards', 0.9); m.quit()
+
+@scene
+def 盖在下面的页不抢快捷键():
+    m = Mio([sub('Claude', '2027-01-20')], now=NOW); m.do('open add', 0.8, 'type DMIT 10元 每月 1月19日', 0.4); m.press('添加“DMIT”', '添加银行卡', 'Visa'); m.fill('末四位', '1234'); m.do('tap return', 0.6); s = m.state(); same((s['停在'], s['草稿']), (['add', 'new'], 'DMIT 10 Visa 1234'), '先加卡')
+    m.do('tap return', 0.6); same(m.state()['停在'], []); same(cards(m), ['Visa 信用卡，尾号 1234：DMIT']); m.do('edit DMIT', 0.6, 'tap n', 0.4); same(len(m.state()['停在']), 1); m.do('back', 0.5, 'tap n', 0.5); same(m.state()['停在'], ['add']); m.quit()
+
+@scene
+def 没存上的不写已保存_窗口里也说一声():
+    m = Mio([sub('Claude', '2027-01-20', card='Visa 1234')], now=NOW); m.do('window cards', 0.9); m.press('Visa，尾号 1234', '借记卡'); m.do(0.3); assert '已保存' in m.text()
+    try: os.chmod(m.home, 0o500); m.press('虚拟卡'); m.do(0.3); t = m.text(); assert '没有存上' in t and '已保存' not in t, t
+    finally: os.chmod(m.home, 0o700)
+    m.press('信用卡'); m.do(0.3); assert '已保存' in m.text(); same(m.saved()['cards'][0]['kind'], 'credit')
+    # 写字的隔一会儿才存，存进去了才说；没存上的，“已添加”不能盖掉它
+    m.do(1.8); m.fill('末四位', '5678'); assert '已保存' not in m.text(), '还没存就说存了'; m.do(0.8); assert '已保存' in m.text(); m.press('返回')
+    try: os.chmod(m.home, 0o500); m.press('添加', 'JCB'); m.fill('末四位', '0088'); m.press('添加'); m.do(0.2); t = m.text(); assert '没有存上' in t and '已添加' not in t, t
+    finally: os.chmod(m.home, 0o700)
+    m.quit()
+
+@scene
+def 两个窗口改同一张卡():
+    m = Mio([sub('Claude', '2027-01-20', card='Visa 1234'), sub('ChatGPT', '2027-01-21', card='万事达 5678'), sub('Notion', '2027-01-22')], now=NOW); m.do('window cards', 0.9); m.press('Visa，尾号 1234'); m.do(0.4)
+    m.do('open', 0.7, 'card Visa', 0.5); m.fill('末四位', '9999'); m.do('close', 0.7); same(m.typed('末四位'), '9999', '窗口里那一格也变了')
+    # 在窗口里记成用这张付，又去面板里换了一张：撤销前一步时，后选的那张留着
+    m.press('Notion'); m.do('open', 0.6, 'edit Notion', 0.5); m.press('万事达，尾号 5678'); m.do('close', 0.5); m.press('撤销'); same(cards(m), ['Visa，尾号 9999：Claude', '万事达，尾号 5678：ChatGPT、Notion']); m.quit()
+
+@scene
+def 只留末四位():
+    m = Mio([sub('Claude', '2027-01-20')], now=NOW); m.do('open', 0.7, 'card', 0.6); m.press('Visa'); m.fill('末四位', '1234'); m.do('type 5', 0.2); same(m.typed('末四位'), '1234', '多打一位的不理'); m.fill('末四位', '4111 1111 1111 9876'); same(m.typed('末四位'), '9876', '粘了整个卡号'); m.fill('末四位', 'a'); same(m.typed('末四位'), '9876', '误按的字母不算')
+    m.press('新分组'); m.do('type 招商银行 4111 1111 1111 1234', 0.3); same(m.typed('新分组'), '招商银行 1234', '先去掉卡号再截短'); m.do('retype ', 0.2)
+    m.press('其他'); m.fill('种类', '我的 4111 1111 1111 1234'); same(m.typed('种类'), '我的 1234', '种类里粘了整个卡号'); m.fill('种类', 'PayPal'); m.fill('末四位', ''); m.press('添加'); m.do(0.3); same(cards(m), ['PayPal：']); assert '4111' not in Path(m.home, 'mio.json').read_text()
+    # 自己写的“VISA”就是 Visa，不会多出一种
+    m.do('card', 0.6); m.press('其他'); m.fill('种类', 'VISA'); m.fill('末四位', '1234'); m.press('添加'); m.do(0.3); same(m.saved()['cards'][1]['brand'], 'visa'); m.quit()
+
+@scene
+def 改一张卡_用它的订阅都跟着变():
+    m = Mio([sub('Claude', '2027-01-20', card='Visa 1234'), sub('ChatGPT', '2027-02-21', card='Visa 1234'), sub('Notion', '2027-01-22')], now=NOW); m.do('window cards', 0.9); t = m.text(); assert '2 个订阅' in t and '未来 30 天 $20.00' in t, t
+    m.press('Visa，尾号 1234'); m.fill('末四位', '56'); same(cards(m)[0][:12], 'Visa，尾号 1234', '没凑够四位的不存'); m.fill('末四位', '5678'); m.press('虚拟卡'); m.do(0.8); same(cards(m), ['Visa 虚拟卡，尾号 5678：Claude、ChatGPT']); c = m.saved()['cards'][0]; same((c['brand'], c['kind'], c['last4']), ('visa', 'virtual', '5678'))
+    # 还没选卡的，在这里点一下就记上
+    m.press('Notion'); same(cards(m), ['Visa 虚拟卡，尾号 5678：Claude、ChatGPT、Notion']); m.press('撤销'); same(cards(m), ['Visa 虚拟卡，尾号 5678：Claude、ChatGPT'])
+    m.press('Claude'); m.do(0.4); assert '多久扣一次' in m.text(); m.press('返回', '返回'); m.do(0.4); assert 'Visa 虚拟卡，尾号 5678, 2 个订阅' in m.text(), m.text(); m.quit()
+
+@scene
+def 删卡要确认_能撤销():
+    m = Mio([sub('Claude', '2027-01-20', card='Visa 1234'), sub('ChatGPT', '2027-01-21', card='Visa 1234'), sub('旧的', '2027-01-22', card='Visa 1234', ended='2026-12-01'), sub('DMIT', '2027-01-23', card='万事达 5678')], now=NOW); m.do('open', 0.7, 'card 1234', 0.4, 'window cards', 0.9); m.press('Visa，尾号 1234, 2 个订阅', '删除')
+    assert '3 个订阅记着这张卡' in m.text(), m.text(); m.press('取消'); same(len(cards(m)), 2); m.press('删除'); m.do(0.3); m.press('删除'); m.do(0.4); same(cards(m), ['万事达，尾号 5678：DMIT']); same(m.state()['停在'], [], '面板里开着的那一页也退掉'); assert not any('card' in s for s in m.saved()['subscriptions'][:3])
+    # 撤销前给其中一个选了别的卡，不把它改回去
+    m.do('edit ChatGPT', 0.6); m.press('万事达，尾号 5678', '撤销'); same(cards(m), ['Visa，尾号 1234：Claude、旧的', '万事达，尾号 5678：ChatGPT、DMIT']); m.quit()
+
+@scene
+def 卡的分组():
+    m = Mio([sub('Claude', '2027-01-20', card='招行 Visa 1234'), sub('ChatGPT', '2027-01-21', card='万事达 5678'), sub('DMIT', '2027-01-23', card='招行 银联 0088')], now=NOW); same([c.split('：')[0] for c in cards(m)], ['Visa，尾号 1234，招行', '银联，尾号 0088，招行', '万事达，尾号 5678']); m.do('window cards', 0.9); assert '没分组' in m.text()
+    m.do('cardgroup 招行 招商银行', 0.3); assert '招商银行' in m.text(); m.do('cardgroup 招商银行', 0.4); same([c.split('：')[0] for c in cards(m)], ['Visa，尾号 1234', '万事达，尾号 5678', '银联，尾号 0088']); assert '没分组' not in m.text(); m.press('撤销'); same(cards(m)[1], '银联，尾号 0088，招商银行：DMIT')
+    m.press('万事达，尾号 5678', '新分组'); m.do('type 工商银行北京分行国贸支行', 0.2, 'type 营业部', 0.2); same(m.typed('新分组'), '工商银行北京分行国贸支行', '太长的'); m.press('招商银行'); m.do(0.3); same(m.saved()['cards'][1]['group'], '招商银行'); m.quit()
+
+@scene
+def 以前写的卡自动变成卡_原来的文件留着():
+    old = json.dumps({'version': 1, 'subscriptions': [sub('Claude', '2027-01-20', card='招行 Visa ••1234'), sub('ChatGPT', '2027-01-21', card='招行visa1234'), sub('DMIT', '2027-01-22', card='老婆的卡'), sub('Notion', '2027-01-23', card='')], 'settings': {'theme': 'light'}}, ensure_ascii=False); home = tempfile.mkdtemp(prefix='mio-'); Path(home, 'mio.json').write_text(old)
+    m = Mio(home=home, now=NOW); same(cards(m), ['Visa，尾号 1234，招行：Claude、ChatGPT', '老婆的卡：DMIT']); m.do('end DMIT', 0.3); same(m.saved()['version'], 2); same(Path(home, 'Backups/format-1.json').read_text(), old); m.quit()
+    m = Mio(home=home, now=NOW); same(cards(m), ['Visa，尾号 1234，招行：Claude、ChatGPT', '老婆的卡：DMIT']); f = Path(home, '旧备份.json'); f.write_text(old.replace('1234', '9999')); m.do(f'import {f}', 0.3); same(cards(m)[0], 'Visa，尾号 9999，招行：Claude、ChatGPT'); same(Path(home, 'Backups/format-1.json').read_text(), old, '不会被盖掉'); m.quit()
+
+@scene
+def 截图里写着卡():
+    visa, amex = {'brand': 'visa', 'last4': '1234'}, {'brand': 'amex', 'last4': '3005'}
+    m = Mio([sub('Claude', '2027-01-20', card='招行 Visa 信用卡 1234')], now=NOW, reader=[[bill('Netflix', cards=[visa])], [bill('Figma', cards=[amex])], [bill('Linear', cards=[visa, amex])], [bill('GitHub', cards=[{'brand': '', 'last4': '7777'}])], [bill('iCloud', cards=[{'brand': '', 'kind': 'debit', 'last4': '5555'}])]])
+    def shoot(name): m.do('open', 0.6, 'copy image', 'paste'); m.until('填好', lambda s: s['停在'] == ['add', 'new'] and not s['在看']); m.do(0.4); assert name in m.state()['草稿']
+    shoot('Netflix'); same(m.state()['草稿'], 'Netflix 20 Visa 1234', '存过的直接选好'); assert '页面上' not in m.text(); m.press('添加'); m.do(0.5)
+    shoot('Figma'); same(m.state()['草稿'], 'Figma 20 '); assert '页面上写着这张，点一下存起来' in m.text(); m.press('美国运通，尾号 3005'); same(m.state()['草稿'], 'Figma 20 美国运通 3005'); m.do(0.3); assert '页面上' not in m.text(); m.press('添加'); m.do(0.5)
+    shoot('Linear'); same(m.state()['草稿'], 'Linear 20 ', '好几张的不猜'); assert '页面上有几张卡' in m.text(); m.press('美国运通，尾号 3005'); same(m.state()['草稿'], 'Linear 20 美国运通 3005'); m.press('添加'); m.do(0.5)
+    shoot('GitHub'); same(m.state()['草稿'], 'GitHub 20 '); assert '页面上' not in m.text(), '看不出是哪种卡的不提'; m.press('添加'); m.do(0.5)
+    shoot('iCloud'); m.press('借记卡，尾号 5555'); same(m.state()['草稿'], 'iCloud 20 借记卡 5555'); m.press('添加'); m.do(0.4); same(cards(m), ['Visa 信用卡，尾号 1234，招行：Claude、Netflix', '美国运通，尾号 3005：Figma、Linear', '借记卡，尾号 5555：iCloud']); m.quit()
+
 # ---- 看账单 ----
 
 def bill(name='Claude', amount=20, cycle=(1, 'month'), day='2027-01-09', **more):
-    b = {'name': name, 'currency': 'USD', 'trial': False, 'stopped': False, 'amounts': [], 'days': [], **more}
+    b = {'name': name, 'currency': 'USD', 'trial': False, 'stopped': False, 'amounts': [], 'days': [], 'cards': [], **more}
     if amount: b['amount'] = amount
     if cycle: b['cycle'] = {'count': cycle[0], 'unit': cycle[1]}
     if day: b['day'] = day
@@ -448,6 +566,9 @@ def 看账单时取消或退回去_就不要了():
 def 手填到一半又去截图_两份都在():
     m = Mio(now=NOW, reader=[{}, [bill('截图的')]]); m.do('open', 0.7, 'new 手填的', 0.4, 'scan'); same(m.state()['面板'], False, '给要选的窗口让开'); m.until('选好就亮出来', lambda s: s['面板']); m.until('填好', at('add', 'new')); same(m.state()['草稿'], '截图的 20 '); same(called(m), ['pick', '2026-12-24'])
     time.sleep(0.4); m.press('添加'); m.do(0.4, 'close', 0.6, 'open', 0.7); s = m.state(); same((s['停在'], s['草稿']), (['new'], '手填的 0 ')); m.quit()
+    # 截图没看出来，改成自己写：写的字和先前那份草稿都不丢
+    m = Mio(now=NOW, reader=[{}, []]); m.do('open', 0.7, 'new 手填的', 0.4, 'scan'); m.until('没看出来', lambda s: s['面板'] and s['停在'] == ['add'] and '没看出' in s['提示']); m.do('type Claude 20', 0.3, 'close', 0.6, 'open', 0.7); s = m.state(); same((s['停在'], s['搜索']), (['add'], 'Claude 20'))
+    m.press('返回'); m.do('close', 0.6, 'open', 0.7); s = m.state(); same((s['停在'], s['草稿']), (['new'], '手填的 0 ')); m.quit()
 
 @scene
 def 收着时看完两张_一张都不丢():
@@ -602,6 +723,8 @@ def 窗口里搜索和分组():
     m = Mio([sub('Claude', '2027-01-20', group='AI'), sub('ChatGPT', '2027-01-21', group='AI'), sub('DMIT', '2027-01-22', group='服务器', card='万事达 5678')], now=NOW); m.do('window subs', 1)
     t = m.text(); assert '一年 $480.00' in t and '服务器' in t; m.do('group AI 人工智能', 0.4); assert '人工智能' in m.text()
     m.do('group 人工智能', 0.4); assert '没分组' in m.text(); same(one(m, 'Claude')['group'], ''); m.press('撤销'); same(one(m, 'Claude')['group'], '人工智能', '撤销解散')
+    for word in ('万事达', '5678', 'mastercard'): m.fill('搜索订阅', word); t = m.text(); assert '没有找到' not in t and 'Claude' not in t and 'DMIT' in t, t
+    m.fill('搜索订阅', '')
     m.press('外观', '黑猫', '深色'); s = m.saved()['settings']; same((s['coat'], s['theme']), ('black', 'dark')); m.press('提醒', '夜间不打扰'); same(m.saved()['settings']['quiet'], False); m.quit()
 
 @scene
@@ -982,6 +1105,7 @@ def run(item):
 
 
 if __name__ == '__main__':
+    if '--check' in sys.argv: sys.argv.remove('--check'); APP = ROOT / 'build/Mio-check.app/Contents/MacOS/Mio'
     AX.parent.mkdir(exist_ok=True)
     if not AX.exists() or AX.stat().st_mtime < (ROOT / 'scripts/ax.swift').stat().st_mtime:
         subprocess.run(['swiftc', '-O', ROOT / 'scripts/ax.swift', '-o', AX], check=True)

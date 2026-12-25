@@ -14,6 +14,9 @@ extension Page {
                 return abs(s.dx - t.dx) > line || abs(s.dy - t.dy) > line * 0.5
             }) { seen.append(b); shapes.append(s) }
             if seen.count > 1 {
+                // 付款方式常常只在页面上写一遍，每个订阅都算
+                let shared = plastics(cells.indices.filter { i in !zones.contains { $0.contains(i) } })
+                for i in seen.indices where seen[i].cards.isEmpty { seen[i].cards = shared }
                 if seen.allSatisfy({ $0.brand == nil }), let page = brand(cells.indices.filter { !frame.hidden.contains($0) }, near: nil, many: true) { for i in seen.indices { seen[i].brand = page.key; if seen[i].name.isEmpty { seen[i].name = page.title } } }
                 return seen
             }
@@ -128,11 +131,47 @@ extension Page {
             if kinds > 1 || sums.max()! >= sums.min()! * 2 { bill.cycle = nil; for i in written.indices { bill.amounts[i].cycle = written[i] } }
         }
         if bill.amount == nil, bill.amounts.isEmpty, bill.day == nil, bill.days.isEmpty { bill.cycle = nil }
+        bill.cards = plastics(inside)
         name(&bill, inside, near: chosen.map(\.cell) ?? found.first?.cell ?? real.first?.cell, many: many, echo: echo, frame: frame)
         return bill
     }
 
     private static let metered = Pattern(#"varies|usage-based|based on (?:your )?usage|pay[- ]as[- ]you[- ]go|(?<![a-z])metered|按量|后付费|从量|以实际.{0,6}为准"#)
+
+    /// 这几格里写着的银行卡。手机号、银行账户、微信支付的尾号都不算
+    private func plastics(_ zone: [Int]) -> [Card] {
+        var list: [Card] = []
+        for i in zone where !cells[i].pitch {
+            let text = cells[i].reads[0].text
+            /// 只写着“VISA”“信用卡”的，在左边或上面。带数字的是另一张卡
+            let label = [left(i), above(i)].compactMap(\.self).filter { cells[$0].raw.count < 24 }.map { cells[$0].reads[0].text }.filter { !$0.contains(where: \.isNumber) }
+            /// 另一遍里也看得出是卡的，尾号要一样；看不出的，那一遍里有这个数就行
+            let all = Self.tailed.all(in: text), other = Self.tailed.all(in: cells[i].other).map { $0.groups[2] }
+            for m in all {
+                // 只有星号或“尾号”、没说是卡的，可能是银行账户、电话
+                if m.groups[1].isEmpty, ([text] + label).contains(where: Self.account.hits) { continue }
+                // 两遍认出来的数字不一样，不知道哪个对，不提
+                guard other.isEmpty ? cells[i].numbers?.contains(where: { $0 == m.groups[2] }) != false : other.contains(m.groups[2]) else { continue }
+                var c = Card(last4: m.groups[2])
+                for s in [m.groups[1]] + (all.count == 1 ? [text] : []) + label { if c.brand.isEmpty { c.brand = Card.only(Card.marks, in: s) ?? "" }; c.kind = c.kind ?? Card.only(Card.kinds, in: s) }
+                if let k = list.firstIndex(where: { $0.last4 == c.last4 && ($0.brand == c.brand || $0.brand.isEmpty || c.brand.isEmpty) && ($0.kind == c.kind || $0.kind == nil || c.kind == nil) }) { if list[k].brand.isEmpty { list[k].brand = c.brand }; list[k].kind = list[k].kind ?? c.kind } else { list.append(c) }
+            }
+        }
+        return list
+    }
+    /// 卡的名字，后面跟着四位数，中间只隔着星号、“ending in”这类。“card”“discover”是平常的词，得真有星号或“尾号”；连名字都没有的也是。
+    /// 重复的部分都用 +（吃进去就不吐出来），不然一长串星号能算上几分钟
+    private static let tailed = Pattern({
+        let mask = "[•·・∙●○*…⋯.]", four = #"(?<![\d,/]|\d[.-])(\d{4})(?![\d年月元円]|[/.,-]\d| ?\d{0,2}[•*]{2}|(?:[ -]\d{4}){2}|[ -]\d{6}[ -]\d{5})"#
+        let sure = #"(?:(?<![a-z])(?:visa|master ?card|union ?pay|american express|amex|jcb|(?:credit|debit) card)(?![a-z])|万事达卡?|银联卡?|运通卡?|信用卡|借记卡|储蓄卡|银行卡|银行(?=[(]\d{4}[)])|(?:クレジット|デビット)カード)"#, word = #"(?:银行|(?<![a-z])(?:discover|(?:bank )?card|kreditkarte|karte|karti?|carte|tarjeta)(?![a-z])|カード)"#
+        let tail = "(?:\(mask)|x(?=x)|(?<=x)x|" + #"尾号|末尾|末四[位码]|后四位|下 ?4 ?桁|卡号|番号|(?<![a-z])(?:ending|ends|endet|endend|terminant|terminad[ao]|biten|no|number)(?![a-z]))"#
+        let link = #"(?:[\s:;,。、#()\[\]-]|(?<![a-z])(?:in|with|auf|mit|se|par|en|ile)(?![a-z]))"#
+        let level = #"(?<![a-z])(?:credit|debit|prepaid|virtual|classic|gold|platinum|signature|infinite|business|corporate|world|elite|electron)(?![a-z])"#
+        // 整个卡号都写着的，跳过前面几位。不是四组四位的（美国运通、十九位的银联）不认
+        let glue = "(?:\(sure)|\(word)|\(level)|\(tail)|\(link)|" + #"(?:\d{4}[ -]){3}(?=\d{4}(?![ -]\d{3}(?!\d)))|\d{4} ?\d{0,2}(?= ?[•*]{2}))"#
+        return "(?:((?:\(sure)|\(word)(?=(?:\(link)|\(word)|\(sure)){0,9}+\(tail)))\(glue){0,60}+)|(?<![\\p{L}\\p{N}_•·・∙●○*…⋯.])\(mask){3,60}+ ?|(?:尾号|末尾|末四[位码]|后四位|(?<![a-z])ending(?: in| with)?(?![a-z]))[\\s:(]{0,9}+)\(four)"
+    }())
+    private static let account = Pattern(#"(?<![a-z])(?:sepa|iban|account|girokonto|konto|compte|cuenta|hesap|phone|mobile|tel|id|customer|member|order|invoice|telefon|telephone|telefono)(?![a-z])|账号|账户|帐号|帐户|用户|客户|会员|编号|单号|手机|电话|微信支付|支付宝|(?<![a-z])(?:wechat|alipay|paypal)|口座|アカウント|電話|番号"#)
 
     /// 几个价格里有一个字号大得多，那是现在订的
     private func stand(out list: [Sum<Price>]) -> Sum<Price>? {

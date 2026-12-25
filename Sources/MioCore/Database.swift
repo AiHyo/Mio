@@ -58,11 +58,38 @@ extension Settings: Codable {
 public struct Database: Codable, Hashable, Sendable {
     public var version = Store.version
     public var subscriptions: [Subscription] = []
+    public var cards: [Card] = []
     public var settings = Settings()
 
     public init() {}
 
-    private enum Key: String, CodingKey { case version, subscriptions, settings }
+    /// 同一张已经有了，就用原来那张。好几张都说得通的不猜，另存一张
+    public mutating func keep(_ card: Card) -> Card.ID {
+        let alike = cards.indices.filter { cards[$0].same(as: card) }
+        if let i = alike.first(where: { cards[$0].kind == card.kind && cards[$0].group == card.group }) ?? (alike.count == 1 ? alike[0] : nil) {
+            if cards[i].kind == nil { cards[i].kind = card.kind }
+            if cards[i].group.isEmpty { cards[i].group = card.group }
+            return cards[i].id
+        }
+        var new = card; if cards.contains(where: { $0.id == card.id }) { new.id = UUID() }
+        cards.append(new); return new.id
+    }
+
+    /// 页面上写着的这张，是存过的哪一张。信用卡还是借记卡对不上的，多半是当初选错了，照样算；真有两张同号的才靠它分，分不出就不猜
+    public func card(like c: Card) -> Card? {
+        let same = cards.filter { !c.last4.isEmpty && $0.last4 == c.last4 && ($0.network == nil || c.network == nil || $0.network == c.network) }, exact = same.filter { $0.kind == c.kind }
+        return same.count == 1 ? same[0] : exact.count == 1 && c.kind != nil ? exact[0] : nil
+    }
+
+    /// 尾号一样，有的写了分组、种类，有的没写：全都对得上才合成一张，对不上就各算各的。看的是全部，和先后没关系
+    private mutating func adopt(_ card: Card, among all: [Card]) -> Card.ID {
+        var c = card; let alike = all.filter(c.alike), kinds = Set(alike.compactMap(\.kind)), groups = Set(alike.map(\.group)).subtracting([""])
+        if !c.last4.isEmpty, kinds.count < 2, groups.count < 2 { c.kind = kinds.first; c.group = groups.first ?? "" }
+        if let same = cards.first(where: { $0.alike(c) && $0.kind == c.kind && $0.group == c.group }) { return same.id }
+        cards.append(c); return c.id
+    }
+
+    private enum Key: String, CodingKey { case version, subscriptions, cards, settings }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Key.self)
         version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 1
@@ -71,13 +98,24 @@ public struct Database: Codable, Hashable, Sendable {
         // 编号撞了的换一个新的，不然删一条会连着删两条
         var seen: Set<UUID> = []
         for i in subscriptions.indices where !seen.insert(subscriptions[i].id).inserted { subscriptions[i].id = UUID() }
+        cards = try c.decodeIfPresent([Card].self, forKey: .cards) ?? []
+        seen = []
+        for i in cards.indices where !seen.insert(cards[i].id).inserted { cards[i].id = UUID() }
+        if version < 2 {
+            // 第 1 版的付款卡是随手写的一行字
+            struct Old: Decodable { var card: String? }
+            let old = try c.decode([Old].self, forKey: .subscriptions).map { Card(text: $0.card ?? "") }, all = old.compactMap(\.self)
+            for (i, card) in old.enumerated() { subscriptions[i].card = card.map { adopt($0, among: all) } }
+        }
+        for i in subscriptions.indices where !cards.contains(where: { $0.id == subscriptions[i].card }) { subscriptions[i].card = nil }
+        version = max(version, Store.version)
     }
 }
 
 /// 一个 JSON 文件加最近几天的备份。只有自己能读。
 public struct Store: Sendable {
     /// 这一版能读写的格式。以后改了格式就加一
-    public static let version = 1
+    public static let version = 2
     public enum Problem: Error { case newer }
 
     public let folder: URL
@@ -95,9 +133,13 @@ public struct Store: Sendable {
     }
 
     public static func decode(_ data: Data) throws -> Database {
-        struct Head: Decodable { var version: Int? }
-        if try JSONDecoder().decode(Head.self, from: data).version ?? 1 > version { throw Problem.newer }
+        if try age(data) > version { throw Problem.newer }
         return try read(data)
+    }
+
+    private static func age(_ data: Data) throws -> Int {
+        struct Head: Decodable { var version: Int? }
+        return try JSONDecoder().decode(Head.self, from: data).version ?? 1
     }
 
     private static func read(_ data: Data) throws -> Database {
@@ -114,7 +156,9 @@ public struct Store: Sendable {
         let fm = FileManager.default
         var stuck = false
         if fm.fileExists(atPath: file.path) {
-            do { return (try Self.decode(Data(contentsOf: file)), .file) } catch Problem.newer { return ((try? Self.read(Data(contentsOf: file))) ?? Database(), .newer) } catch {
+            do {
+                return (try Self.decode(Data(contentsOf: file)), .file)
+            } catch Problem.newer { return ((try? Self.read(Data(contentsOf: file))) ?? Database(), .newer) } catch {
                 do { try fm.moveItem(at: file, to: folder.appending(path: "mio-damaged-\(Int(Date().timeIntervalSince1970)).json")) } catch { stuck = true }
             }
         }
@@ -134,6 +178,15 @@ public struct Store: Sendable {
         guard rename(temp.path, url.path) == 0 else { throw POSIXError(.init(rawValue: errno) ?? .EIO) }
     }
 
+    /// 文件还是旧格式的，换之前原样留一份。留不下来就不换：旧版的 Mio 读不了新格式，盖掉就回不去了
+    private func keepOld() throws {
+        let fm = FileManager.default; guard fm.fileExists(atPath: file.path) else { return }
+        let data = try Data(contentsOf: file); guard let age = try? Self.age(data), age < Self.version else { return }
+        // 回到旧版用过一阵再升上来的，和上次留的不一样，另留一份
+        let kept = try fm.contentsOfDirectory(atPath: backups.path).filter { $0.hasPrefix("format-") }, name = "format-\(age)"
+        if !kept.contains(where: { (try? Data(contentsOf: backups.appending(path: $0))) == data }) { try Self.write(data, to: backups.appending(path: kept.contains(name + ".json") ? "\(name)-\(Int(Date().timeIntervalSince1970)).json" : name + ".json")) }
+    }
+
     /// 导入备份之前，把现在的数据单独留一份
     public func keepCopy(_ database: Database, name: String) throws {
         try FileManager.default.createDirectory(at: backups, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -148,6 +201,7 @@ public struct Store: Sendable {
     public func save(_ database: Database, today: Day) throws {
         let fm = FileManager.default, data = try Self.encode(database)
         try fm.createDirectory(at: backups, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try keepOld()
         let copy = backups.appending(path: "mio-\(today.iso).json")
         if fm.fileExists(atPath: file.path), !fm.fileExists(atPath: copy.path) {
             try? fm.copyItem(at: file, to: copy)

@@ -6,8 +6,8 @@ struct Page {
         var box: Box, raw: String
         /// 第一个是主要听的那一遍
         var reads: [Reading]
-        /// 另一遍里的数字，核对用。没有另一遍就空着
-        var numbers: [Substring]?
+        /// 另一遍的原文和里面的数字，核对用。没有另一遍就空着
+        var other = "", numbers: [Substring]?
         var prices: [Sum<Price>] = [], days: [Sum<Moment>] = [], beats: [Rhythm] = []
         var plain: Bool { prices.isEmpty && days.isEmpty }
         /// 劝人换套餐、买别的，里面的价格和周期都不算
@@ -32,7 +32,7 @@ struct Page {
             let raw = text.hasPrefix("Cloud+") ? "i" + text : Fold.latin(text)  // 细细的 i 常常漏掉，只有 iCloud+ 会写成这样
             let main = Reading(Fold.mend(Fold.plain(raw)), today: today), check = Fold.mend(Fold.plain(other))
             let reads = han || check.isEmpty || check == main.text ? [main] : [main, Reading(check, today: today)]
-            return Cell(box: box, raw: raw, reads: reads, numbers: check.isEmpty ? nil : Self.numbers(check), pitch: reads.contains { Self.pitch.hits($0.text) })
+            return Cell(box: box, raw: raw, reads: reads, other: check, numbers: check.isEmpty ? nil : Self.numbers(check), pitch: reads.contains { Self.pitch.hits($0.text) })
         }
         let heights = cells.map(\.box.h).sorted()
         line = heights.isEmpty ? 16 : heights[heights.count / 2]

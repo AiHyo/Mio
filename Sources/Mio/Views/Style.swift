@@ -33,6 +33,7 @@ enum Glyph: String {
     case close = "m4 4 8 8M12 4l-8 8"
     case find = "M2.8 7a4.2 4.2 0 1 0 8.4 0a4.2 4.2 0 1 0-8.4 0m7.4 3.2 3.3 3.3"
     case more = "M3.5 8h.01M8 8h.01M12.5 8h.01"
+    case again = "M3 7.200V6a2.500 2.500 0 0 1 2.500-2.500H12.500M10.500 1.500l2 2-2 2M13 8.800V10a2.500 2.500 0 0 1-2.500 2.500H3.500M5.500 14.500l-2-2 2-2"
     case card = "M3.7 3.2h8.6a2.2 2.2 0 0 1 2.2 2.2v5.2a2.2 2.2 0 0 1-2.2 2.2H3.7a2.2 2.2 0 0 1-2.2-2.2V5.4a2.2 2.2 0 0 1 2.2-2.2ZM1.5 6.5h13"
     case mail = "M3.7 3h8.6a2.2 2.2 0 0 1 2.2 2.2v5.6a2.2 2.2 0 0 1-2.2 2.2H3.7a2.2 2.2 0 0 1-2.2-2.2V5.2A2.2 2.2 0 0 1 3.7 3ZM2 5l6 4 6-4"
     case bell = "M4 7a4 4 0 0 1 8 0c0 3.500 1.500 4.500 1.500 4.500h-11S4 10.500 4 7ZM6.800 14h2.400"
@@ -87,7 +88,7 @@ struct BrandIcon: View {
         .accessibilityHidden(true)
     }
 
-    private static func outline(_ key: String, _ d: String) -> CGPath { if let p = cache[key] { return p }; let p = SVG.path(d); cache[key] = p; return p }
+    static func outline(_ key: String, _ d: String) -> CGPath { if let p = cache[key] { return p }; let p = SVG.path(d); cache[key] = p; return p }
     static func forget() { cache = [:] }
 
     /// 黄色、白色这样很亮的底，配深色图案才看得清
@@ -97,7 +98,8 @@ struct BrandIcon: View {
         return 0.2126 * lin(v >> 16) + 0.7152 * lin(v >> 8) + 0.0722 * lin(v) > 0.488
     }
 
-    private var tone: Color {
+    private var tone: Color { Self.tone(brand, name) }
+    static func tone(_ brand: Brand?, _ name: String) -> Color {
         if let brand, let v = UInt32(brand.color.dropFirst(), radix: 16) { return Color(hex: v) }
         let hue = name.unicodeScalars.reduce(0) { $0 + Int($1.value) * 37 } % 360
         // 与预览一致的 HSL(hue, 44%, 47%)，换算成 HSB
@@ -230,7 +232,18 @@ struct Chip: View {
     }
 }
 
+/// 快捷键。这一页被别的页盖住时不管用
+private struct Shortcut: ViewModifier {
+    @Environment(\.covered) private var covered
+    let key: KeyEquivalent
+    func body(content: Content) -> some View { content.keyboardShortcut(covered ? nil : KeyboardShortcut(key)) }
+}
+private struct CoveredKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues { var covered: Bool { get { self[CoveredKey.self] } set { self[CoveredKey.self] = newValue } } }
+
 extension View {
+    func shortcut(_ key: KeyEquivalent) -> some View { modifier(Shortcut(key: key)) }
+
     /// 同一个汉字，中文和日文的写法不一样，按界面语言选字形
     func spoken() -> some View { typesettingLanguage(Locale.Language(identifier: Words.lang.rawValue)) }
 
@@ -241,6 +254,9 @@ extension View {
             .animation(.easeOut(duration: 0.15), value: focused)
     }
 
+    /// 名字太长的，多打的当场退掉。只在绑定里截的话，截完和原来一样，输入框不会重画，多打的字还留在上面
+    func short(_ text: String, _ put: @escaping (String) -> Void) -> some View { onChange(of: text) { _, new in let s = Model.short(Card.safe(new)); if s != new { put(s) } } }
+
     func panelCard(_ color: Color = Ink.card, radius: CGFloat = 19) -> some View {
         background(color, in: .rect(cornerRadius: radius, style: .continuous)).overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(Ink.line, lineWidth: 0.5))
     }
@@ -249,9 +265,10 @@ extension View {
     func note12() -> some View { font(.system(size: 12)).foregroundStyle(Ink.second) }
 }
 
-/// 自动换行的一排小按钮，靠右对齐
+/// 自动换行的一排小按钮，平常靠右对齐
 struct Flow: Layout {
     var gap: CGFloat = 5
+    var leading = false
 
     private func rows(_ width: CGFloat, _ subviews: Subviews) -> [[(Int, CGSize)]] {
         var rows: [[(Int, CGSize)]] = [[]], x: CGFloat = 0
@@ -272,7 +289,7 @@ struct Flow: Layout {
         var y = box.minY
         for row in rows(box.width, subviews) {
             let h = row.map(\.1.height).max() ?? 0
-            var x = box.maxX - row.reduce(-gap) { $0 + $1.1.width + gap }
+            var x = leading ? box.minX : box.maxX - row.reduce(-gap) { $0 + $1.1.width + gap }
             for (i, s) in row { subviews[i].place(at: CGPoint(x: x, y: y + (h - s.height) / 2), proposal: ProposedViewSize(s)); x += s.width + gap }
             y += h + gap
         }

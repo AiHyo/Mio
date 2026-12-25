@@ -14,6 +14,8 @@ public struct Bill: Codable, Equatable, Sendable {
     public var stopped = false
     /// 有两三个都像、分不出哪个对的，让人点
     public var amounts: [Offer] = [], days: [Day] = []
+    /// 页面上写着用哪张卡付。看不出是哪种卡的，只能拿去和存过的对
+    public var cards: [Card] = []
 
     public init() {}
     public var isEmpty: Bool { amount == nil && day == nil && amounts.isEmpty && days.isEmpty && !stopped }

@@ -33,7 +33,7 @@ enum Rehearsal {
         /// 给自动检查看的：卡片标题、几条该处理、下一次几点醒、面板开着没有
         private func state() -> String {
             let f = DateFormatter(); f.locale = Money.plain; f.dateFormat = "MM-dd HH:mm:ss"
-            let all: [String: Any] = ["现在": Now.date.timeIntervalSince1970, "卡片": cards.showing?.title ?? "", "内容": cards.showing?.lines ?? [], "待处理": model.due.count, "图标": ["", "蓝", "红"][status.shown?.dot ?? 0], "下次": alarm.next.map(f.string) ?? "", "面板": panel.isOpen, "许可": model.notes?.rawValue ?? "", "停在": model.panel.pages.map { if case .letter(let m) = $0 { "信 \(m.subject)" } else { "\($0)" } }, "去了": Web.last?.absoluteString ?? "", "草稿": model.panel.draft.map { "\($0.sub.name) \($0.sub.amount) \($0.sub.card)" } ?? "", "搜索": model.panel.query, "问": model.panel.ask?.title ?? "", "提示": model.panel.toast?.text ?? "", "在看": model.scanner.reading, "头一次": model.scanner.first, "认到": model.panel.found.map { "\($0.bill.name)\($0.added ? "，加了" : "")" }, "订阅": model.active.count,
+            let all: [String: Any] = ["现在": Now.date.timeIntervalSince1970, "卡片": cards.showing?.title ?? "", "内容": cards.showing?.lines ?? [], "待处理": model.due.count, "图标": ["", "蓝", "红"][status.shown?.dot ?? 0], "下次": alarm.next.map(f.string) ?? "", "面板": panel.isOpen, "许可": model.notes?.rawValue ?? "", "停在": model.panel.pages.map { if case .letter(let m) = $0 { "信 \(m.subject)" } else { "\($0)" } }, "去了": Web.last?.absoluteString ?? "", "草稿": model.panel.draft.map { "\($0.sub.name) \($0.sub.amount) \(model.card($0.sub.card).map(Say.card) ?? "")" } ?? "", "新卡": model.panel.card.map(Say.spoken) ?? "", "卡": model.cards.map { c in "\(Say.spoken(c))：\(model.subs.filter { $0.card == c.id }.map(\.name).joined(separator: "、"))" }, "搜索": model.panel.query, "问": model.panel.ask?.title ?? "", "提示": model.panel.toast?.text ?? "", "在看": model.scanner.reading, "头一次": model.scanner.first, "认到": model.panel.found.map { "\($0.bill.name)\($0.added ? "，加了" : "")" }, "订阅": model.active.count,
                 "邮箱": "\(model.mail.state)", "钥匙串": Secrets.fakes, "未读": model.mail.unread.count, "系统弹了": FakeCenter.main?.shown.map(\.title) ?? [], "系统排着": FakeCenter.main?.waiting.map { f.string(from: $0.date) } ?? [], "取好": model.mail.letters.filter { model.mail.ready($0) != nil }.map(\.subject), "信": model.mail.letters.map { [$0.from, $0.subject, $0.snippet, $0.unread ? "未读" : "已读"] }]
             return String(decoding: (try? JSONSerialization.data(withJSONObject: all, options: .sortedKeys)) ?? Data(), as: UTF8.self)
         }
@@ -47,6 +47,7 @@ enum Rehearsal {
             case "tab": Motion.run { model.tab = arg == "mail" ? .mail : .subs }
             case "new": model.panel.draft = model.draft(name: arg, icon: model.brands.match(arg)?.key); model.panel.push(.new)
             case "edit": if let id = pick() { model.panel.push(.edit(id)) }
+            case "card": if arg.isEmpty { model.panel.addCard() } else if let c = model.cards.first(where: { Say.spoken($0).contains(arg) }) { model.panel.push(.card(c.id)) }
             case "coat": model.set { $0.coat = Coat(rawValue: arg) ?? .orange }
             case "theme": model.set { $0.theme = MioTheme(rawValue: arg) ?? .auto }
             case "mail": Demo.mail(model, arg)
@@ -57,6 +58,10 @@ enum Rehearsal {
             case "shut": window.close()
             case "type": (NSApp.windows.lazy.compactMap { $0.firstResponder as? NSTextView }.first)?.insertText(arg, replacementRange: NSRange(location: NSNotFound, length: 0))
             case "retype": if let t = NSApp.windows.lazy.compactMap({ $0.firstResponder as? NSTextView }).first { t.selectAll(nil); t.insertText(arg, replacementRange: t.selectedRange()) }
+            // 按一个键：esc 先问面板要不要，不要的再给输入框；return、n 是 ⌘↩、⌘N。窗口没在最前面，系统不会转发，这里直接递过去
+            case "tap":
+                let (code, text): (UInt16, String) = switch arg { case "esc": (53, "\u{1B}"); case "return": (36, "\r"); default: (45, arg) }
+                if let w = NSApp.windows.first(where: { $0.title == "Mio" && $0.isVisible && $0.firstResponder is NSTextView }) ?? NSApp.windows.first(where: { $0.title == "Mio" && $0.isVisible }), let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: arg == "esc" ? [] : .command, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code) { if arg != "esc" { _ = w.performKeyEquivalent(with: e) } else if !panel.key(e) { w.sendEvent(e) } }
             case "icon": if let b = status.item.button, let rep = b.bitmapImageRepForCachingDisplay(in: b.bounds) { b.cacheDisplay(in: b.bounds, to: rep); try? rep.representation(using: .png, properties: [:])?.write(to: URL(filePath: arg)) }
             case "lang": model.set { $0.language = arg }
             case "appicon": IconArt.stage()
@@ -71,6 +76,7 @@ enum Rehearsal {
             case "backdrop": Backdrop.show(dark: arg == "dark")
             case "shot": Camera.shoot(arg)
             case "group": let p = arg.split(separator: " ").map(String.init); if p.count > 1 { model.rename(group: p[0], to: p[1]) } else { model.dissolve(group: arg, in: model.window) }
+            case "cardgroup": let p = arg.split(separator: " ").map(String.init); if p.count > 1 { model.rename(cardGroup: p[0], to: p[1]) } else { model.dissolve(cardGroup: arg, in: model.window) }
             case "export": try? model.exportData().write(to: URL(filePath: arg))
             case "import": do { try model.importData(Data(contentsOf: URL(filePath: arg))) } catch { print("导入失败 \(error)") }
             case "handle": if let id = pick() { model.handle(id, in: nil) }

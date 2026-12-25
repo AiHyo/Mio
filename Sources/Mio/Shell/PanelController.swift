@@ -100,7 +100,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         }
     }
 
-    private func key(_ e: NSEvent) -> Bool {
+    func key(_ e: NSEvent) -> Bool {
         guard let w = window, isOpen, e.window === w || e.window?.parent === w else { return false }
         let nav = model.panel, text = w.firstResponder as? NSTextView
         if text?.hasMarkedText() == true { return false }
@@ -108,7 +108,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         let home = text == nil && nav.pages.isEmpty && nav.ask == nil
         switch e.keyCode {
         case 53: // esc
-            if e.window !== w { return false }
+            if e.window !== w || nav.naming { return false }
             if nav.ask != nil { Motion.run { nav.ask = nil } } else if !nav.pages.isEmpty { nav.pop() } else { close() }
             return true
         case 125 where home && model.tab == .subs, 126 where home && model.tab == .subs:

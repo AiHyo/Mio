@@ -38,6 +38,25 @@ struct Page<Head: View, Content: View>: View {
     }
 }
 
+/// 随改随存的页面右上角：存了一下就闪一下“已保存”
+struct AutoSaved: View {
+    @Environment(Model.self) private var model
+    @State private var saved = false
+    @State private var timer: Timer?
+
+    var body: some View {
+        ZStack(alignment: .trailing) {
+            if saved { HStack(spacing: 4) { GlyphView(glyph: .check, size: 14, weight: 2); Text(T("已保存")) }.font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.ok).transition(.offset(y: 7).combined(with: .opacity)) } else { Text(T("自动保存")).note12().transition(.offset(y: -7).combined(with: .opacity)) }
+        }
+        .padding(.trailing, 6)
+        .onChange(of: model.written) { _, at in
+            withAnimation(Motion.base.swiftUI) { saved = at != nil }
+            timer?.invalidate()
+            timer = Timer.scheduledTimer(withTimeInterval: 1.6, repeats: false) { _ in MainActor.assumeIsolated { withAnimation(Motion.base.swiftUI) { saved = false } } }
+        }
+    }
+}
+
 /// 添加：搜索、直接写一句话、或者点图标
 struct AddPage: View {
     @Environment(\.look) private var look
@@ -227,7 +246,7 @@ struct NewPage: View {
     var body: some View {
         if let d = nav.draft {
             Page(onHeight: onHeight) {
-                PageHead(title: T("新建订阅"), back: nav.pop) { Button(T("添加"), action: save).buttonStyle(Pill(kind: .primary)).disabled(!ready(d)).keyboardShortcut(.return, modifiers: .command) }
+                PageHead(title: T("新建订阅"), back: nav.pop) { Button(T("添加"), action: save).buttonStyle(Pill(kind: .primary)).disabled(!ready(d)).shortcut(.return) }
             } content: {
                 VStack(spacing: 9) {
                     if d.bill != nil { read(d) }
@@ -275,8 +294,6 @@ struct EditPage: View {
     let id: UUID
     var onHeight: (CGFloat) -> Void = { _ in }
     var leave: () -> Void = {}
-    @State private var saved = false
-    @State private var savedTimer: Timer?
 
     var body: some View {
         if let s = model.sub(id) { if s.ended == nil { editing(s) } else { finished(s) } }
@@ -284,15 +301,10 @@ struct EditPage: View {
 
     private func editing(_ s: Subscription) -> some View {
         Page(onHeight: onHeight) {
-            PageHead(title: T("编辑"), back: leave) {
-                ZStack(alignment: .trailing) {
-                    if saved { HStack(spacing: 4) { GlyphView(glyph: .check, size: 14, weight: 2); Text(T("已保存")) }.font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.ok).transition(.offset(y: 7).combined(with: .opacity)) } else { Text(T("自动保存")).note12().transition(.offset(y: -7).combined(with: .opacity)) }
-                }
-                .padding(.trailing, 6)
-            }
+            PageHead(title: T("编辑"), back: leave) { AutoSaved() }
         } content: {
             VStack(spacing: 9) {
-                SubscriptionForm(sub: s, edit: { change, soon in model.change(id, soon: soon, change); flash() }, setDate: { day in Motion.run { model.change(id) { $0.setDate(day, now: Now.date) } }; flash() })
+                SubscriptionForm(sub: s, edit: { change, soon in model.change(id, soon: soon, change) }, setDate: { day in Motion.run { model.change(id) { $0.setDate(day, now: Now.date) } } })
                 HStack {
                     Button(T("标记为已退订")) { askUnsubscribe(s) }.buttonStyle(Pill())
                     Spacer()
@@ -316,7 +328,7 @@ struct EditPage: View {
                     fact(T("原来的价格"), T("%@，%@", Money.text(s.amount, s.currency), Say.every(s.cycle)))
                     Ink.line.frame(height: 1).padding(.leading, 14)
                     fact(T("一年少花"), Money.text(s.perYear, s.currency), bold: true)
-                    if !s.card.isEmpty { Ink.line.frame(height: 1).padding(.leading, 14); fact(T("付款卡"), s.card) }
+                    if let c = model.card(s.card) { Ink.line.frame(height: 1).padding(.leading, 14); fact(T("付款卡"), Say.card(c)) }
                 }
                 .panelCard(look.card, radius: 17)
                 HStack { Button(T("重新启用")) { model.revive(id, in: nav) }.buttonStyle(Pill()); Spacer(); Button(T("删除记录")) { askDelete(s) }.buttonStyle(Pill(kind: .danger)) }.padding(.top, 3)
@@ -327,12 +339,6 @@ struct EditPage: View {
 
     private func fact(_ title: String, _ value: String, bold: Bool = false) -> some View {
         HStack { Text(title); Spacer(); Text(value).fontWeight(bold ? .semibold : .regular).monospacedDigit() }.body13().padding(.init(top: 7, leading: 14, bottom: 7, trailing: 14)).frame(minHeight: 43)
-    }
-
-    private func flash() {
-        withAnimation(Motion.base.swiftUI) { saved = true }
-        savedTimer?.invalidate()
-        savedTimer = Timer.scheduledTimer(withTimeInterval: 1.6, repeats: false) { _ in MainActor.assumeIsolated { withAnimation(Motion.base.swiftUI) { saved = false } } }
     }
 
     private func askUnsubscribe(_ s: Subscription) {

@@ -2,14 +2,14 @@ import MioCore
 import SwiftUI
 
 extension Pane {
-    var title: String { switch self { case .subs: T("订阅"); case .mail: T("邮箱"); case .remind: T("提醒"); case .look: T("外观"); case .general: T("通用") } }
-    var glyph: Glyph { switch self { case .subs: .card; case .mail: .mail; case .remind: .bell; case .look: .paw; case .general: .toggle } }
-    var tone: Color { switch self { case .subs: Color(hex: 0x0A6CF0); case .mail: Color(hex: 0x1A9BD7); case .remind: Color(hex: 0xE5484D); case .look: Color(hex: 0xEE8A2C); case .general: Color(hex: 0x7A838C) } }
+    var title: String { switch self { case .subs: T("订阅"); case .cards: T("银行卡"); case .mail: T("邮箱"); case .remind: T("提醒"); case .look: T("外观"); case .general: T("通用") } }
+    var glyph: Glyph { switch self { case .subs: .again; case .cards: .card; case .mail: .mail; case .remind: .bell; case .look: .paw; case .general: .toggle } }
+    var tone: Color { switch self { case .subs: Color(hex: 0x0A6CF0); case .cards: Color(hex: 0x7A5BDB); case .mail: Color(hex: 0x1A9BD7); case .remind: Color(hex: 0xE5484D); case .look: Color(hex: 0xEE8A2C); case .general: Color(hex: 0x7A838C) } }
 }
 
 @Observable final class ManageStage { var pane = Pane.subs; var ended = false; var search = "" }
 
-/// 管理窗口：左边五项，右边是内容。编辑、新建和面板里是同一套页面。
+/// 管理窗口：左边是目录，右边是内容。编辑、新建和面板里是同一套页面。
 struct ManageView: View {
     let model: Model
     let stage: ManageStage
@@ -28,6 +28,7 @@ struct ManageView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
             .overlay(alignment: .topLeading) { FlightLayer(flights: flights) }.coordinateSpace(.named("stage"))
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { flights.room = $0 }
         }
         .overlay(alignment: .bottom) { if let t = nav.toast { ToastView(toast: t, nav: nav).id(t.id) } }
         .overlay { if let a = nav.ask { AskView(ask: a, nav: nav, centered: true).id(a.id).transition(.opacity) } }
@@ -42,6 +43,7 @@ struct ManageView: View {
         case .add: AddPage()
         case .new: NewPage()
         case .found: FoundPage()
+        case .card(let id): CardPage(id: id)
         case .letter: EmptyView()
         case .edit(let id): EditPage(id: id, leave: { if let s = model.sub(id) { flights.home(s, model.brand(s)) }; model.window.pop() })
         }
@@ -81,6 +83,7 @@ struct PaneView: View {
             Group {
                 switch stage.pane {
                 case .subs: SubsPane(stage: stage)
+                case .cards: CardsPane()
                 case .mail: MailPane(service: service)
                 case .remind: RemindPane(service: service)
                 case .look: LookPane()
@@ -103,7 +106,7 @@ private struct SubsPane: View {
 
     var body: some View {
         let all = stage.ended ? model.ended : model.active, q = stage.search.trimmingCharacters(in: .whitespaces)
-        let found = q.isEmpty ? all : all.filter { "\($0.name) \($0.card) \($0.group)".localizedCaseInsensitiveContains(q) }
+        let found = q.isEmpty ? all : all.filter { s in ([s.name, s.group] + (model.card(s.card).map { [$0.brand, Say.card($0), Say.spoken($0)] } ?? [])).contains { $0.localizedCaseInsensitiveContains(q) } }
         let groups = model.groups.filter { g in found.contains { $0.group == g } } + (found.contains { $0.group.isEmpty } ? [""] : [])
         VStack(spacing: 0) {
             HStack(spacing: 8) {
@@ -114,7 +117,7 @@ private struct SubsPane: View {
                     TextField(T("搜索"), text: $stage.search).textFieldStyle(.plain).body13().focused($searching).onExitCommand { stage.search = ""; searching = false }.accessibilityLabel(T("搜索订阅"))
                 }
                 .padding(.horizontal, 10).frame(width: 178, height: 30).inputBox(focused: searching, radius: 15)
-                Button { nav.push(.add) } label: { HStack(spacing: 5) { GlyphView(glyph: .plus, size: 13, weight: 2); Text(T("添加")) } }.buttonStyle(Pill(kind: .primary)).keyboardShortcut("n")
+                Button { nav.push(.add) } label: { HStack(spacing: 5) { GlyphView(glyph: .plus, size: 13, weight: 2); Text(T("添加")) } }.buttonStyle(Pill(kind: .primary)).shortcut("n")
             }
             .padding(.init(top: 15, leading: 20, bottom: 6, trailing: 16)).frame(minHeight: 48)
             HStack(spacing: 10) {
@@ -148,26 +151,11 @@ private struct SubsPane: View {
         @Environment(Model.self) private var model
         @Environment(Nav.self) private var nav
         let name: String, items: [Subscription], ended: Bool
-        @State private var title: String?
-        @FocusState private var naming: Bool
         @State private var hover: UUID?
         @Namespace private var glide
 
         var body: some View {
-            HStack(spacing: 6) {
-                if let text = title {
-                    TextField(T("分组名称"), text: Binding(get: { text }, set: { title = Model.short($0) })).textFieldStyle(.plain).body13(.medium).focused($naming).onSubmit(rename).onExitCommand { title = nil }
-                        .padding(.horizontal, 10).frame(width: 120, height: 26).inputBox(focused: true, radius: 13).onChange(of: naming) { _, on in if !on { rename() } }
-                } else {
-                    Text(name.isEmpty ? T("没分组") : name).body13(.semibold).accessibilityAddTraits(.isHeader)
-                    Text(T("一年 %@", Say.total(Ledger.yearly(items)))).note12().monospacedDigit()
-                    if !name.isEmpty, !ended {
-                        Menu { Button(T("改名")) { title = name; DispatchQueue.main.async { naming = true } }; Button(T("解散分组，订阅保留")) { model.dissolve(group: name, in: nav) } } label: { GlyphView(glyph: .more, size: 14).foregroundStyle(Ink.second).frame(width: 24, height: 24).contentShape(.circle) }
-                            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().accessibilityLabel(T("分组“%@”的操作", name))
-                    }
-                }
-            }
-            .frame(minHeight: 24).padding(.init(top: 12, leading: 12, bottom: 7, trailing: 4))
+            GroupHead(name: name, note: T("一年 %@", Say.total(Ledger.yearly(items))), menu: !ended, dissolving: T("解散分组，订阅保留"), rename: { model.rename(group: name, to: $0) }, dissolve: { model.dissolve(group: name, in: nav) })
             VStack(spacing: 0) {
                 ForEach(items) { s in
                     WideRow(sub: s).id(s.id)
@@ -177,8 +165,6 @@ private struct SubsPane: View {
             }
             .padding(5).panelCard(Ink.group)
         }
-
-        private func rename() { if let t = title?.trimmingCharacters(in: .whitespaces), !t.isEmpty, t != name { model.rename(group: name, to: t) }; title = nil }
     }
 
     private struct WideRow: View {
@@ -194,7 +180,7 @@ private struct SubsPane: View {
                     BrandIcon(model.brand(sub), name: sub.name).grayscale(sub.ended == nil ? 0 : 1).opacity(sub.ended == nil ? 1 : 0.62).modifier(TakeOff(id: sub.id))
                     VStack(alignment: .leading, spacing: 1) { Text(sub.name).body13(.semibold).lineLimit(1); note.monospacedDigit().lineLimit(1) }
                     Spacer(minLength: 0)
-                    Text(sub.card).body13().foregroundStyle(Ink.second).lineLimit(1).frame(width: 112, alignment: .leading)
+                    Group { if let c = model.card(sub.card) { CardTag(card: c) } }.body13().foregroundStyle(Ink.second).frame(width: 112, alignment: .leading)
                     Text(Money.text(sub.amount, sub.currency)).body13(.medium).monospacedDigit().frame(minWidth: 72, alignment: .trailing)
                     GlyphView(glyph: .next, size: 13).foregroundStyle(hover ? Ink.second : Ink.third).offset(x: hover ? 3 : 0).padding(.leading, -4)
                 }
@@ -213,6 +199,34 @@ private struct SubsPane: View {
 
 // MARK: 设置页共用
 
+/// 一组的标题，“···”里改名、解散
+struct GroupHead: View {
+    let name: String, note: String
+    var menu = true
+    let dissolving: String, rename: (String) -> Void, dissolve: () -> Void
+    @State private var title: String?
+    @FocusState private var naming: Bool
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if let text = title {
+                TextField(T("分组名称"), text: Binding(get: { text }, set: { title = $0 })).short(text) { title = $0 }.textFieldStyle(.plain).body13(.medium).focused($naming).onSubmit(save).onExitCommand { title = nil }
+                    .padding(.horizontal, 10).frame(width: 120, height: 26).inputBox(focused: true, radius: 13).onChange(of: naming) { _, on in if !on { save() } }
+            } else {
+                Text(name.isEmpty ? T("没分组") : name).body13(.semibold).accessibilityAddTraits(.isHeader)
+                if !note.isEmpty { Text(note).note12().monospacedDigit() }
+                if !name.isEmpty, menu {
+                    Menu { Button(T("改名")) { title = name; DispatchQueue.main.async { naming = true } }; Button(dissolving, action: dissolve) } label: { GlyphView(glyph: .more, size: 14).foregroundStyle(Ink.second).frame(width: 24, height: 24).contentShape(.circle) }
+                        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().accessibilityLabel(T("分组“%@”的操作", name))
+                }
+            }
+        }
+        .frame(minHeight: 24).padding(.init(top: 12, leading: 12, bottom: 7, trailing: 4))
+    }
+
+    private func save() { if let t = title?.trimmingCharacters(in: .whitespaces), !t.isEmpty, t != name { rename(t) }; title = nil }
+}
+
 /// 标题加能滚动的内容
 private struct Sheet<Content: View>: View {
     let title: String
@@ -226,7 +240,7 @@ private struct Sheet<Content: View>: View {
     }
 }
 
-private struct Title: View {
+struct Title: View {
     let text: String
     var note = ""
     init(_ text: String, note: String = "") { self.text = text; self.note = note }
@@ -234,14 +248,15 @@ private struct Title: View {
 }
 
 /// 一组设置，行与行之间有细线
-private struct Rows<Content: View>: View {
+struct Rows<Content: View>: View {
+    @Environment(\.look) private var look
     @ViewBuilder let content: Content
     var body: some View {
-        VStack(spacing: 0) { Group(subviews: content) { rows in ForEach(rows.indices, id: \.self) { i in if i > 0 { Ink.line.frame(height: 1).padding(.leading, 14) }; rows[i] } } }.panelCard(Ink.group, radius: 17).padding(.bottom, 9)
+        VStack(spacing: 0) { Group(subviews: content) { rows in ForEach(rows.indices, id: \.self) { i in if i > 0 { Ink.line.frame(height: 1).padding(.leading, 14) }; rows[i] } } }.panelCard(look.card, radius: 17).padding(.bottom, 9)
     }
 }
 
-private struct Line<Control: View>: View {
+struct Line<Control: View>: View {
     let title: String
     var note = ""
     @ViewBuilder let control: Control

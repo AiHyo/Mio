@@ -18,7 +18,7 @@ struct HomePage: View {
                 Segments(options: [(Tab.subs, T("订阅")), (.mail, T("邮件"))], value: model.tab, badge: [.mail: model.mail.stuck ? "!" : Segments<Tab>.count(model.mail.unread.count)]) { tab in slide = tab == .mail ? 1 : -1; model.tab = tab }
                 Spacer(minLength: 0)
                 if model.tab == .subs {
-                    Button { nav.add() } label: { GlyphView(glyph: .plus) }.buttonStyle(RoundButton(primary: true)).keyboardShortcut("n").accessibilityLabel(T("添加订阅")).help(T("添加订阅"))
+                    Button { nav.add() } label: { GlyphView(glyph: .plus) }.buttonStyle(RoundButton(primary: true)).shortcut("n").accessibilityLabel(T("添加订阅")).help(T("添加订阅"))
                 }
                 Button { openPane(model.tab == .subs ? nil : .mail) } label: { GlyphView(glyph: .tune) }.buttonStyle(RoundButton()).keyboardShortcut(",").accessibilityLabel(T("设置")).help(T("设置"))
             }
@@ -258,7 +258,11 @@ struct DueCard: View {
                 Spacer(minLength: 0)
                 VStack(alignment: .trailing, spacing: 1) {
                     Text(Money.text(sub.amount, sub.currency)).body13(.semibold).monospacedDigit()
-                    Text(charge.trialEnd ? T("到期后%@", Say.every(sub.cycle)) : Say.every(sub.cycle)).note12()
+                    HStack(spacing: 5) {
+                        Text(charge.trialEnd ? T("到期后%@", Say.every(sub.cycle)) : Say.every(sub.cycle))
+                        if let c = model.card(sub.card) { CardMark(key: c.brand, height: 11).help(Say.spoken(c)); if !c.last4.isEmpty { Text(c.last4).monospacedDigit() } }
+                    }
+                    .note12()
                 }
                 .padding(.trailing, 21).opacity(stamp != nil ? 0 : 1).animation(.easeOut(duration: 0.1), value: stamp)
             }

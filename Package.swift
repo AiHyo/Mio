@@ -3,6 +3,8 @@ import Foundation
 import PackageDescription
 
 let small: [SwiftSetting] = [.unsafeFlags(["-Osize"], .when(configuration: .release))]
+// 模块里公开的东西，编译器默认都当成有人在用，链接时去不掉。这两个只给自己用，说明白了，每个程序就只带自己用得到的
+let shared = small + [.unsafeFlags(["-Xfrontend", "-internalize-at-link"], .when(configuration: .release))]
 
 // 只装了命令行工具、没装 Xcode 时，测试用的宏插件要自己指路
 let plugins = "/Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing"
@@ -13,8 +15,8 @@ let package = Package(
     platforms: [.macOS(.v26)],
     targets: [
         // 只有规则，没有界面，全部有自动测试。邮件单独放：认账单的小进程用不着，不必带上
-        .target(name: "MioCore", swiftSettings: small),
-        .target(name: "MioMail", dependencies: ["MioCore"], swiftSettings: small),
+        .target(name: "MioCore", swiftSettings: shared),
+        .target(name: "MioMail", dependencies: ["MioCore"], swiftSettings: shared),
         .executableTarget(
             name: "Mio",
             dependencies: ["MioCore", "MioMail"],

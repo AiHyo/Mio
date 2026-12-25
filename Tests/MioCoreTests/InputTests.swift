@@ -135,7 +135,7 @@ let brands = Brands(contentsOf: URL(filePath: #filePath).deletingLastPathCompone
     @Test func 更新版本写的只看不动() throws {
         let store = temporary(); defer { try? FileManager.default.removeItem(at: store.folder) }
         try store.save(sample(1), today: Day(2026, 12, 23))
-        for text in [#"{"version":2,"subscriptions":[{"anchor":"2026-12-25","name":"新"}],"tags":[1]}"#, #"{"version":9,"items":{}}"#] {
+        for text in [#"{"version":\#(Store.version + 1),"subscriptions":[{"anchor":"2026-12-25","name":"新"}],"tags":[1]}"#, #"{"version":9,"items":{}}"#] {
             try Data(text.utf8).write(to: store.file)
             #expect(store.load().1 == .newer)
             #expect(try String(contentsOf: store.file, encoding: .utf8) == text, "原来的文件不能动")

@@ -11,6 +11,8 @@ enum Access: String { case allowed, denied, unasked }
 @Observable final class Nav {
     enum Page: Hashable {
         case add, new, found, edit(UUID), letter(Letter)
+        /// 空着是新建一张
+        case card(Card.ID?)
     }
     struct Toast: Identifiable { let id = UUID(); let text: String; let undo: (() -> Void)? }
     struct Ask: Identifiable {
@@ -26,6 +28,11 @@ enum Access: String { case allowed, denied, unasked }
 
     var pages: [Page] = []
     var draft: Draft?
+    /// 正在新建、还没点“添加”的卡，和是在哪一页点的“＋”：加好了就选给那一页的订阅
+    var card: Card?
+    @ObservationIgnored private(set) var payer: Page?
+    /// 正在当场写一个新分组。这时按 Esc 只退掉它，不退回上一页
+    @ObservationIgnored var naming = false
     /// 添加页里写的字
     var query = ""
     var found: [Found] = []
@@ -33,32 +40,44 @@ enum Access: String { case allowed, denied, unasked }
     var ask: Ask?
     private var toastTimer: Timer?
     /// 面板收起时还没填完的新订阅，后放下的先拿起来。草稿一直留着；只在搜索框里写了几个字的，留十分钟
-    @ObservationIgnored private var kept: [(pages: [Page], draft: Draft?, query: String, found: [Found], until: Date)] = []
+    @ObservationIgnored private var kept: [(pages: [Page], draft: Draft?, card: Card?, payer: Page?, query: String, found: [Found], until: Date)] = []
     /// 正在看的信。去浏览器填个验证码再回来，两分钟内打开还停在这封
     @ObservationIgnored private var glance: (letter: Letter, until: Date)?
     /// 自己离开了，不是收起面板：正在看的账单也不要了
     @ObservationIgnored var onLeave: () -> Void = {}
 
-    func push(_ page: Page) { closeToast(); Motion.run { pages.append(page) } }
+    /// 已经在下面的，退回到那一页，不再叠一层
+    func push(_ page: Page) { closeToast(); Motion.run { if let i = pages.firstIndex(of: page) { pages.removeSubrange((i + 1)...) } else { pages.append(page) } } }
+    func addCard() { payer = pages.last; card = Card(kind: .credit); push(.card(nil)) }
     /// 点加号：有没填完的就接着填
     func add() { closeToast(); Motion.run { if !keeping || !pickUp() { pages.append(.add) } } }
     private var keeping: Bool { kept.contains { $0.pages != [.add] } }
     /// 退回上一页。退到底就是不要了
-    func pop() { let left = pages.last; Motion.run { _ = pages.popLast(); if pages.isEmpty { wipe() } }; if left == .add { onLeave() } }
+    func pop() { let left = pages.last; Motion.run { _ = pages.popLast(); if pages.isEmpty { wipe() } }; if left == .add { onLeave() }; if left == .card(nil) { card = nil } }
     func clear() { wipe(); onLeave() }
-    private func wipe() { pages = []; draft = nil; query = ""; found = [] }
+    private func wipe() { pages = []; draft = nil; card = nil; query = ""; found = [] }
+    /// 这几页的东西没了。收着的那几份里也去掉
+    func forget(_ gone: (Page) -> Bool) {
+        if pages.contains(where: gone) { Motion.run { pages.removeAll(where: gone) } }
+        for i in kept.indices { kept[i].pages.removeAll(where: gone) }
+        kept.removeAll { $0.pages.isEmpty }
+    }
 
     /// 收起面板：点到外面、切去别的应用都会走到这里。编辑是随改随存的，不用留
     func rest() {
         glance = if case .letter(let m) = pages.last { (m, Now.date + 120) } else { nil }
         dropLetters()
-        if (pages.last == .new && draft != nil) || pages.last == .found { kept.append((pages, draft, query, found, .distantFuture)) }
-        else if pages.last == .add, !query.allSatisfy(\.isWhitespace), !keeping { kept.removeAll { $0.pages == [.add] }; kept.append((pages, nil, query, [], Date() + 600)) }
+        if let i = pages.lastIndex(where: unfinished) { kept.append((Array(pages[...i]), draft, card, payer, query, found, .distantFuture)) }
+        else if pages.last == .add, !query.allSatisfy(\.isWhitespace) { kept.removeAll { $0.pages == [.add] }; kept.append((pages, nil, nil, nil, query, [], Date() + 600)) }
         reset()
+    }
+    /// 有没填完的东西。它上面随改随存的那几页不用留
+    private func unfinished(_ page: Page) -> Bool {
+        switch page { case .new: draft != nil; case .found: true; case .card(nil): card.map { $0.kind != .credit || !($0.brand + $0.last4 + $0.group).isEmpty } ?? false; default: false }
     }
 
     /// 面板收着时填好的，先收起来等人回来
-    func keep(_ page: Page, draft: Draft? = nil, found: [Found] = []) { kept.append(([.add, page], draft, "", found, .distantFuture)) }
+    func keep(_ page: Page, draft: Draft? = nil, found: [Found] = []) { kept.append(([.add, page], draft, nil, nil, "", found, .distantFuture)) }
 
     private func dropLetters() { pages.removeAll { if case .letter = $0 { true } else { false } } }
     /// 换了邮箱，原来那个邮箱的信不能再留着
@@ -78,7 +97,7 @@ enum Access: String { case allowed, denied, unasked }
     @discardableResult private func pickUp() -> Bool {
         kept.removeAll { $0.until <= Date() }
         guard let k = kept.popLast() else { return false }
-        pages = k.pages; draft = k.draft; query = k.query; found = k.found
+        pages = k.pages; draft = k.draft; card = k.card; payer = k.payer; query = k.query; found = k.found
         return true
     }
 
@@ -99,6 +118,8 @@ enum Access: String { case allowed, denied, unasked }
     var tab = Tab.subs
     /// 猫正在开心
     private(set) var joyful = false
+    /// 上次写进硬盘的时间。没写进去就空着
+    private(set) var written: Date?
     /// 刚加的那条，列表滚过去让人看见
     private(set) var revealed: UUID?
     /// 键盘上下键选中的那条
@@ -152,12 +173,18 @@ enum Access: String { case allowed, denied, unasked }
     var due: [Subscription] { active.filter { $0.status(on: today).isDue } }
     /// 分组名别太长：汉字算两格，最多 24 格
     static func short(_ s: String) -> String { var room = 24; return String(s.prefix { c in room -= c.isASCII ? 1 : 2; return room >= 0 }) }
-    var groups: [String] { var seen: [String] = []; for s in subs where !s.group.isEmpty && !seen.contains(s.group) { seen.append(s.group) }; return seen }
+    var groups: [String] { Self.names(subs.map(\.group)) }
+    var cardGroups: [String] { Self.names(db.cards.map(\.group)) }
+    private static func names(_ all: [String]) -> [String] { var seen: [String] = []; for g in all where !g.isEmpty && !seen.contains(g) { seen.append(g) }; return seen }
+    /// 按分组排好的卡，没分组的在最后
+    var cards: [Card] { (cardGroups + [""]).flatMap { g in db.cards.filter { $0.group == g } } }
     var plan: ReminderPlan { ReminderPlan(remindAt: settings.remindAt, quiet: settings.quiet) }
     /// 面板停在订阅首页，该处理的扣款就摆在最上面
     var atHome: Bool { tab == .subs && panel.pages.isEmpty }
 
     func sub(_ id: UUID) -> Subscription? { subs.first { $0.id == id } }
+    func card(_ id: Card.ID?) -> Card? { db.cards.first { $0.id == id } }
+    func subs(on card: Card.ID) -> [Subscription] { active.filter { $0.card == card } }
     /// 没记图标的按名字认，以后图标表变大了，旧数据也能用上
     func brand(_ s: Subscription) -> Brand? { brands[s.icon] ?? brands.match(s.name) }
 
@@ -221,7 +248,11 @@ enum Access: String { case allowed, denied, unasked }
 
     func save() {
         saveTimer?.invalidate(); saveTimer = nil
-        do { try store.save(db, today: today) } catch { panel.say(T("没有存上：%@", error.localizedDescription)) }
+        do { try store.save(db, today: today); written = Date() } catch {
+            written = nil
+            // 晚一步说，免得被紧跟着的“已添加”盖掉
+            DispatchQueue.main.async { [weak self] in if let self { for n in [panel, window] { n.say(T("没有存上：%@", error.localizedDescription)) } } }
+        }
     }
 
     /// 撤销只把这几条订阅的这几项改回去，中间变过的别的内容不受影响
@@ -277,6 +308,7 @@ enum Access: String { case allowed, denied, unasked }
     func draft(from b: Bill) -> Nav.Draft {
         var s = Subscription(name: b.name, amount: b.amount ?? 0, currency: b.currency ?? usualCurrency, cycle: b.cycle ?? .monthly, anchor: b.day ?? today)
         s.icon = b.brand ?? brands.match(b.name)?.key; s.monthDay = b.monthDay; s.leads = settings.defaultLeads(for: s.cycle, trial: b.trial); s.trial = b.trial
+        if b.cards.count == 1 { s.card = db.card(like: b.cards[0])?.id }
         return Nav.Draft(sub: s, dated: b.day != nil, cycled: b.cycle != nil, priced: b.currency != nil || (b.amount == nil && b.amounts.isEmpty), bill: b)
     }
 
@@ -323,6 +355,8 @@ enum Access: String { case allowed, denied, unasked }
     func add(_ draft: Subscription) {
         var s = draft
         s.name = s.name.trimmingCharacters(in: .whitespacesAndNewlines); s.since = Now.date
+        // 草稿收着的时候，那张卡可能删掉了
+        s.card = card(s.card)?.id
         db.subscriptions.append(s); changed(); smile(1.9)
     }
 
@@ -346,7 +380,8 @@ enum Access: String { case allowed, denied, unasked }
 
     func delete(_ id: UUID, in nav: Nav) {
         guard let s = sub(id) else { return }
-        Motion.run { nav.pages.removeAll { $0 == .edit(id) }; db.subscriptions.removeAll { $0.id == id }; changed() }
+        for n in [panel, window] { n.forget { $0 == .edit(id) } }
+        Motion.run { db.subscriptions.removeAll { $0.id == id }; changed() }
         nav.say(T("已删除 %@", s.name))
     }
 
@@ -356,6 +391,75 @@ enum Access: String { case allowed, denied, unasked }
         let back = undo(subs.filter { $0.group == group }.map(\.id)) { $0.group = $1.group }
         Motion.run { rename(group: group, to: "") }
         nav.say(T("已解散“%@”", group), undo: back)
+    }
+
+    // MARK: 银行卡
+
+    /// 存下新卡，顺手选给要加它的那个订阅
+    func addCard(in nav: Nav) {
+        guard var c = nav.card, c.isComplete else { return }
+        c.brand = c.brand.trimmingCharacters(in: .whitespaces)
+        let n = db.cards.count
+        nav.pop()
+        let id = keep(c), new = db.cards.count > n
+        switch nav.payer {
+        case .new: nav.draft?.sub.card = id
+        case .edit(let s) where sub(s) != nil: change(s) { $0.card = id }
+        default: nav.say(new ? T("已添加 %@", Say.card(c)) : T("已经有这张卡了"), undo: new ? { [weak self] in self?.drop(card: id) } : nil)
+        }
+    }
+
+    /// 这个订阅用这张卡付
+    func pay(_ id: UUID, with card: Card.ID, in nav: Nav) {
+        guard let s = sub(id) else { return }
+        // 后来又选了别的卡的，不动它
+        let back = undo([id]) { if $0.card == card { $0.card = $1.card } }
+        Motion.run { change(id) { $0.card = card } }
+        nav.say(T("已记下，%@ 用这张付", s.name), undo: back)
+    }
+
+    /// 存下一张卡，返回它的编号。已经有的就是原来那张
+    func keep(_ c: Card) -> Card.ID { Motion.run { let id = db.keep(c); changed(); return id } }
+
+    func change(card id: Card.ID, soon: Bool = false, _ edit: (inout Card) -> Void) {
+        guard let i = db.cards.firstIndex(where: { $0.id == id }) else { return }
+        var c = db.cards[i]; edit(&c)
+        if c != db.cards[i] { Motion.run { db.cards[i] = c }; changed(soon: soon) }
+    }
+
+    private func drop(card id: Card.ID) {
+        for n in [panel, window] { n.forget { $0 == .card(id) } }
+        Motion.run {
+            db.cards.removeAll { $0.id == id }
+            for i in db.subscriptions.indices where db.subscriptions[i].card == id { db.subscriptions[i].card = nil }
+            changed()
+        }
+    }
+
+    func delete(card id: Card.ID, in nav: Nav) {
+        guard let i = db.cards.firstIndex(where: { $0.id == id }) else { return }
+        let c = db.cards[i], users = subs.filter { $0.card == id }.map(\.id)
+        drop(card: id)
+        nav.say(T("已删除 %@", Say.card(c)), undo: { [weak self] in
+            guard let self, card(id) == nil else { return }
+            Motion.run {
+                self.db.cards.insert(c, at: min(i, self.db.cards.count))
+                // 这中间选了别的卡的，不动它
+                for i in self.db.subscriptions.indices where users.contains(self.db.subscriptions[i].id) && self.db.subscriptions[i].card == nil { self.db.subscriptions[i].card = id }
+                self.changed()
+            }
+        })
+    }
+
+    func rename(cardGroup old: String, to name: String) { for i in db.cards.indices where db.cards[i].group == old { db.cards[i].group = name }; changed() }
+
+    func dissolve(cardGroup name: String, in nav: Nav) {
+        let ids = db.cards.filter { $0.group == name }.map(\.id)
+        Motion.run { rename(cardGroup: name, to: "") }
+        nav.say(T("已解散“%@”", name), undo: { [weak self] in
+            guard let self else { return }
+            Motion.run { for i in self.db.cards.indices where ids.contains(self.db.cards[i].id) && self.db.cards[i].group.isEmpty { self.db.cards[i].group = name }; self.changed() }
+        })
     }
 
     // MARK: 邮件
@@ -423,6 +527,7 @@ enum Access: String { case allowed, denied, unasked }
         // 真的存进去了，才换掉现在的
         try store.save(new, today: today)
         db = new; Words.use(db.settings.language, remember: true); onLanguage(); changed()
+        for n in [panel, window] { n.forget { switch $0 { case .edit(let id): sub(id) == nil; case .card(let id?): card(id) == nil; default: false } } }
     }
 }
 

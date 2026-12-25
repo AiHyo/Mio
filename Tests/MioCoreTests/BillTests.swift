@@ -3,7 +3,7 @@ import Testing
 @testable import MioCore
 
 /// 模拟账单页该认出什么。没写的就是页面上没有，必须留空
-private struct Want: Decodable {
+struct Want: Decodable {
     struct Loose: Decodable { var amount: String?, currency: String?, cycle: String?, day: String?, trial: Bool? }
     struct Choice: Decodable { var amount: [String]?, day: [String]? }
     var amount: String?, currency: String?, cycle: String?, day: String?, trial: Bool?
@@ -20,7 +20,7 @@ private struct Want: Decodable {
 }
 
 /// 识别小进程认出来的一页字：宽、高、中文那遍、拉丁那遍、放大再看的
-private struct Shot: Decodable {
+struct Shot: Decodable {
     var scan: Scan
     init(from d: Decoder) throws {
         struct Line: Decodable { var s: Scrap; init(from d: Decoder) throws { var c = try d.unkeyedContainer(); s = try Scrap(text: c.decode(String.self), x: c.decode(Double.self), y: c.decode(Double.self), w: c.decode(Double.self), h: c.decode(Double.self)) } }
@@ -29,7 +29,7 @@ private struct Shot: Decodable {
         scan = try Scan(width: w, height: h, han: lines(), latin: lines(), close: lines())
     }
 }
-private struct Case: Decodable { var want: Want, scan: Shot }
+struct Case: Decodable { var want: Want, scan: Shot }
 
 @Suite struct 认账单 {
     private static let here = URL(filePath: #filePath).deletingLastPathComponent(), today = Day(2026, 12, 24)
@@ -77,7 +77,7 @@ private struct Case: Decodable { var want: Want, scan: Shot }
     /// 小进程把结果写成 JSON 交回来，金额的小数一位都不能走样
     @Test func 来回传不走样() throws {
         for (amount, day) in [("10.9", "2027-01-09"), ("0.07", "2028-02-29"), ("1299.99", "2027-12-31"), ("5900", "2027-03-01")] {
-            var b = Bill(); b.name = "名字“引号”\n换行"; b.brand = "claude"; b.amount = Decimal(string: amount); b.currency = "JPY"; b.cycle = Cycle(4, .week); b.day = Day(iso: day); b.trial = true
+            var b = Bill(); b.name = "名字“引号”\n换行"; b.brand = "claude"; b.amount = Decimal(string: amount); b.currency = "JPY"; b.cycle = Cycle(4, .week); b.day = Day(iso: day); b.trial = true; b.cards = [Card(brand: "visa", kind: .debit, last4: "0088")]
             b.amounts = [.init(amount: Decimal(string: "36.90")!, currency: nil)]; b.days = [Day(2027, 1, 8), Day(2027, 8, 1)]
             #expect(try JSONDecoder().decode([Bill].self, from: JSONEncoder().encode([b, Bill()])) == [b, Bill()])
         }
@@ -87,6 +87,34 @@ private struct Case: Decodable { var want: Want, scan: Shot }
     private func read(_ lines: [String], _ today: Day = Self.today) -> [Bill] {
         let all = lines.enumerated().flatMap { n, l in l.split(separator: "|").enumerated().map { k, t in let big = t.hasPrefix("# "), s = t.trimmingCharacters(in: ["#", " "]); return Scrap(text: s, x: 40 + Double(k) * 300, y: 40 + Double(n) * 30 - (big ? 12 : 0), w: min(280, Double(s.count) * (big ? 20 : 8)), h: big ? 40 : 16) } }
         return Bill.read(Scan(width: 1200, height: Double(lines.count) * 30 + 80, han: all, latin: all), today: today, brands: Self.brands)
+    }
+
+    /// 页面上的字，和该认出来的卡，写成“网络 种类 末四位”
+    private static let written: KeyValuePairs<String, String> = [
+        "Visa 4111 1111 1111 1234": "visa  1234", "Visa 4111 11** **** 1234": "visa  1234", "Visa 4111 **** ****": "", "Visa ••1234 2028": "visa  1234", "Visa ••••1234 08/29": "visa  1234",
+        "VISA|•••• 1234": "visa  1234", "Discover •••• 1234": "discover  1234", "Karte endet auf 1234": "  1234", "Your account will be charged: Visa ending in 1234": "visa  1234",
+        "招商银行信用卡(1234)": " credit 1234", "微信支付（招商银行 储蓄卡 尾号1234）": " debit 1234", "Visa credit card ••1234\nMastercard ••5678": "visa credit 1234, mastercard  5678",
+        "Discover 2026 plans\nGift card 1000 points": "", "SEPA-Lastschrift|•••• 1234": "", "Bank account|•••• 1234": "", "手机号 138****1234": "", "Visa expires 08/2029": "",
+        "Amex 3782 822463 10005": "", "Phone ending in 1234": "", "Customer ID: **** 1234": "", "电话 尾号1234": "", "Visa credit card ••1234\nVisa debit card ••1234": "visa credit 1234, visa debit 1234", "Visa ••1234\nVisa ••1234": "visa  1234",
+        "Visa Debit •••• 1234": "visa debit 1234", "Mastercard Platinum ••1234": "mastercard  1234", "Visa Rewards Plus •••• 1234": "visa  1234", "We accept Visa and Mastercard|•••• 1234": "  1234", "Visa Debit ••1234, Mastercard Credit ••5678": "visa debit 1234, mastercard credit 5678",
+        "微信支付 尾号1234": "", "支付宝|尾号 1234": "", "微信支付（招商银行 尾号1234）": "  1234", "招商银行(1234)": "  1234", "银行账户 尾号1234": "", "UnionPay 6222 0212 3456 7890 123": "", "UnionPay 6222 0212 3456 7890": "unionpay  7890",
+    ]
+    /// 两遍认出来的尾号不一样，不能拿同一行里的有效期凑数
+    @Test func 两遍认的尾号要一样() {
+        func cards(_ a: String, _ b: String) -> [Card] { let at = { (s: String) in [Scrap(text: "Premium $20.00 / month", x: 40, y: 40, w: 300, h: 16), Scrap(text: s, x: 40, y: 80, w: 300, h: 16)] }; return Bill.read(Scan(width: 1200, height: 300, han: at(a), latin: at(b)), today: Self.today, brands: Self.brands).flatMap(\.cards) }
+        #expect(cards("Visa ending in 2023 exp 12/2028", "Visa ending in 2028 exp 12/2028").isEmpty && cards("Visa ending in 2023 exp 12/2028", "Visa ending in 2023 exp 12/2028").map(\.last4) == ["2023"])
+        #expect(cards("Vlsa endlng 1n 2023", "Visa ending in 2023").map(\.last4) == ["2023"], "另一遍把字拼错了，数字对得上就行")
+        #expect(cards("信用卡 Visa •••• 2028 有效期 12/2028", "Visa •••• 2023 exp 12/2028").isEmpty && cards("信用卡 Visa •••• 2023 有效期 12/2028", "Visa •••• 2023 exp 12/2028").map(\.last4) == ["2023"])
+    }
+    @Test func 看得出是哪张卡() {
+        for (text, want) in Self.written {
+            let got = read(["Premium", "$20.00 / month"] + text.components(separatedBy: "\n")).flatMap(\.cards).map { "\($0.brand) \($0.kind?.rawValue ?? "") \($0.last4)" }.joined(separator: ", ")
+            #expect(got == want, "\(text)")
+        }
+        // 很长、很怪的字也马上看完
+        for piece in ["x", "• ", "card ", "visa •", "card number ", "4111 "] {
+            let clock = ContinuousClock.now; _ = read(["Visa " + String(repeating: piece, count: 400) + "12345"]); #expect(ContinuousClock.now - clock < .seconds(1), "\(piece)")
+        }
     }
 
     @Test func 不是扣款日的不当扣款日() {

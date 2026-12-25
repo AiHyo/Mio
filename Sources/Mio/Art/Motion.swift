@@ -21,5 +21,5 @@ enum Motion {
     static var calm: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
     /// 执行一次带弹簧的改动；减弱动态效果时只淡入淡出
-    static func run(_ spring: Spring = base, _ change: () -> Void) { withAnimation(calm ? .easeOut(duration: 0.12) : spring.swiftUI, change) }
+    static func run<T>(_ spring: Spring = base, _ change: () -> T) -> T { withAnimation(calm ? .easeOut(duration: 0.12) : spring.swiftUI, change) }
 }

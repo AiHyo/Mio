@@ -2,9 +2,10 @@ import MioCore
 import Observation
 import SwiftUI
 
-/// 图标从列表飞到编辑页，再飞回来。真图标在飞的时候先藏起来。
+/// 图标、银行卡从列表飞到自己那一页，再飞回来。真的那个在飞的时候先藏起来。
 @Observable final class Flights {
-    struct One: Identifiable { let id = UUID(); let sub: UUID; let brand: Brand?; let name: String; let from: CGRect; let to: CGRect }
+    enum Cargo { case icon(Brand?, String), card(Card) }
+    struct One: Identifiable { let id = UUID(); let of: UUID; let cargo: Cargo; let from: CGRect; let to: CGRect }
     private(set) var list: [One] = []
     /// 列表里每个图标在首页上的位置（首页被盖住时会左移，这里不算），编辑页大图标的位置
     @ObservationIgnored var rows: [UUID: CGRect] = [:]
@@ -12,13 +13,20 @@ import SwiftUI
     /// 列表能看见的范围，飞的终点在外面就不飞
     @ObservationIgnored var visible = CGRect(x: 0, y: 48, width: 380, height: 900)
 
-    func hides(_ id: UUID) -> Bool { list.contains { $0.sub == id } }
+    /// 右半边有多宽，卡那一页上大卡片现在在哪
+    @ObservationIgnored var room: CGFloat = 0
+    @ObservationIgnored var stand = CGRect.zero
 
-    func out(_ s: Subscription, _ brand: Brand?) { if let from = rows[s.id] { fly(s, brand, from, big) } }
-    func home(_ s: Subscription, _ brand: Brand?) { if let to = rows[s.id], visible.contains(CGPoint(x: to.midX, y: to.midY)) { fly(s, brand, big, to) } }
-    private func fly(_ s: Subscription, _ brand: Brand?, _ from: CGRect, _ to: CGRect) {
+    func hides(_ id: UUID) -> Bool { list.contains { $0.of == id } }
+
+    func out(_ s: Subscription, _ brand: Brand?) { if let from = rows[s.id] { fly(s.id, .icon(brand, s.name), from, big) } }
+    func home(_ s: Subscription, _ brand: Brand?) { if let to = seat(s.id) { fly(s.id, .icon(brand, s.name), big, to) } }
+    func out(_ c: Card, cat: Bool) { if let from = rows[c.id] { fly(c.id, .card(c), from, Stand.place(in: room, cat: cat)) } }
+    func home(_ c: Card) { if let to = seat(c.id) { fly(c.id, .card(c), stand, to) } }
+    private func seat(_ id: UUID) -> CGRect? { rows[id].flatMap { visible.contains(CGPoint(x: $0.midX, y: $0.midY)) ? $0 : nil } }
+    private func fly(_ id: UUID, _ cargo: Cargo, _ from: CGRect, _ to: CGRect) {
         guard !Motion.calm else { return }
-        list.removeAll { $0.sub == s.id }; list.append(One(sub: s.id, brand: brand, name: s.name, from: from, to: to))
+        list.removeAll { $0.of == id }; list.append(One(of: id, cargo: cargo, from: from, to: to))
     }
     fileprivate func land(_ one: One) { list.removeAll { $0.id == one.id } }
 }
@@ -35,7 +43,8 @@ struct FlightLayer: View {
         @State private var there = false
         var body: some View {
             let r = there ? one.to : one.from, size = max(one.from.width, one.to.width)
-            BrandIcon(one.brand, name: one.name, size: size).scaleEffect(r.width / size, anchor: .topLeading).offset(x: r.minX, y: r.minY)
+            Group { switch one.cargo { case .icon(let brand, let name): BrandIcon(brand, name: name, size: size); case .card(let c): CardFace(card: c, width: size) } }
+                .scaleEffect(r.width / size, anchor: .topLeading).offset(x: r.minX, y: r.minY)
                 .onAppear { withAnimation(Motion.base.swiftUI, completionCriteria: .logicallyComplete) { there = true } completion: { flights.land(one) } }
         }
     }

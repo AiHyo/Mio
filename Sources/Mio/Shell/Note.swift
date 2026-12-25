@@ -23,7 +23,7 @@ struct Note: Identifiable {
         kind = .charges(list); self.day = day
         if items.count == 1, let (r, s) = items.first {
             title = "\(s.name) \(what(r.charge))"
-            lines = [[Money.text(s.amount, s.currency), s.card].filter { !$0.isEmpty }.joined(separator: T("，"))]
+            lines = [[Money.text(s.amount, s.currency), model.card(s.card).map(Say.card)].compactMap(\.self).joined(separator: T("，"))]
             brand = model.brand(s); name = s.name
         } else {
             title = T("%d 个订阅快扣款了", items.count)

@@ -5,7 +5,7 @@ enum PanelMetrics {
     static let width: CGFloat = 380, side: CGFloat = 44, below: CGFloat = 60, corner: CGFloat = 28
 }
 
-enum Pane: String, CaseIterable { case subs, mail, remind, look, general }
+enum Pane: String, CaseIterable { case subs, cards, mail, remind, look, general }
 
 private struct OpenPaneKey: EnvironmentKey { nonisolated static let defaultValue: @MainActor (Pane?) -> Void = { _ in } }
 extension EnvironmentValues { var openPane: @MainActor (Pane?) -> Void { get { self[OpenPaneKey.self] } set { self[OpenPaneKey.self] = newValue } } }
@@ -47,6 +47,7 @@ struct PanelView: View {
         case .add: AddPage { report(page, $0) }
         case .new: NewPage { report(page, $0) }
         case .found: FoundPage { report(page, $0) }
+        case .card(let id): CardPage(id: id) { report(page, $0) }
         case .letter(let m): LetterPage(letter: m, mail: model.mail.ready(m)) { report(page, $0) }
         case .edit(let id): EditPage(id: id, onHeight: { report(page, $0) }, leave: { if let s = model.sub(id) { flights.home(s, model.brand(s)) }; model.panel.pop() })
         }
@@ -63,7 +64,7 @@ struct PanelView: View {
 /// 被盖住的页面往左让一点并淡出
 struct Under: ViewModifier {
     let covered: Bool
-    func body(content: Content) -> some View { content.offset(x: covered && !Motion.calm ? -44 : 0).opacity(covered ? 0 : 1).allowsHitTesting(!covered).accessibilityHidden(covered) }
+    func body(content: Content) -> some View { content.offset(x: covered && !Motion.calm ? -44 : 0).opacity(covered ? 0 : 1).allowsHitTesting(!covered).accessibilityHidden(covered).environment(\.covered, covered) }
 }
 
 extension AnyTransition {

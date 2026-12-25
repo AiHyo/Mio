@@ -24,13 +24,11 @@ struct SubscriptionForm: View {
     var setChosen: (String) -> Void = { _ in }
     var submit: () -> Void = {}
 
-    private enum Field { case name, amount, count, card, group }
+    private enum Field { case name, amount, count }
     @FocusState private var focus: Field?
     @State private var name = ""
     @State private var amount = ""
     @State private var count = ""
-    @State private var payment = ""
-    @State private var newGroup: String?
     @State private var custom = false
     @State private var picking = false
 
@@ -95,27 +93,19 @@ struct SubscriptionForm: View {
             }
 
             group {
-                row(T("付款卡")) {
-                    TextField(T("例如 Visa 1234"), text: $payment).textFieldStyle(.plain).multilineTextAlignment(.trailing).focused($focus, equals: .card)
-                        .padding(.horizontal, 10).frame(width: 178, height: 29).inputBox(focused: focus == .card).accessibilityLabel(T("付款卡")).onSubmit(done)
-                }
-                line
-                row(T("分组")) {
-                    Flow {
-                        ForEach(groupNames, id: \.self) { g in Chip(title: g, on: g == sub.group) { edit({ $0.group = $0.group == g ? "" : g }, false) } }
-                        if let text = newGroup {
-                            TextField(T("新分组"), text: Binding(get: { text }, set: { newGroup = Model.short($0) })).textFieldStyle(.plain).focused($focus, equals: .group)
-                                .padding(.horizontal, 10).frame(width: 92, height: 26).inputBox(focused: true, radius: 13).onSubmit(saveGroup).onExitCommand { newGroup = nil }
-                        } else {
-                            Chip(title: "", glyph: .plus) { newGroup = ""; focus = .group }.accessibilityLabel(T("新分组")).help(T("新分组"))
-                        }
+                row(T("付款卡")) { CardPicker(value: sub.card) { id in edit({ $0.card = id }, false) } }
+                if !paper.isEmpty {
+                    choose(paper.count > 1 ? T("页面上有几张卡，是哪张？") : T("页面上写着这张，点一下存起来")) {
+                        ForEach(paper) { c in let old = model.db.card(like: c); CardChip(card: old ?? c, on: old != nil && sub.card == old?.id, fresh: old == nil) { let id = old?.id ?? model.keep(c); edit({ $0.card = id }, false) } }
                     }
                 }
+                line
+                row(T("分组")) { GroupPicker(names: model.groups, value: sub.group) { g, soon in edit({ $0.group = g }, soon) } }
             }
         }
         .body13().foregroundStyle(Ink.text)
         .onAppear {
-            name = sub.name; amount = typed(sub.amount); payment = sub.card; count = "\(sub.cycle.count)"; custom = !Cycle.presets.contains(sub.cycle)
+            name = sub.name; amount = typed(sub.amount); count = "\(sub.cycle.count)"; custom = !Cycle.presets.contains(sub.cycle)
             if isNew { DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { focus = name.isEmpty ? .name : sub.amount == 0 ? .amount : nil } }
         }
         .onChange(of: name) { _, new in
@@ -126,20 +116,22 @@ struct SubscriptionForm: View {
             if let v = Money.parse(new) { if v != sub.amount { edit({ $0.amount = v }, true) } } else if isNew { edit({ $0.amount = 0 }, true) }
         }
         .onChange(of: count) { _, new in if custom, let n = Int(new), (1...99).contains(n), n != sub.cycle.count { setCycle(Cycle(n, sub.cycle.unit)) } }
-        .onChange(of: payment) { _, new in if new != sub.card { edit({ $0.card = new }, true) } }
         .onChange(of: focus) { old, _ in
             // 离开输入框时把没填对的恢复成原来的值
             if old == .amount, sub.amount > 0 { amount = typed(sub.amount) }
             if old == .name, !isNew, name.trimmingCharacters(in: .whitespaces).isEmpty { name = sub.name }
             if old == .count { count = "\(sub.cycle.count)" }
-            if old == .group { saveGroup() }
         }
     }
 
     /// 还不知道是哪种货币时，小数照原样留着
     private func typed(_ a: Decimal) -> String { priced ? Money.plainText(a, sub.currency) : a > 0 ? "\(a)" : "" }
+    /// 截图里的卡，要人点一下的：有好几张的，和还没存过的。只看得出尾号、又没存过的，不提
+    private var paper: [Card] {
+        let all = bill?.cards ?? [], known = all.map { model.db.card(like: $0) }
+        return all.count == 1 && known[0] != nil ? [] : zip(all, known).filter { !$0.brand.isEmpty || $0.kind != nil || $1 != nil }.map(\.0)
+    }
     private var amountWrong: Bool { Money.parse(amount) == nil && !(isNew && amount.isEmpty) }
-    private var groupNames: [String] { model.groups + (sub.group.isEmpty || model.groups.contains(sub.group) ? [] : [sub.group]) }
     private var what: String { next.trialEnd ? T("%@试用到期", Say.relative(next.day - model.today)) : T("%@扣款", Say.relative(next.day - model.today)) }
     private var summary: String {
         guard sub.amount > 0, cycled, priced else { return isNew && (bill == nil || !dated) ? T("填好金额和日期就能添加") : what }
@@ -165,12 +157,11 @@ struct SubscriptionForm: View {
     }
     private func toggle(_ d: Int) { edit({ $0.leads = ($0.leads.contains(d) ? $0.leads.filter { $0 != d } : $0.leads + [d]).sorted(by: >) }, false) }
     private func setCycle(_ c: Cycle) { Motion.run { edit({ $0.setCycle(c, today: model.today, now: Now.date); $0.leads = model.settings.defaultLeads(for: c, trial: $0.trial) }, false) } }
-    private func saveGroup() { if let g = newGroup?.trimmingCharacters(in: .whitespaces), !g.isEmpty { edit({ $0.group = g }, false) }; newGroup = nil }
     private func done() { if isNew { submit() } else { focus = nil } }
 
     private func group(@ViewBuilder _ content: () -> some View) -> some View { VStack(spacing: 0, content: content).panelCard(look.card, radius: 17) }
     private func row(_ title: String, @ViewBuilder _ content: () -> some View) -> some View {
-        HStack(spacing: 14) { Text(title).fixedSize(); Spacer(minLength: 0); HStack(spacing: 6, content: content) }.padding(.init(top: 7, leading: 14, bottom: 7, trailing: 12)).frame(minHeight: 43)
+        HStack(spacing: 14) { Text(title).fixedSize(); HStack(spacing: 6, content: content).frame(maxWidth: .infinity, alignment: .trailing) }.padding(.init(top: 7, leading: 14, bottom: 7, trailing: 12)).frame(minHeight: 43)
     }
     /// 拿不准的，把页面上写的几个摆出来点。一行放不下就另起一行，不能把“每月”“每年”省略掉
     private func choose(_ title: String, @ViewBuilder _ chips: () -> some View) -> some View {
@@ -182,6 +173,32 @@ struct SubscriptionForm: View {
         .monospacedDigit().padding(.init(top: 0, leading: 14, bottom: 9, trailing: 12))
     }
     private var line: some View { Ink.line.frame(height: 1).padding(.leading, 14) }
+}
+
+/// 点一个分组，再点取消，或者当场写个新的。新的边写边算数，写完直接点“添加”、收起面板都不会丢
+struct GroupPicker: View {
+    /// 第二个参数是还在打字，不用急着存盘
+    let names: [String], value: String, pick: (String, Bool) -> Void
+    @Environment(Nav.self) private var nav
+    /// 开始写新的那一刻：选着哪个，有哪几个
+    @State private var before: (value: String, names: [String])?
+    @State private var text = ""
+    @FocusState private var typing: Bool
+
+    var body: some View {
+        let all = names + (value.isEmpty || names.contains(value) ? [] : [value])
+        Flow {
+            ForEach(before?.names ?? all, id: \.self) { g in Chip(title: g, on: g == value) { before = nil; pick(g == value ? "" : g, false) } }
+            if let old = before?.value {
+                TextField(T("新分组"), text: $text).textFieldStyle(.plain).focused($typing).short(text) { text = $0 }.accessibilityLabel(T("新分组"))
+                    .padding(.horizontal, 10).frame(width: 92, height: 26).inputBox(focused: true, radius: 13).onSubmit { before = nil }.onExitCommand { pick(old, false); before = nil }
+                    .onChange(of: text) { _, new in let g = new.trimmingCharacters(in: .whitespaces); pick(g.isEmpty ? old : g, true) }
+            } else {
+                Chip(title: "", glyph: .plus) { before = (value, all); text = ""; typing = true }.accessibilityLabel(T("新分组")).help(T("新分组"))
+            }
+        }
+        .onChange(of: typing) { _, on in nav.naming = on; if !on { before = nil } }.onDisappear { nav.naming = false }
+    }
 }
 
 /// 编辑页最上面：这一期是不是已经自己付过了

@@ -70,7 +70,8 @@ public struct Subscription: Identifiable, Hashable, Sendable {
     public var trial = false
     /// 提前几天提醒
     public var leads: [Int] = []
-    public var card = ""
+    /// 用哪张卡付
+    public var card: Card.ID?
     public var group = ""
     /// 点过“知道了”的那一期
     public var handled: Day?
@@ -106,7 +107,7 @@ extension Subscription: Codable {
         monthDay = try c.decodeIfPresent(Int.self, forKey: .monthDay).flatMap { (1...31).contains($0) ? $0 : nil }
         trial = try c.decodeIfPresent(Bool.self, forKey: .trial) ?? false
         leads = Set(try c.decodeIfPresent([Int].self, forKey: .leads) ?? []).filter { $0 >= 0 && allows(lead: $0) }.sorted(by: >)
-        card = try c.decodeIfPresent(String.self, forKey: .card) ?? ""
+        card = try c.decodeIfPresent(String.self, forKey: .card).flatMap(UUID.init(uuidString:))
         group = try c.decodeIfPresent(String.self, forKey: .group) ?? ""
         handled = try c.decodeIfPresent(Day.self, forKey: .handled)
         paid = try c.decodeIfPresent(Day.self, forKey: .paid)
@@ -121,7 +122,7 @@ extension Subscription: Codable {
         try c.encode(id, forKey: .id); try c.encode(name, forKey: .name); try c.encodeIfPresent(icon, forKey: .icon)
         try c.encode(NSDecimalNumber(decimal: amount).description(withLocale: Money.plain), forKey: .amount)
         try c.encode(currency, forKey: .currency); try c.encode(cycle, forKey: .cycle); try c.encode(anchor, forKey: .anchor)
-        try c.encodeIfPresent(monthDay, forKey: .monthDay); try c.encode(trial, forKey: .trial); try c.encode(leads, forKey: .leads); try c.encode(card, forKey: .card); try c.encode(group, forKey: .group)
+        try c.encodeIfPresent(monthDay, forKey: .monthDay); try c.encode(trial, forKey: .trial); try c.encode(leads, forKey: .leads); try c.encodeIfPresent(card, forKey: .card); try c.encode(group, forKey: .group)
         try c.encodeIfPresent(handled, forKey: .handled); try c.encodeIfPresent(paid, forKey: .paid); try c.encodeIfPresent(snooze, forKey: .snooze); try c.encodeIfPresent(told, forKey: .told); try c.encodeIfPresent(ended, forKey: .ended)
         if since != .distantPast { try c.encode(since, forKey: .since) }
     }

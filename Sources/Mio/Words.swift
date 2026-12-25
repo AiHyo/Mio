@@ -143,5 +143,14 @@ enum Say {
         return day == today ? clock(date) : day == today - 1 ? T("昨天") : Say.date(day, from: today)
     }
 
+    /// 卡的短名字，如“万事达 1234”
+    static func card(_ c: Card) -> String { [c.brand.isEmpty ? c.kind.map(kind) ?? T("付款卡") : mark(c.brand), c.last4].filter { !$0.isEmpty }.joined(separator: " ") }
+    /// 读出来的、搜索时比对的，都是这一句
+    static func spoken(_ c: Card) -> String { [[mark(c.brand), c.kind.map { c.brand.isEmpty ? kind($0) : inline(kind($0)) } ?? ""].filter { !$0.isEmpty }.joined(separator: " "), c.last4.isEmpty ? "" : T("尾号 %@", c.last4), c.group].filter { !$0.isEmpty }.joined(separator: T("，")) }
+    static func kind(_ k: Card.Kind) -> String { switch k { case .credit: T("信用卡"); case .debit: T("借记卡"); case .virtual: T("虚拟卡") } }
+    static func mark(_ key: String) -> String { switch key { case "visa": "Visa"; case "mastercard": T("万事达"); case "unionpay": T("银联"); case "amex": T("美国运通"); case "jcb": "JCB"; case "discover": "Discover"; default: key } }
+
+    static func ahead(_ subs: [Subscription], today: Day) -> String { let sum = Ledger.upcoming(subs, today: today); return sum.isEmpty ? T("未来 30 天不扣款") : T("未来 30 天 %@", total(sum)) }
+
     static func total(_ list: [Total]) -> String { list.map { Money.text($0.amount, $0.currency) }.joined(separator: " + ") }
 }

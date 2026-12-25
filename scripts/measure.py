@@ -5,7 +5,7 @@
     scripts/measure.py --quick    直接量上次编译的
     scripts/measure.py --long 30  开着 30 分钟，每分钟记一次，看会不会越用越多（不编译）
 
-大小量的是正式版，其余量的是和它同样优化、能照剧本演的版本：12 个订阅，连着本机的假 Gmail，40 封邮件。
+大小量的是正式版，其余量的是和它同样优化、能照剧本演的版本：12 个订阅、3 张卡，连着本机的假 Gmail，40 封邮件。
 刚连上邮箱的头半分钟要多找两遍新邮件，“空闲”量的是那之后。
 """
 import ctypes, json, os, subprocess, sys, tempfile, time
@@ -45,7 +45,7 @@ def start():
     g = Gmail(); page = '<style>.x{color:#333}</style>' + ''.join(f'<table style="width:600px"><tr><td style="padding:12px;font-family:Arial,sans-serif;font-size:15px"><h3>第 {k} 条</h3><p style="margin:0">这周更新了三个地方，<a href="https://example.com/{k}">点这里</a>看细节。</p></td></tr></table>' for k in range(40))
     for i in range(40): g.put(f'发件人{i % 9} <{i % 9}@example.com>', f'第 {i} 封邮件的标题', '正文的第一行，写得稍微长一点，和平时收到的差不多。', page, age=(40 - i) * 3600, seen=i % 3 == 0)
     today = date.today(); names = ['Claude Pro', 'ChatGPT Plus', 'iCloud+', 'YouTube Premium', 'GitHub Copilot', '1Password', 'DMIT', 'Netflix', 'Spotify', '健身房', 'Notion', '域名']
-    day = lambda i: (today + timedelta(1 + i * 5)).isoformat(); subs = [rehearse.sub(n, day(i), group=['AI', '服务器', ''][i % 3], **rehearse.told(day(i), today.isoformat())) for i, n in enumerate(names)]
+    day = lambda i: (today + timedelta(1 + i * 5)).isoformat(); subs = [rehearse.sub(n, day(i), group=['AI', '服务器', ''][i % 3], card=['招行 Visa 信用卡 1234', '工行 万事达 5678', 'PayPal', ''][i % 4], **rehearse.told(day(i), today.isoformat())) for i, n in enumerate(names)]
     home = tempfile.mkdtemp(prefix='mio-')
     Path(home, 'mio.json').write_text(json.dumps({'subscriptions': subs, 'settings': {'theme': 'light', 'mailAccount': 'me@example.com', 'quiet': False}}))
     t = time.time(); m = rehearse.Mio(home=home, gmail=g, wait=0); m.do('state'); took = (time.time() - t) * 1000
@@ -118,11 +118,11 @@ def main():
         got['再看 20 封信多占'] = min(mem[1] - mem[0], mem[2] - mem[1])
 
         # 先手动打开一次“新建订阅”页：第一次用哪一页都要多占一点，不算在看截图头上
-        m.do('open add', 0.8, 'new 甲', 0.8); m.press('返回', '返回'); m.do('close', 1.6); first = usage(pid)['mem']; m.do(f'copy image {bill}', 'open add', 0.8); t = time.time(); m.do('paste'); m.until('填好', lambda s: s['草稿'] == 'Spotify 11.99 ', 20); got['看一张账单截图'] = (time.time() - t) * 1000
+        m.do('open add', 0.8, 'new 甲', 0.8); m.press('返回', '返回'); m.do('close', 1.6); first = usage(pid)['mem']; m.do(f'copy image {bill}', 'open add', 0.8); t = time.time(); m.do('paste'); m.until('填好', lambda s: s['草稿'] == 'Spotify 11.99 Visa 1234', 20); got['看一张账单截图'] = (time.time() - t) * 1000
         m.do(0.6); m.press('返回', '返回'); m.do('close', 1.6); got['看完截图多占'] = usage(pid)['mem'] - first; assert subprocess.run(['pgrep', '-P', str(pid)], capture_output=True).returncode, '认账单的小进程没有退出'
 
         a = usage(pid); g.put('Chase <bank@example.com>', '账单', '1 月 18 日还款'); m.do(2.6, 'fold', 1.2); b = usage(pid); got['收一封邮件并弹卡片'] = b['work'] - a['work']  # 不用处理器时间：跑在快核还是慢核上能差一倍，指令数不变
-        m.do('window subs', 1.2, 'window mail', 0.5, 'window look', 0.5, 'shut', 2); got['管理窗口关掉后内存'] = usage(pid)['mem']; m.quit()
+        m.do('window subs', 1.2, 'window cards', 0.9, 'window mail', 0.5, 'window look', 0.5, 'shut', 2); got['管理窗口关掉后内存'] = usage(pid)['mem']; m.quit()
         got['空闲处理器'], got['空闲唤醒'] = calm.result(); got['看一封长信'] = letter()
 
     bad = 0
