@@ -105,12 +105,12 @@ enum Desk {
         }
 
         /// mark 是写在旁边的一个记号，不用允许就看得到，内容由 Mio 定。
-        /// 只改自己存的。别的程序存的改了也读不回来，得先删；删不掉就算没成
+        /// 原来有的，整条换成新的，不在上面改：新的一条只有自己读得到。
+        /// 读不到的不碰，算没成。多半是钥匙串锁着，这时删得掉、存不进，一删就丢了
         func save(_ password: String, _ mark: String) -> Bool {
-            let value: [CFString: Any] = [kSecValueData: Data(password.utf8), kSecAttrGeneric: Data(mark.utf8)], old = read().status
-            if old == errSecSuccess { return SecItemUpdate(query as CFDictionary, value as CFDictionary) == errSecSuccess }
-            guard old == errSecItemNotFound || delete() else { return false }
-            var new = query.merging(value) { $1 }; new[kSecAttrLabel] = "Mio"
+            let old = read().status
+            guard old == errSecItemNotFound || old == errSecSuccess && delete() else { return false }
+            var new = query.merging([kSecValueData: Data(password.utf8), kSecAttrGeneric: Data(mark.utf8), kSecAttrLabel: "Mio"]) { $1 }
             #if TRYOUT
             new[kSecMatchSearchList] = nil; new[kSecUseKeychain] = chain
             #endif

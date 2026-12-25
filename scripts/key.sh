@@ -36,6 +36,7 @@ case "读": print(say(await Secrets.shared.read("cat", ask: false)))
 case "点了允许再读": print(say(await Secrets.shared.read("cat", ask: true)))
 case "存": print(await Secrets.shared.save(a[2], for: "cat") ? "好了" : "没成")
 case "存给": print(await Secrets.shared.save(a[3], for: a[2]) ? "好了" : "没成")
+case "直接叫小程序存": print(Keeper.call("save", "Mio · Gmail", "cat", ["password": a[2], "mark": "9"]).map { "\(\$0.said)" } ?? "不理")
 case "收拾": Secrets.shared.tidy(keeping: a[2]); Secrets.shared.finish(); print(await Secrets.shared.accounts().sorted().joined(separator: " "))
 case "删": print(await Secrets.shared.delete("cat", ask: false) ? "好了" : "没成")
 case "卡住时连存两次":
@@ -71,9 +72,10 @@ where() { local n; for n in 'Mio Gmail' 'Mio · Gmail'; do security find-generic
 allowed() { local b=$d/$1.app; security add-generic-password -s 'Mio Gmail' -a cat -l Mio -w 旧密码 -T $b $MIO_CHAIN; security set-generic-password-partition-list -S "cdhash:$(mark $b)" -s 'Mio Gmail' -a cat -k test $MIO_CHAIN >/dev/null 2>&1 }
 
 [[ $(mark $d/one.app) != $(mark $d/two.app) && $(mark $d/one.app/Contents/XPCServices/Mio.xpc) == $(mark $d/two.app/Contents/XPCServices/Mio.xpc) ]] && print "✓ 两个版本的 Mio 指纹不同，里面的小程序一样" || { print "✘ 指纹不对"; bad=1 }
-# 认过之后、说正事之前，把小程序换成冒充的。系统不让十秒内连着启动两回，要等，所以先在后面跑着
+# 认过之后、说正事之前，把小程序换成冒充的。系统不让十秒内连着启动两回，要等，所以先在后面跑着。
+# 第一次打开的应用，系统检查完之前不许别人动它，所以搬不走就再试
 chain b3; (MIO_PAUSE=11 ask swap 存 秘密三 > $d/swap.txt) &
-(sleep 1; mv $d/swap.app/Contents/XPCServices/Mio.xpc $d/swap.app/原来的; cp -R $d/thief/Mio.xpc $d/swap.app/Contents/XPCServices/; pkill -9 -f ${d:t}/swap.app/Contents/XPCServices && print 停掉了 > $d/stopped) &
+(for i in {1..90}; do sleep 0.1; pgrep -qf ${d:t}/swap.app/Contents/XPCServices && sleep 0.4 && mv $d/swap.app/Contents/XPCServices/Mio.xpc $d/swap.app/原来的 2>/dev/null && break; done; cp -R $d/thief/Mio.xpc $d/swap.app/Contents/XPCServices/; pkill -9 -f ${d:t}/swap.app/Contents/XPCServices && print 停掉了 > $d/stopped) &
 chain a
 check "一开始没有密码" "$(ask one 读)" "没有"
 check "存一个，只在小程序那里" "$(ask one 存 新密码) $(where)" "好了 无有"
@@ -113,6 +115,11 @@ check "再换回来，也不会用旧的" "$(ask one 读)" "要点头"
 check "在没有证书的版本里断开，小程序那份删不掉，如实说" "$(ask plain 删) $(where)" "没成 无有"
 chain g; ask one 存 正在用的 >/dev/null; ask one 存给 dog 没删完的 >/dev/null; ask plain 存给 bird 别的版本存的 >/dev/null
 check "启动时对一遍：只留正在用的邮箱，别的版本存的删不掉就算了，不弹窗" "$(ask one 收拾 cat) $(ask one 读)" "bird cat 读到 正在用的"
+chain h; ask one 存 原来的 >/dev/null; security lock-keychain $MIO_CHAIN; locked=$(ask one 直接叫小程序存 新的); security unlock-keychain -p test $MIO_CHAIN
+check "钥匙串锁着时存不进，原来的也不能丢" "$locked $(ask one 读)" "failed 读到 原来的"
+chain i; security add-generic-password -A -s 'Mio · Gmail' -a cat -w 占位 $MIO_CHAIN
+security set-generic-password-partition-list -S "cdhash:$(mark $d/Mio.xpc),cdhash:$(mark $d/fake.app)" -s 'Mio · Gmail' -a cat -k test $MIO_CHAIN >/dev/null 2>&1
+check "别的程序抢先放好、它也能读的：整条换掉，新密码它读不到" "$(ask fake 读) $(ask one 存 秘密) $(ask fake 读) $(ask one 读)" "读到 占位 好了 要点头 读到 秘密"
 chain f
 # 连着办很多件事，中间不能卡住，也不能丢
 check "连着存读二十次" "$(for i in {1..20}; do ask one 存 第$i个 >/dev/null; [[ $(ask two 读) == "读到 第$i个" ]] && print -n . || print -n ✘; done)" "...................."
