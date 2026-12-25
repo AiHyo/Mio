@@ -1,4 +1,5 @@
 import MioCore
+import MioMail
 import SwiftUI
 
 /// 在面板里看一封信。正文现取现看，关掉面板就没了

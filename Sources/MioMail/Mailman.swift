@@ -1,4 +1,5 @@
 import Foundation
+import MioCore
 import Network
 
 /// 和 Gmail 保持一条连接，平时只是挂着等它通知（IMAP IDLE），不定时去问。

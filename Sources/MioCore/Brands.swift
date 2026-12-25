@@ -53,12 +53,17 @@ public struct Brands: Sendable {
     public func sender(_ name: String, _ address: String) -> Brand? {
         let id = name + "\n" + address
         if let known = memo.table.withLock({ $0[id] }) { return known }
-        let site = Self.bare(MailBody.base(String(address.split(separator: "@").last ?? "")).prefix { $0 != "." }), named = find(in: name)?.brand
+        let site = Self.bare(Self.base(String(address.split(separator: "@").last ?? "")).prefix { $0 != "." }), named = find(in: name)?.brand
         func owns(_ b: Brand) -> Bool { b.names.contains { Self.bare($0) == site } }
         // 这几家的邮箱谁都能注册，网址说明不了是谁
-        let brand = named.flatMap { b in owns(b) || b.manage.flatMap { URL(string: $0)?.host() }.map { Self.bare(MailBody.base($0).prefix { $0 != "." }) } == site ? b : nil } ?? (["icloud", "proton"].contains(site) ? nil : all.first(where: owns))
+        let brand = named.flatMap { b in owns(b) || b.manage.flatMap { URL(string: $0)?.host() }.map { Self.bare(Self.base($0).prefix { $0 != "." }) } == site ? b : nil } ?? (["icloud", "proton"].contains(site) ? nil : all.first(where: owns))
         memo.table.withLock { if $0.count > 400 { $0 = [:] }; $0[id] = .some(brand) }
         return brand
+    }
+    /// mail.example.co.uk → example.co.uk
+    public static func base(_ host: String) -> String {
+        let p = host.lowercased().split(separator: "."), n = p.count > 2 && p.last!.count == 2 && ["co", "com", "net", "org", "gov", "edu", "ac"].contains(p[p.count - 2]) ? 3 : 2
+        return p.suffix(n).joined(separator: ".")
     }
     private static func bare(_ s: some StringProtocol) -> String { s.lowercased().filter { $0.isLetter || $0.isNumber } }
 

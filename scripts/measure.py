@@ -21,7 +21,7 @@ from gmail import Gmail
 # 项目：(预算, 单位, 说明)
 BUDGET = {
     '安装大小': (5, 'MB'), '启动到能用': (600, '毫秒'), '启动后内存': (14, 'MB'), '用过之后的内存': (25, 'MB'), '再开关 20 次多占': (2, 'MB'), '面板开着时内存': (36, 'MB'), '管理窗口关掉后内存': (34, 'MB'),
-    '第一次点开': (200, '毫秒'), '之后点开': (100, '毫秒'), '空闲处理器': (0.01, '%'), '空闲唤醒': (0.2, '次/秒'), '面板开着不动时处理器': (1, '%'), '收一封邮件并弹卡片': (1000, '百万条指令'), '看一张账单截图': (1500, '毫秒'), '看完截图多占': (3, 'MB'),
+    '第一次点开': (200, '毫秒'), '之后点开': (100, '毫秒'), '看 20 封信多占': (2, 'MB'), '空闲处理器': (0.01, '%'), '空闲唤醒': (0.2, '次/秒'), '面板开着不动时处理器': (1, '%'), '收一封邮件并弹卡片': (1000, '百万条指令'), '看一张账单截图': (1500, '毫秒'), '看完截图多占': (3, 'MB'),
 }
 
 
@@ -42,8 +42,8 @@ def usage(pid):
 
 def start():
     """开一份装着日常数据的 Mio。返回它、它的邮箱、启动用了多少毫秒"""
-    g = Gmail()
-    for i in range(40): g.put(f'发件人{i % 9} <{i % 9}@example.com>', f'第 {i} 封邮件的标题', '正文的第一行，写得稍微长一点，和平时收到的差不多。', age=(40 - i) * 3600, seen=i % 3 == 0)
+    g = Gmail(); page = '<style>.x{color:#333}</style>' + ''.join(f'<table style="width:600px"><tr><td style="padding:12px;font-family:Arial,sans-serif;font-size:15px"><h3>第 {k} 条</h3><p style="margin:0">这周更新了三个地方，<a href="https://example.com/{k}">点这里</a>看细节。</p></td></tr></table>' for k in range(40))
+    for i in range(40): g.put(f'发件人{i % 9} <{i % 9}@example.com>', f'第 {i} 封邮件的标题', '正文的第一行，写得稍微长一点，和平时收到的差不多。', page, age=(40 - i) * 3600, seen=i % 3 == 0)
     today = date.today(); names = ['Claude Pro', 'ChatGPT Plus', 'iCloud+', 'YouTube Premium', 'GitHub Copilot', '1Password', 'DMIT', 'Netflix', 'Spotify', '健身房', 'Notion', '域名']
     day = lambda i: (today + timedelta(1 + i * 5)).isoformat(); subs = [rehearse.sub(n, day(i), group=['AI', '服务器', ''][i % 3], **rehearse.told(day(i), today.isoformat())) for i, n in enumerate(names)]
     home = tempfile.mkdtemp(prefix='mio-')
@@ -95,6 +95,11 @@ def main():
         times = []
         for i in range(20): times.append(clock('clock panel')); m.do(0.35, *(['tab mail', 0.2] if i % 2 else []), 'close', 0.3)
         m.do(1.6); got['之后点开'] = sorted(times)[len(times) // 2]; got['再开关 20 次多占'] = usage(pid)['mem'] - first
+
+        # 看信也一样，先看过一封再开始算
+        m.do('open mail', 0.8, 'read 0', 0.8, 'back', 0.4, 'close', 1.6); first = usage(pid)['mem']; m.do('open mail', 0.8)
+        for i in range(20): m.do(f'read {i}', 0.35, 'back', 0.15)
+        m.do('close', 1.6); got['看 20 封信多占'] = usage(pid)['mem'] - first
 
         # 先手动打开一次“新建订阅”页：第一次用哪一页都要多占一点，不算在看截图头上
         m.do('open add', 0.8, 'new 甲', 0.8); m.press('返回', '返回'); m.do('close', 1.6); first = usage(pid)['mem']; m.do(f'copy image {bill}', 'open add', 0.8); t = time.time(); m.do('paste'); m.until('填好', lambda s: s['草稿'] == 'Spotify 11.99 ', 20); got['看一张账单截图'] = (time.time() - t) * 1000

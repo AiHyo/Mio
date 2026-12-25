@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import MioCore
+@testable import MioMail
 
 private func b(_ s: String) -> [UInt8] { Array(s.utf8) }
 private func gb(_ s: String) -> [UInt8] { Array(s.data(using: String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue))))!) }

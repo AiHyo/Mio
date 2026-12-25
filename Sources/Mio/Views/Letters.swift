@@ -1,4 +1,5 @@
 import MioCore
+import MioMail
 import SwiftUI
 
 /// 面板的邮件页

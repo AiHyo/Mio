@@ -1,4 +1,5 @@
 import Foundation
+import MioCore
 
 /// 服务器回复里的一个成分
 public indirect enum Token: Equatable, Sendable {

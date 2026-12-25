@@ -1,5 +1,6 @@
 import AppKit
 import MioCore
+import MioMail
 import SwiftUI
 
 typealias MioTheme = MioCore.Theme

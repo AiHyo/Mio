@@ -1,4 +1,5 @@
 import Foundation
+import MioCore
 
 /// 一封信的正文，只有文字、粗体和链接。图片不显示也不去下载，否则发信人就知道你什么时候看过
 public struct MailBody: Equatable, Sendable {
@@ -82,7 +83,7 @@ extension MailBody {
             let shown = r.text.trimmingCharacters(in: .whitespaces)
             guard let said = host(shown) else { return [r] }
             r.text = r.text.replacingOccurrences(of: shown, with: short(shown))
-            if let real = url.host(), base(real) != base(said) { r.text += " (\(real))" }
+            if let real = url.host(), Brands.base(real) != Brands.base(said) { r.text += " (\(real))" }
             return [r]
         }
         guard !run.code, run.text.contains("://") || run.text.contains("www."), let regex = try? NSRegularExpression(pattern: #"<?((?:https?://|www\.)[^\s<>"'，。；！？、）】》]+)>?"#, options: .caseInsensitive) else { return [run] }
@@ -116,12 +117,6 @@ extension MailBody {
     static func short(_ s: String) -> String {
         let bare = s.replacingOccurrences(of: #"^(https?://)?(www\.)?"#, with: "", options: [.regularExpression, .caseInsensitive]), site = bare.prefix { !"/?#".contains($0) }, page = bare.prefix { !"?#".contains($0) }
         return bare.count <= 42 ? (bare.hasSuffix("/") ? String(bare.dropLast()) : bare) : page.count <= 42 && page.count > site.count + 1 ? page + "…" : site + "/…"
-    }
-
-    /// mail.example.co.uk → example.co.uk
-    static func base(_ host: String) -> String {
-        let p = host.lowercased().split(separator: "."), n = p.count > 2 && p.last!.count == 2 && ["co", "com", "net", "org", "gov", "edu", "ac"].contains(p[p.count - 2]) ? 3 : 2
-        return p.suffix(n).joined(separator: ".")
     }
 }
 

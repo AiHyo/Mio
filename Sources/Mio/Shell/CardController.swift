@@ -1,5 +1,6 @@
 import AppKit
 import MioCore
+import MioMail
 import SwiftUI
 
 /// 猫咪卡片：从菜单栏的猫那里掉下来，展开；看完再缩回去。

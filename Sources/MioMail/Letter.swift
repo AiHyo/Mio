@@ -1,4 +1,5 @@
 import Foundation
+import MioCore
 
 /// 一封邮件的摘要。只有发件人、标题和一行内容，没有正文。
 public struct Letter: Identifiable, Hashable, Codable, Sendable {

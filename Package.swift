@@ -12,11 +12,12 @@ let package = Package(
     name: "Mio",
     platforms: [.macOS(.v26)],
     targets: [
-        // 只有规则，没有界面：日期、周期、提醒、金额、邮件协议。全部有自动测试。
+        // 只有规则，没有界面，全部有自动测试。邮件单独放：认账单的小进程用不着，不必带上
         .target(name: "MioCore", swiftSettings: small),
+        .target(name: "MioMail", dependencies: ["MioCore"], swiftSettings: small),
         .executableTarget(
             name: "Mio",
-            dependencies: ["MioCore"],
+            dependencies: ["MioCore", "MioMail"],
             swiftSettings: small + [.defaultIsolation(MainActor.self)],
             linkerSettings: [.unsafeFlags(["-Xlinker", "-dead_strip"], .when(configuration: .release))]
         ),
@@ -24,6 +25,6 @@ let package = Package(
         .executableTarget(name: "MioRead", dependencies: ["MioCore"], swiftSettings: small + [.defaultIsolation(MainActor.self)], linkerSettings: [.unsafeFlags(["-Xlinker", "-dead_strip"], .when(configuration: .release))]),
         // 替 Mio 读写钥匙串的小程序。编好签好就不再动，见 Sources/MioKey/main.swift
         .executableTarget(name: "MioKey", swiftSettings: small, linkerSettings: [.unsafeFlags(["-Xlinker", "-dead_strip"], .when(configuration: .release))]),
-        .testTarget(name: "MioCoreTests", dependencies: ["MioCore"], exclude: ["Bills"], swiftSettings: testing),
+        .testTarget(name: "MioCoreTests", dependencies: ["MioCore", "MioMail"], exclude: ["Bills"], swiftSettings: testing),
     ]
 )

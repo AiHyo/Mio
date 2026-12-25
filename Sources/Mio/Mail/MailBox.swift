@@ -1,5 +1,6 @@
 import AppKit
 import MioCore
+import MioMail
 import Observation
 import Security
 import Synchronization

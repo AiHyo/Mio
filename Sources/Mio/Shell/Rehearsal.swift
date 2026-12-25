@@ -2,6 +2,7 @@ import AppKit
 #if DEBUG || REHEARSAL
 import ImageIO
 import MioCore
+import MioMail
 import SwiftUI
 import UserNotifications
 
@@ -93,6 +94,8 @@ enum Rehearsal {
                 }
             case "paste": if !model.pasteImage(into: arg == "window" ? model.window : model.panel) { print("没当成图") }
             case "currency": model.panel.draft?.chosen = arg; model.panel.draft?.priced = true; model.panel.draft?.sub.currency = arg  // 和在菜单里选一样
+            case "read": if let i = Int(arg), model.mail.letters.indices.contains(i) { model.panel.show(model.mail.letters[i]) }
+            case "back": model.panel.pop()
             // 真的弹菜单会闪在用户屏幕上，所以直接做菜单里那一项的事
             case "aside": if case .letter(let m) = model.panel.pages.last { model.setAside(m, in: model.panel) }
             case "scan": if let item = status.menu().items.first(where: { $0.title == T("选账单窗口，自动填") }) { _ = item.target?.perform(item.action) }

@@ -1,5 +1,6 @@
 import AppKit
 import MioCore
+import MioMail
 
 /// 一条要送出去的通知。猫咪卡片和系统通知用同样的内容。
 struct Note: Identifiable {

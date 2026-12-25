@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import MioCore
+@testable import MioMail
 
 /// 写成一行一段，方便核对。空一行是和上一段空开；[ ] 是链接，** 是粗体
 private func show(_ r: MailBody) -> String {

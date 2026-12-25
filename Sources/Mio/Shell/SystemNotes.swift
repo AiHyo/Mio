@@ -1,5 +1,6 @@
 import AppKit
 import MioCore
+import MioMail
 import UserNotifications
 
 /// macOS 的通知中心。扣款提醒提前交给它一份，Mio 没在运行也能弹出来。

@@ -1,5 +1,6 @@
 import AppKit
 import MioCore
+import MioMail
 import Observation
 
 enum Tab { case subs, mail }

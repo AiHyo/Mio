@@ -72,7 +72,8 @@ scripts/measure.py        # 量占用，约一分钟，超出上限就报错；�
 scripts/icon.sh           # 重新生成应用图标
 ```
 
-- `Sources/MioCore`：规则，没有界面。日期、周期、提醒、金额、邮件协议、账单页怎么看。
+- `Sources/MioCore`：规则，没有界面。日期、周期、提醒、金额、账单页怎么看。
+- `Sources/MioMail`：和 Gmail 的连接，把一封信变成一段段文字。
 - `Sources/Mio`：界面、菜单栏、通知。
 - `Sources/MioRead`：认截图的小进程，用的是 macOS 自带的文字识别，认完就退出，常驻的 Mio 不变重。
 - `Resources/Languages`：各语言的文字，以简体中文为准。
