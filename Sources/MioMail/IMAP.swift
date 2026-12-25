@@ -193,29 +193,41 @@ public struct TextPart: Hashable, Sendable {
 
 /// 一封信由哪几块组成，从 BODYSTRUCTURE 里看出来
 public struct Shape: Equatable, Sendable {
-    /// 一段正文。网页和纯文本是同一段话的两种写法，看一种就够
+    /// 一段正文。html 和 plain 是同一段话的两种写法，看一种就够：有网页的那种（里面也可能夹着纯文本），和只有纯文本的那种
     public struct Piece: Equatable, Sendable { public var html: [TextPart] = [], plain: [TextPart] = [] }
     /// 从前到后的几段，多半只有一段
     public var pieces: [Piece] = [], files: [String] = []
 
-    public init(_ t: Token) { walk(t, "", 0, same: false) }
+    public init(_ t: Token) { walk(t, "", 0) }
+    private init() {}
 
-    /// same 是正在一段话的几种写法里面
-    private mutating func walk(_ t: Token, _ number: String, _ depth: Int, same: Bool) {
+    private mutating func walk(_ t: Token, _ number: String, _ depth: Int) {
         guard let items = t.items, let first = items.first, depth < 20 else { return }
         if first.items != nil {
-            let children = items.prefix { $0.items != nil }, choice = !same && items.dropFirst(children.count).first?.string?.uppercased() == "ALTERNATIVE"
-            if choice { pieces.append(Piece()) }
-            for (i, child) in children.enumerated() { walk(child, number.isEmpty ? "\(i + 1)" : "\(number).\(i + 1)", depth + 1, same: same || choice) }
-            if choice, pieces.last == Piece() { pieces.removeLast() }
+            let children = items.prefix { $0.items != nil }, choice = items.dropFirst(children.count).first?.string?.uppercased() == "ALTERNATIVE"
+            var piece = Piece()
+            for (i, child) in children.enumerated() {
+                let n = number.isEmpty ? "\(i + 1)" : "\(number).\(i + 1)"
+                guard choice else { walk(child, n, depth + 1); continue }
+                // 几种写法里，越靠后的越完整
+                var one = Shape(); one.walk(child, n, depth + 1); files += one.files
+                let parts = one.pieces.flatMap { $0.html.isEmpty ? $0.plain : $0.html }
+                if parts.contains(where: \.html) { piece.html = parts } else if !parts.isEmpty { piece.plain = parts }
+            }
+            if piece != Piece() { pieces.append(piece) }
             return
         }
         guard items.count >= 6, let type = first.string?.uppercased(), let kind = items[1].string?.uppercased() else { return }
         let how = items.dropFirst(7).lazy.compactMap(\.items).first { ["ATTACHMENT", "INLINE"].contains($0.first?.string?.uppercased()) }, attached = how?.first?.string?.uppercased() == "ATTACHMENT"
         if type == "TEXT", kind == "PLAIN" || kind == "HTML", !attached {
             let part = TextPart(number: number.isEmpty ? "1" : number, html: kind == "HTML", charset: Self.param("CHARSET", items[2]), encoding: items[5].string ?? "7bit", flowed: Self.param("FORMAT", items[2])?.lowercased() == "flowed")
-            if !same { pieces.append(Piece()) }
-            if part.html { pieces[pieces.count - 1].html.append(part) } else { pieces[pieces.count - 1].plain.append(part) }
+            pieces.append(part.html ? Piece(html: [part]) : Piece(plain: [part]))
+            return
+        }
+        // 直接夹在里面转发的信。它只有一段时，那一段也要编号
+        if type == "MESSAGE", kind == "RFC822", !attached, items.count > 8, let inner = items[8].items {
+            let n = number.isEmpty ? "1" : number
+            walk(items[8], inner.first?.items == nil ? n + ".1" : n, depth + 1)
             return
         }
         // 正文里用的图、电子签名，不算附件

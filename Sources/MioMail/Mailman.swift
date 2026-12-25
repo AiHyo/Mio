@@ -153,7 +153,7 @@ public actor Mailman {
                 while !Task.isCancelled {
                     try await work()
                     if arrived || stale || changed { tick() }
-                    if arrived, shelf.next > 0 { try await look(); try await work() }
+                    if arrived, shelf.next > 0 { try await look(); try await work(looked: true) }
                     if stale || changed { try await sync() }
                     report(.live); if since == nil { since = .now }
                     try await idle()
@@ -305,7 +305,9 @@ public actor Mailman {
 
     private var filter: String { primaryOnly ? " X-GM-RAW \"category:primary\"" : "" }
 
-    private func work() async throws {
+    /// 取正文的时候收不到新邮件，所以有新来的就先不取，去看它。刚看过的至少取一封，不会一直轮不到
+    private func work(looked: Bool = false) async throws {
+        var free = looked
         while let j = jobs.first {
             switch j {
             case .mark(let ids, let read):
@@ -313,19 +315,18 @@ public actor Mailman {
                 if !ids.isEmpty { do { try await command("UID STORE \(list(ids)) \(read ? "+" : "-")FLAGS.SILENT (\\Seen)") } catch MailError.failed { stale = true } }
                 jobs.removeFirst()
             case .read(let id, let reader):
-                jobs.removeFirst()
+                if arrived, !free { return }
+                free = false; jobs.removeFirst()
                 do { hand(try await body(id), to: reader) } catch MailError.failed { hand(nil, to: reader) }
-                // 取这封的时候来了新邮件，先去看它，剩下的再接着取
-                if arrived { return }
             }
         }
     }
 
     /// 已经归档或删掉的，取回来是空的
     private func body(_ id: UInt32) async throws -> MailBody? {
-        // 先问组成、再取正文，两趟加起来最多等这么久：这期间收不到新邮件
+        // 先问组成、再取正文，两趟加起来最多等这么久
         let until = ContinuousClock.now + .seconds(25)
-        func ask(_ what: String, _ key: String) async throws -> [String: Token]? { try await command("UID FETCH \(id) (UID \(what))", limit: max(.seconds(1), until - .now)).lazy.compactMap(\.fetched).first { f in Self.uid(f) == id && f.keys.contains { $0.hasPrefix(key) } } }
+        func ask(_ what: String, _ key: String) async throws -> [String: Token]? { try await command("UID FETCH \(id) (UID \(what))", limit: max(.zero, until - .now)).lazy.compactMap(\.fetched).first { f in Self.uid(f) == id && f.keys.contains { $0.hasPrefix(key) } } }
         if shapes[id] == nil { shapes[id] = try await ask("BODYSTRUCTURE", "BODYSTRUCTURE")?["BODYSTRUCTURE"].map(Shape.init) }
         guard let shape = shapes[id] else { return nil }
         let all = shape.pieces.flatMap { $0.html + $0.plain }, parts = all.prefix(6)

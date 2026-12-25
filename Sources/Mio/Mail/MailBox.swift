@@ -63,7 +63,7 @@ import Synchronization
         self.primaryOnly = primaryOnly
         if old != address { shelf = .init(); letters = [] }
         let mine = hire(address, password, trusted: false) { feed.yield($0) }
-        manual = mine
+        manual = (mine, address)
         var problem: String? = T("连不上 Google，检查一下网络再试")
         let limit = Task { try await Task.sleep(for: .seconds(30)); feed.finish() }
         wait: for await s in states {
@@ -77,9 +77,17 @@ import Synchronization
         limit.cancel()
         guard mine == term else { return problem ?? "" }
         if problem == nil, await !Secrets.shared.save(password, for: address) { problem = T("密码没能存进钥匙串") }
-        guard mine == term else { return problem ?? "" }
+        guard mine == term else {
+            // 存的工夫又去连别的邮箱了，刚存下的这个没人要
+            if address != account, address != manual?.address { _ = await Secrets.shared.delete(address, ask: false) }
+            return problem ?? ""
+        }
         manual = nil
-        if let problem { dismiss(); if state != .off, old != nil { state = .broken }; onChange(); return problem }
+        if let problem {
+            dismiss(); if old != address { shelf = .init(); letters = [] }
+            if state != .off, old != nil { state = .broken }
+            onChange(); return problem
+        }
         account = address; state = .live
         // 之后的状态变化直接反映到界面
         Task { [weak self] in for await s in states { self?.settle(s) } }
@@ -98,7 +106,7 @@ import Synchronization
     /// 第几任。已经换掉的那一任，晚到的消息不再理会。
     @ObservationIgnored private var term = 0
     /// 用户正在手动连接的那一任，自动重试不能打断它
-    @ObservationIgnored private var manual: Int?
+    @ObservationIgnored private var manual: (term: Int, address: String)?
     /// 前面几任都挂断了没有
     @ObservationIgnored private var leaving: Task<Void, Never>?
 
@@ -147,7 +155,7 @@ import Synchronization
     }
 
     func save() {
-        guard saveTimer != nil, account != nil else { return }
+        guard saveTimer != nil, account != nil, shelf.account == account else { return }
         saveTimer?.invalidate(); saveTimer = nil
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         if let data = try? JSONEncoder().encode(shelf) { try? data.write(to: file, options: .atomic); try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path) }
@@ -168,7 +176,7 @@ import Synchronization
     /// 唤醒、解锁、打开面板时核对一遍；太频繁就跳过。
     /// 停下来说过密码失效的，也趁这时用存着的密码再试一次，最多十分钟一次
     func check(force: Bool = false) {
-        guard manual == nil || manual != term else { return }
+        guard manual?.term != term else { return }
         let quiet = Date().timeIntervalSince(lastCheck)
         if state == .broken { if quiet > 600, let account { lastCheck = Date(); dismiss(); start(account, primaryOnly: primaryOnly) }; return }
         guard let man, force || quiet > 45 else { return }

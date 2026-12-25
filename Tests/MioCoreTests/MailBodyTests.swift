@@ -65,7 +65,9 @@ private func show(_ r: MailBody) -> String {
         // 分成几截写的、夹在一句话里的也认得出来
         #expect(show(.html("<a href='https://example.net/x'><b>paypal</b>.com</a>")) == "**[paypal]**[.com (example.net)]"); #expect(show(.html("<a href='https://example.net/x'>去 PayPal.com 登录</a>")) == "[去 PayPal.com 登录 (example.net)]")
         // 谁都能开一个的网站，前半截不同就是两家；同一家公司的不啰嗦，文件名不是网址
-        #expect(show(.html("<a href='https://bob.github.io'>alice.github.io</a> <a href='https://accounts.google.com/x'>myaccount.google.com</a> <a href='https://github.com/a'>README.md</a>")) == "[alice.github.io (bob.github.io)] [myaccount.google.com] [README.md]")
+        #expect(show(.html("<a href='https://bob.github.io'>alice.github.io</a> <a href='https://accounts.google.com/x'>myaccount.google.com</a> <a href='https://github.com/a'>看 README.md</a> <a href='https://github.com/a'>账单.pdf a.pdf</a> <a href='https://github.com/a'>a.pdf</a>")) == "[alice.github.io (bob.github.io)] [myaccount.google.com] [看 README.md] [账单.pdf a.pdf] [a.pdf]")
+        // 少见的国家域名：单独写着的都认，夹在句子里的看前半截
+        #expect(show(.html("<a href='https://e.com/x'>postfinance.li</a> <a href='https://e.com/x'>去 www.example.li 看</a> <a href='https://e.com/x'>去 amazon.com.py 看</a>")) == "[postfinance.li (e.com)] [去 www.example.li 看 (e.com)] [去 amazon.com.py 看 (e.com)]")
         #expect(MailBody.plain("https://example.com/a_____b").blocks[0].cells[0][0].link?.path() == "/a_____b"); #expect(show(.plain("-----原始邮件-----\na_____b")) == "原始邮件⏎a_____b")
         #expect(show(.plain("看 https://docs.example.com/a/very/long/path/that/goes/on/and/on?t=0123456789。或 www.example.com/x)，(见 https://e.com/a_(b))")) == "看 [docs.example.com/…]。或 [example.com/x])，(见 [e.com/a_(b)])")
     }
@@ -89,6 +91,9 @@ private func show(_ r: MailBody) -> String {
         #expect(show(MailBody(shape) { $0.html ? pack("<p>网页那份也写得很全，一共有四十来个字，这样才看得出来到底用的是哪一份，再凑几个字就够了。</p>") : plain }).hasPrefix("网页")); let r = MailBody(shape) { $0.html ? pack("<img src=a>") : plain }; #expect(show(r).hasPrefix("纯文本")); #expect(r.files == ["发票.pdf"])
         // 不是两种写法，而是前后两段的，两段都要
         shape.pieces = [.init(html: [part("1", true)]), .init(plain: [part("2", false)])]; #expect(show(MailBody(shape) { $0.html ? pack("<p>账单在上面</p>") : pack("付款说明在下面") }) == "账单在上面\n\n付款说明在下面")
+        // 每一段都没超，加起来超了，也只显示那么多
+        shape.pieces = [.init(html: [part("1", true)]), .init(html: [part("2", true)])]; let much = MailBody(shape) { _ in pack("<p>\(String(repeating: "字", count: 20_000))</p>") }, many = MailBody(shape) { _ in pack(String(repeating: "<p>字</p>", count: 600)) }
+        #expect(much.cut && much.count == 20_000 && many.cut && many.blocks.count == MailBody.mostBlocks)
         #expect(MailBody(shape) { _ in nil } == MailBody(files: ["发票.pdf"])); #expect(MailBody(shape) { $0.html ? Array(repeating: 65, count: MailBody.room($0)) : nil }.cut)
     }
 
@@ -109,14 +114,21 @@ private func show(_ r: MailBody) -> String {
     }
 
     /// 存心写得很怪的，也不能把 Mio 拖住
-    @Test(.timeLimit(.minutes(1)), arguments: ["<svg>", "<div>", "</div>", "<b><table><td>", "<!--", "<a href=", "<li>", "<style>.a{", "&", "a.", "<p>----------", "<br>x", "[cid:", "https://a.com/", ")", "-"]) func 很怪的邮件也很快(piece: String) {
+    @Test(.timeLimit(.minutes(1)), arguments: ["<svg>", "<div>", "</div>", "<b><table><td>", "<!--", "<a href=", "<li>", "<style>.a{", "&", "a.", "<p>----------", "<br>x", "[cid:", "https://a.com/", ")", "-", "<b></i>", "<ul></ol>", "<i><p>x</i>", "<table><tr><td>x", "a\u{FE0F}", "\u{200D}"]) func 很怪的邮件也很快(piece: String) {
         let s = "https://example.com/x" + String(repeating: piece, count: 300_000 / piece.utf8.count) + "x)", t = ContinuousClock.now
         _ = MailBody.html(s); _ = MailBody.plain(s); #expect(ContinuousClock.now - t < .seconds(3))
+    }
+
+    /// 标签名和类名都很长很多时，也不能乘起来
+    @Test(.timeLimit(.minutes(1))) func 很长的标签名() {
+        let s = "<style>b.a{display:none}</style><" + String(repeating: "x", count: 150_000) + " class=\"" + String(repeating: "a ", count: 75_000) + "\">字", t = ContinuousClock.now
+        #expect(show(.html(s)) == "字"); #expect(ContinuousClock.now - t < .seconds(1))
     }
 
     @Test func 太长的只留前面() { let r = MailBody.html(String(repeating: "<p>一二三四五六七八九十</p><p>不重复</p>", count: 5000)); #expect(r.cut); #expect(r.count < MailBody.most + 100); #expect(MailBody.plain(String(repeating: "一二三四五六七八九十\n", count: 5000)).cut)
         // 一整段不换行的也一样，断在网址中间的那半截不要
         #expect(!MailBody.html(String(repeating: "<p>字</p>" + String(repeating: " ", count: 100), count: 700)).cut, "源码里的缩进不算字数")
+        #expect(MailBody.html(String(repeating: "a ", count: 90_000)).count <= MailBody.most && MailBody.html("<pre>x" + String(repeating: "<br>", count: 60_000) + "x").count <= MailBody.most, "空格和换行也算")
         for r in [MailBody.html("<p>" + String(repeating: "字", count: 90_000)), .plain(String(repeating: "字", count: 90_000)), .plain(String(repeating: "字", count: 29_990) + " https://example.com/abc")] { #expect(r.cut && (29_000...30_100).contains(r.count) && !r.text.contains("example"), "\(r.count)") }
     }
 }

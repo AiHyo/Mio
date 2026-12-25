@@ -111,6 +111,7 @@ enum Rehearsal {
             case "refuse": FakeCenter.main?.refuse = arg != "no"
             // 在最不该退出的地方退出
             case "quit": NSApp.terminate(nil)
+            case "key": Secrets.mood.withLock { $0 = (Double(arg) ?? 0, arg == "full") }
             case "slow": FakeCenter.main?.delay = Double(arg) ?? 0.02
             case "hang": FakeCenter.main?.hung = arg != "no"
             // 点系统通知上的按钮

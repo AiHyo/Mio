@@ -175,12 +175,12 @@ extension Subscription {
     public func coming(from today: Day) -> Charge { let next = next(from: today); return next.day == paid ? charge(next.index + 1) : next }
 
     /// 现在能标成“已付”的那一期。离扣款还远的不给标：人说的多半是刚过去的那一期，标错了，下一期就漏提醒。
-    /// 上一期刚标过的，也等到了提醒的日子才问下一期。due 是提醒上写明的那一期，只认它，不看远近
+    /// 上一期刚标过的，等到该提醒了、或者就在扣款当天，才问下一期。due 是提醒上写明的那一期，只认它，不看远近
     public func payable(on today: Day, due: Day? = nil) -> Charge? {
         let status = status(on: today)
         let charge: Charge? = switch status {
         case .passed(let last, _): last
-        case .due(let c), .handled(let c), .waiting(let c): !c.trialEnd && (due != nil || c.day - today <= min(30, cycle.shortestDays / 2) && (status.isDue || settled(on: today) == nil)) ? c : nil
+        case .due(let c), .handled(let c), .waiting(let c): !c.trialEnd && (due != nil || c.day - today <= min(30, cycle.shortestDays / 2) && (status.isDue || c.day == today || settled(on: today) == nil)) ? c : nil
         case .paid, .ended: nil
         }
         return due == nil || due == charge?.day ? charge : nil

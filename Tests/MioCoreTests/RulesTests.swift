@@ -109,6 +109,8 @@ func sub(_ name: String, cycle: Cycle = .monthly, _ day: Day, leads: [Int] = [3,
         // 周付的刚补付完上一期，先不问下一期，等到了提醒的日子再问
         var w = sub("周付", cycle: .weekly, Day(2026, 12, 20), leads: [1]); w.pay(w.charge(0))
         #expect(w.payable(on: today) == nil && w.settled(on: today) == w.charge(0) && w.payable(on: Day(2026, 12, 26)) == w.charge(1))
+        // 没设提醒的，等到扣款当天
+        w.leads = []; #expect(w.payable(on: Day(2026, 12, 26)) == nil && w.payable(on: Day(2026, 12, 27)) == w.charge(1))
     }
 
     @Test func 离扣款还远的不给标_免得标错一期() {

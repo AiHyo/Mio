@@ -73,11 +73,14 @@ public struct MailBody: Equatable, Sendable {
             return all
         }
         for piece in shape.pieces {
-            guard count < Self.most else { cut = true; break }
             var r = read(piece.html)
             if r.count < 40 { let other = read(piece.plain); if other.count > r.count { r = other } }
             blocks += r.blocks; cut = cut || r.cut
         }
+        // 每一段都没超，加起来也可能超
+        var room = Self.most, n = 0
+        while n < min(blocks.count, Self.mostBlocks), blocks[n].text.count <= room { room -= blocks[n].text.count; n += 1 }
+        if n < blocks.count { blocks.removeLast(blocks.count - n); cut = true }
         files = shape.files
     }
 
@@ -103,8 +106,9 @@ extension MailBody {
             // 一个链接里有粗有细，是分成几截的，合起来看才知道写的是哪个网站
             let end = runs[i...].firstIndex { $0.link != url } ?? runs.count, shown = runs[i..<end].map(\.text).joined(), bare = shown.trimmingCharacters(in: .whitespacesAndNewlines)
             var some = Array(runs[i..<end])
-            if some.count == 1, !bare.contains(where: \.isWhitespace), host(bare) != nil { some[0].text = shown.replacingOccurrences(of: bare, with: short(bare)) }
-            if let real = url.host(), shown.split(whereSeparator: { $0.isWhitespace || !$0.isASCII }).contains(where: { w in host(String(w)).map { !same($0, real) } == true }) { some[some.count - 1].text += " (\(real))" }
+            let words = shown.split { $0.isWhitespace || !$0.isASCII }.map(String.init), alone = words == [bare]
+            if some.count == 1, alone, host(bare, alone: true) != nil { some[0].text = shown.replacingOccurrences(of: bare, with: short(bare)) }
+            if let real = url.host(), words.contains(where: { w in host(w, alone: alone).map { !same($0, real) } == true }) { some[some.count - 1].text += " (\(real))" }
             out += some; i = end
         }
         return out
@@ -139,15 +143,18 @@ extension MailBody {
         return u
     }
 
-    /// 这个词是个网址时，它写的是哪个网站。没写 https:// 的只认常见的结尾，README.md 不是网址
-    static func host(_ word: String) -> String? {
+    /// 这个词是个网址时，它写的是哪个网站。没写 https:// 的，单独写着就算，只要不是文件名；夹在句子里的只认常见的结尾，README.md 不是网址
+    static func host(_ word: String, alone: Bool = false) -> String? {
         guard word.utf8.count < 2000, word.contains(".") else { return nil }
         let w = word.lowercased().trimmingCharacters(in: .alphanumerics.inverted), scheme = ["https://", "http://"].first(where: w.hasPrefix), name = w.dropFirst(scheme?.count ?? 0).prefix { !"/?#:".contains($0) }
         let parts = name.split(separator: ".", omittingEmptySubsequences: false)
         guard parts.count > 1, parts.allSatisfy({ p in !p.isEmpty && p.allSatisfy { $0 == "-" || $0.isASCII && ($0.isLetter || $0.isNumber) } }), let last = parts.last, last.count > 1, last.allSatisfy(\.isLetter) else { return nil }
-        return scheme != nil || name.hasPrefix("www.") || endings.contains(String(last)) ? String(name) : nil
+        let known = scheme != nil || name.hasPrefix("www.") || endings.contains(String(last)) || parts.count > 2 && endings.contains(String(parts[parts.count - 2]))
+        return known || alone && !files.contains(String(last)) ? String(name) : nil
     }
-    private static let endings: Set = ["com", "net", "org", "io", "ai", "app", "dev", "co", "me", "tv", "cn", "hk", "tw", "jp", "kr", "uk", "de", "fr", "it", "es", "eu", "us", "ca", "au", "in", "ru", "tr", "gov", "edu", "info", "biz", "xyz", "top", "site", "online", "shop", "store", "club", "vip", "link", "live"]
+    private static let endings: Set = ["com", "net", "org", "io", "ai", "app", "dev", "co", "me", "tv", "cn", "hk", "tw", "jp", "kr", "uk", "de", "fr", "it", "es", "eu", "us", "ca", "au", "in", "ru", "tr", "br", "ch", "nl", "se", "pl", "sg", "nz", "gov", "edu", "info", "biz", "xyz", "top", "site", "online", "shop", "store", "club", "vip", "link", "live"]
+    /// 只会是文件名，没有网站用它结尾
+    private static let files: Set = ["pdf", "txt", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "csv", "png", "jpg", "jpeg", "gif", "svg", "html", "htm", "js", "json", "xml", "yml", "yaml", "css", "swift", "eml", "ics", "dmg", "exe"]
 
     static func short(_ s: String) -> String {
         let bare = s.replacingOccurrences(of: #"^(https?://)?(www\.)?"#, with: "", options: [.regularExpression, .caseInsensitive]), site = bare.prefix { !"/?#".contains($0) }, page = bare.prefix { !"?#".contains($0) }

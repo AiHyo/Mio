@@ -365,20 +365,20 @@ enum Access: String { case allowed, denied, unasked }
         let old = settings.mailAccount
         if let problem = await mail.connect(address, password: password, primaryOnly: settings.primaryOnly) { return problem }
         set { $0.mailAccount = address }; smile(1.9)
-        if let old, old != address { leave(old, in: nav) }
+        if let old, old != address { leave(old, in: nav, ask: false) }
         return nil
     }
 
     func unlink(in nav: Nav) {
         let old = settings.mailAccount
         mail.disconnect(); set { $0.mailAccount = nil }
-        if let old { leave(old, in: nav) }
+        if let old { leave(old, in: nav, ask: true) }
     }
 
-    /// 不再用这个邮箱了：它的信和密码都不留
-    private func leave(_ account: String, in nav: Nav) {
+    /// 不再用这个邮箱了：它的信和密码都不留。用户自己要断开的，才让 macOS 弹窗问
+    private func leave(_ account: String, in nav: Nav, ask: Bool) {
         panel.forgetLetters(); window.forgetLetters()
-        Task { if await !Secrets.shared.delete(account) { nav.say(T("密码没删掉，请到“钥匙串访问”里删掉“Mio”")) } }
+        Task { if await !Secrets.shared.delete(account, ask: ask) { nav.say(T("密码没删掉，请到“钥匙串访问”里删掉“Mio”")) } }
     }
 
     /// 正文到了，人看到了，才算读过

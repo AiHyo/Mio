@@ -29,8 +29,10 @@ enum Desk {
     /// 几条线还通着
     static let lines = Mutex(0)
 
+    /// 不管从哪条线来，都在主队列上一件一件办：Mio 等不及挂断了的那件，不会插到后来的中间，把新密码又换成旧的
     static func meet(_ peer: xpc_connection_t) {
         guard let rule, xpc_connection_set_peer_code_signing_requirement(peer, rule) == 0 else { _exit(1) }
+        xpc_connection_set_target_queue(peer, .main)
         lines.withLock { $0 += 1 }
         xpc_connection_set_event_handler(peer) { m in
             if xpc_get_type(m) == XPC_TYPE_DICTIONARY {

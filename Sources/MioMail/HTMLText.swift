@@ -71,7 +71,8 @@ struct HTMLText {
         func gap(_ b: UInt8) -> Bool { b <= 32 }
         func word(_ stop: (UInt8) -> Bool) -> String { let from = i; while i < s.count, !stop(s[i]) { i += 1 }; return String(decoding: s[from..<i], as: UTF8.self) }
         i += s[i + 1] == 47 ? 2 : 1
-        let name = word { gap($0) || $0 == 47 || $0 == 62 }.lowercased()
+        // 没有这么长的标签；不截短，后面拿它和一堆名字比来比去会很慢
+        let name = String(word { gap($0) || $0 == 47 || $0 == 62 }.prefix(20)).lowercased()
         var a: [String: String] = [:]
         while true {
             while i < s.count, gap(s[i]) || s[i] == 47 { i += 1 }
@@ -231,8 +232,9 @@ struct HTMLText {
             if st.pre, u == "\n" || u == " " || u == "\t" { if ready() { out.unicodeScalars.append(u); total += 1 }; continue }
             if u.properties.isWhitespace || u.properties.generalCategory == .control { space = true; continue }
             // 广告邮件用一串看不见的字符占位。表情里连接几个图形的那几个字符要留着
-            if u.properties.isDefaultIgnorableCodePoint || u == "\u{2800}" || u == "\u{FFFC}" || u == "\u{FFFD}" { if [0x200D, 0xFE0F, 0xFE0E].contains(u.value), !space, !out.isEmpty { out.unicodeScalars.append(u) }; continue }
+            if u.properties.isDefaultIgnorableCodePoint || u == "\u{2800}" || u == "\u{FFFC}" || u == "\u{FFFD}" { if [0x200D, 0xFE0F, 0xFE0E].contains(u.value), !space, !out.isEmpty { out.unicodeScalars.append(u); total += 1 }; continue }
             if space {
+                total += 1
                 if !out.isEmpty { out += " " } else if let last = runs.last, !last.text.hasSuffix("\n") { if last.link == nil { runs[runs.count - 1].text += " " } else if st.link == nil { out = " " } else { runs.append(Run(" ")) } }
                 space = false
             }
@@ -245,7 +247,7 @@ struct HTMLText {
 
     private mutating func newline() {
         if style.hidden { return }
-        if runs.isEmpty { apart = true } else if !style.pre, runs.last!.text.hasSuffix("\n") { flush(); apart = true } else { runs[runs.count - 1].text += "\n"; space = false }
+        if runs.isEmpty { apart = true } else if !style.pre, runs.last!.text.hasSuffix("\n") { flush(); apart = true } else { runs[runs.count - 1].text += "\n"; space = false; total += 1 }
     }
 
     private mutating func flush(as kind: Block.Kind? = nil) {

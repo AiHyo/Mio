@@ -121,6 +121,12 @@ private func gb(_ s: String) -> [UInt8] { Array(s.data(using: String.Encoding(ra
         #expect(numbers(odd) == "/2" && odd.pieces[0].html[0].flowed); #expect(odd.files == ["说明.txt", "账单.zip", "照片.jpg"])
         // 同一段话的两种写法只看一种；前后两段的都要看。几截名字的先后按编号，不按写的顺序
         #expect(numbers(Shape(all(all(text("plain"), all(text("html"), file("application", "pdf"), text("html")), kind: "alternative"), text("plain")))) == "1.1/1.2.1,1.2.3 2/")
+        // 选中的那种写法里夹着纯文本，也要按顺序留着；两份都是网页的，看后面那份
+        #expect(numbers(Shape(all(text("plain"), all(text("html"), text("plain")), kind: "alternative"))) == "1/2.1,2.2"); #expect(numbers(Shape(all(text("plain"), text("html"), text("html"), kind: "alternative"))) == "1/3")
+        // 直接夹在里面转发的信也看得到；当附件发的只列名字
+        func forward(_ letter: Token, _ how: Token = .atom("NIL")) -> Token { .list([.bytes(b("message")), .bytes(b("rfc822")), .atom("NIL"), .atom("NIL"), .atom("NIL"), .bytes(b("7bit")), .atom("900"), .list([.bytes(b("Thu, 24 Dec 2026 09:00:00 +0800")), .bytes(b("原来的标题"))]), letter, .atom("20"), .atom("NIL"), how]) }
+        #expect(numbers(Shape(all(text("plain"), forward(text("html")), forward(all(text("plain"), text("html"), kind: "alternative"))))) == "1/ /2.1 3.1/3.2"); #expect(numbers(Shape(forward(text("plain")))) == "1.1/")
+        let sent = Shape(all(text("plain"), forward(text("plain"), .list([.bytes(b("attachment")), words("filename", "转发.eml")])))); #expect(numbers(sent) == "1/" && sent.files == ["转发.eml"])
         #expect(Shape(file("application", "pdf", words("name*1", " 2026.pdf", "name*0*", "utf-8''%E8%B4%A6%E5%8D%95"))).files == ["账单 2026.pdf"])
     }
 

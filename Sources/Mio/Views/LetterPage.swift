@@ -23,12 +23,12 @@ struct LetterPage: View {
     private var about: [Subscription] { ready && pays ? model.subs(about: letter) : [] }
 
     /// 还在取的时候高度先不动，取到了一次长到位
-    private func tell() { if ready, tall > 0 { onHeight(tall + (about.isEmpty ? 0 : strip)) } }
+    private var height: CGFloat? { ready && tall > 0 ? tall + (about.isEmpty ? 0 : strip) : nil }
 
     var body: some View {
         let about = about
         VStack(spacing: 0) {
-            Page(onHeight: { tall = $0; tell() }) {
+            Page(onHeight: { tall = $0 }) {
                 PageHead(title: "", back: nav.pop) {
                     menu
                     Button { model.mail.openInGmail(letter) } label: { HStack(spacing: 5) { Text(T("在 Gmail 里打开")); GlyphView(glyph: .out, size: 13) } }.buttonStyle(Pill())
@@ -43,13 +43,13 @@ struct LetterPage: View {
             }
             if !about.isEmpty {
                 VStack(spacing: 6) { ForEach(about) { PaidRow(sub: $0) } }
-                    .padding(.init(top: 0, leading: 12, bottom: 12, trailing: 12)).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { strip = $0; tell() }
+                    .padding(.init(top: 0, leading: 12, bottom: 12, trailing: 12)).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { strip = $0 }
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
         .foregroundStyle(Ink.text).environment(\.openURL, OpenURLAction { Web.open($0); return .handled })
         .onAppear { pays = letter.isAboutPaying(nil); if !live { model.mail.check(force: true) } }
-        .onChange(of: ready) { DispatchQueue.main.async(execute: tell) }  // 正文和占位的灰条正好一样高时，上面不会再报
+        .onChange(of: height) { if let height { onHeight(height) } }
         .task(id: [live ? 1 : 0, round]) { await load() }
     }
 

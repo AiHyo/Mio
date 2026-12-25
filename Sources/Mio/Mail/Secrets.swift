@@ -11,7 +11,7 @@ actor Secrets {
     private let line = DispatchSerialQueue(label: "Secrets")
     nonisolated var unownedExecutor: UnownedSerialExecutor { line.asUnownedSerialExecutor() }
 
-    /// Mio 自己存的，和 MioKey 存的
+    /// Mio 自己存的，和 MioKey 存的。平时只有一份；两份都在的，晚存的那份才对
     private let own = "Mio Gmail", kept = "Mio · Gmail"
 
     /// 允许一次就够，以后更新不再问
@@ -26,10 +26,9 @@ actor Secrets {
             if env["MIO_LOCKED"] != nil, !ask { return .locked }
             return (Self.fake.withLock { $0[account] } ?? env["MIO_PASS"]).map(Found.password) ?? .none
         }
-        let r = Keeper.call("read", kept, account)
-        if let p = r?.password { return .password(p) }
-        // 它没有，或者读不出来：自己去找，要弹窗也由 Mio 来弹。找到了就交给它，用户以后不会再被问
-        for name in !Keeper.here ? [own, kept] : r?.said == Keeper.Said.none ? [own] : [kept, own] {
+        for name in stored(account) {
+            if name == kept, let p = Keeper.call("read", kept, account)?.password { return .password(p) }
+            // 不在 MioKey 那里，或者它读不出来：自己去读，要弹窗也由 Mio 来弹。读到了就交给它，用户以后不会再被问
             switch find(name, account, ask: ask) {
             case .none: continue
             case .locked: return .locked
@@ -40,9 +39,9 @@ actor Secrets {
     }
 
     func save(_ password: String, for account: String) -> Bool {
-        if Self.rehearsing { Self.fake.withLock { $0[account] = password }; return true }
-        // 有 MioKey 就只存在它那里，没存成就是没存成；自己再存一份，下次就分不清哪份是新的
-        if Keeper.here { if keep(password, account) { _ = drop(own, account, ask: false); return true }; return false }
+        if Self.rehearsing { return Self.pretend { $0[account] = password } }
+        if keep(password, account) { _ = drop(own, account, ask: false); return true }
+        // 没有 MioKey，或者叫不动它：自己存着，下次再交
         let value = [kSecValueData: Data(password.utf8)], status = SecItemUpdate(query(own, account) as CFDictionary, value as CFDictionary)
         guard status == errSecItemNotFound else { return status == errSecSuccess }
         var new = query(own, account).merging(value) { $1 }; new[kSecAttrLabel] = "Mio"; new[kSecAttrAccessible] = kSecAttrAccessibleAfterFirstUnlock
@@ -53,10 +52,23 @@ actor Secrets {
     }
 
     /// 删掉了，或者本来就没有，都算成功
-    func delete(_ account: String) -> Bool {
-        if Self.rehearsing { Self.fake.withLock { $0[account] = nil }; return true }
-        let gone = Keeper.call("delete", kept, account)?.said == .done || drop(kept, account, ask: true)
-        return drop(own, account, ask: true) && gone
+    func delete(_ account: String, ask: Bool) -> Bool {
+        if Self.rehearsing { return Self.pretend { $0[account] = nil } }
+        let gone = Keeper.call("delete", kept, account)?.said == .done || drop(kept, account, ask: ask)
+        return drop(own, account, ask: ask) && gone
+    }
+
+    /// 退出前等手上的事办完，最多三秒
+    nonisolated func finish() { let done = DispatchSemaphore(value: 0); line.async { done.signal() }; _ = done.wait(timeout: .now() + 3) }
+
+    /// 存着哪几份，晚存的在前。只看日期，不用问用户
+    private func stored(_ account: String) -> [String] {
+        [own, kept].compactMap { name -> (String, Date)? in
+            var q = query(name, account), out: CFTypeRef?; q[kSecReturnAttributes] = true
+            popups(false); defer { popups(true) }
+            guard SecItemCopyMatching(q as CFDictionary, &out) != errSecItemNotFound else { return nil }
+            return (name, (out as? [CFString: Any])?[kSecAttrModificationDate] as? Date ?? .distantPast)
+        }.sorted { $0.1 > $1.1 }.map(\.0)
     }
 
     private func keep(_ password: String, _ account: String) -> Bool { Keeper.call("save", kept, account, password: password)?.said == .done }
@@ -108,4 +120,11 @@ actor Secrets {
     private static let rehearsing = false
     #endif
     private static let fake = Mutex<[String: String]>([:])
+    /// 每件事要等多久，存不存得进
+    static let mood = Mutex((wait: 0.0, full: false))
+    private static func pretend(_ edit: (inout [String: String]) -> Void) -> Bool {
+        let m = mood.withLock { $0 }
+        Thread.sleep(forTimeInterval: m.wait); if !m.full { fake.withLock { edit(&$0) } }
+        return !m.full
+    }
 }

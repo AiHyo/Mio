@@ -143,6 +143,13 @@ def 提醒弹出来了才想起来付过():
     m.do('edit DMIT', 0.8); assert '12月29日这期已付' in m.text(); m.press('撤销'); assert '12月29日这期付过了？' in m.text(); same('paid' in one(m, 'DMIT'), False); m.quit()
 
 @scene
+def 标成已付时约好的稍后_撤销后接着算():
+    # 还没到点就撤销的，到点照样弹；过了点才撤销的，人就在面板前，直接标红，不再弹
+    for undo, card in [('jump 0', 'DMIT 明天扣款'), ('jump 7300', '')]:
+        m = Mio([sub('DMIT', '2026-12-29', paid='2026-12-29', snooze={'due': '2026-12-29', 'until': '2026-12-28T08:00:00Z'}, **told('2026-12-29', '2026-12-28'))], now='2026-12-28T14:00:00'); m.do(undo, 'open', 0.7); same((m.state()['待处理'], m.state()['图标']), (0, ''))
+        m.do('edit DMIT', 0.8); m.press('撤销'); m.do('close', 0.5, 'jump 0' if card == '' else 'jump 7300', 'wake'); s = m.until('标红', lambda s: s['待处理'] == 1 and s['图标'] == '红', 4); m.do(0.6); same(m.state()['卡片'], card); m.quit()
+
+@scene
 def 离扣款还远_不给标已付():
     # 昨天刚扣过，下一期还有一个月。这时标“已付”多半是弄错了
     m = Mio([sub('DMIT', '2026-12-29', handled='2026-12-29'), sub('试用', '2027-01-02', trial=True)], now='2026-12-30T14:00:00'); m.do('fold', 0.4, 'open', 0.8); t = m.text(); assert '已付' not in t, t
@@ -771,8 +778,12 @@ def 重试时走开_不算读过():
 
 @scene
 def 取信时来了新邮件_先去看它():
-    g = Gmail(); a, b = g.put(subject='甲'), g.put(subject='乙'); m = linked(g); g.settle(); m.do('open mail', 0.8); start = len(g.log); g.lazy, g.think, g.chatty = 'BODY.PEEK[1]', 2, 'EXISTS'; m.press('甲', '返回', '乙'); m.until('乙看到了', lambda s: s['未读'] == 1, 9); g.chatty = False
-    did = g.log[start:]; one, two = [next(i for i, l in enumerate(did) if f'FETCH {x.uid} ' in l and 'BODY.PEEK[1]' in l) for x in (a, b)]; assert any('SEARCH' in l for l in did[one:two]), did[one:two]; m.quit()
+    # 服务器每次都说又来了一封，也不会一直轮不到取信
+    g = Gmail(); all = [g.put(subject=x) for x in '甲乙丙']; m = linked(g); g.settle(); m.do('open mail', 0.8); start = len(g.log); g.lazy, g.think, g.chatty = 'BODY.PEEK[1]', 2, 'EXISTS'
+    def asked(x): return next((i for i, l in enumerate(g.log) if i >= start and f'FETCH {x.uid} ' in l and 'BODY.PEEK[1]' in l), None)
+    m.press('甲', '返回', '乙'); m.until('在取乙', lambda s: asked(all[1]), 9); m.press('返回', '丙'); m.until('丙看到了', lambda s: s['未读'] == 2, 9); g.chatty = False
+    for x, y in zip(all, all[1:]): did = g.log[asked(x):asked(y)]; assert any('SEARCH' in l for l in did), did
+    m.quit()
 
 @scene
 def 换了邮箱_旧的信不留着():
@@ -783,6 +794,21 @@ def 换一个邮箱来连_旧的密码也不留():
     g = Gmail(); g.put(subject='旧邮箱的信'); m = Mio(now=NOW, gmail=g); m.do('window mail', 0.9); m.fill('Gmail 地址', ME); m.fill('应用专用密码', g.password); m.press('连接'); m.until('连上', lambda s: s['邮箱'] == 'live'); same(m.state()['钥匙串'], [ME]); m.do('shut', 0.4, 'open mail', 0.8); m.press('旧邮箱的信'); m.do(0.4, 'close', 0.4)
     g.password = 'changedchangedch'; g.drop(); m.until('失效', lambda s: s['邮箱'] == 'broken', 8); m.do('window mail', 0.9); m.fill('Gmail 地址', 'other@example.com'); m.fill('应用专用密码', g.password); m.press('连接'); m.until('连上新的', lambda s: s['邮箱'] == 'live')
     m.do(0.3); same((m.state()['钥匙串'], m.saved()['settings']['mailAccount']), (['other@example.com'], 'other@example.com')); m.do('shut', 0.4, 'open', 0.7); same(m.state()['停在'], []); m.quit()
+
+@scene
+def 密码存不进钥匙串_不留下新邮箱的东西():
+    g = Gmail(); g.put(subject='旧邮箱的信'); m = linked(g); g.password = 'changedchangedch'; g.drop(); m.until('失效', lambda s: s['邮箱'] == 'broken', 8); g.letters.clear(); g.put(subject='新邮箱的信')
+    m.do('key full', 'window mail', 0.9); m.fill('Gmail 地址', 'other@example.com'); m.fill('应用专用密码', g.password); m.press('连接'); m.do(1.5); assert '密码没能存进钥匙串' in m.text(), m.text(); s = m.state(); same((s['邮箱'], s['信'], m.saved()['settings']['mailAccount']), ('broken', [], ME)); m.do(1); home = m.quit(); assert '新邮箱的信' not in Path(home, 'mail.json').read_text()
+
+@scene
+def 连到一半又去连别的邮箱_只留后一个的密码():
+    g = Gmail(); m = Mio(now=NOW, gmail=g); m.do('key 4')
+    for who in ('first@example.com', 'second@example.com'): m.do('window mail', 0.9); m.fill('Gmail 地址', who); m.fill('应用专用密码', g.password); m.press('连接'); m.do('shut', 0.4)
+    m.until('连上后一个', lambda s: s['邮箱'] == 'live', 12); m.do(4.5); same((m.state()['钥匙串'], m.saved()['settings']['mailAccount']), (['second@example.com'], 'second@example.com')); m.quit()
+
+@scene
+def 断开后马上退出_等密码删完():
+    g = Gmail(); m = linked(g); m.do('key 1.5', 'window mail', 0.9); m.press('断开', '断开'); t = time.time(); m.quit(); assert 0.6 < time.time() - t < 3, time.time() - t
 
 @scene
 def 取正文取到一半断线_连上接着取():
