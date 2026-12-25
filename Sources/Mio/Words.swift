@@ -69,11 +69,13 @@ enum Say {
         switch s.status(on: today) {
         case .due: return next.trialEnd ? T("%@试用到期", soon) : T("%@扣款", soon)
         case .handled: return next.trialEnd ? T("%@试用到期，不再提醒", soon) : T("%@扣款，不再提醒", soon)
-        case .paid(let c, let after): return T("%@已付，下次 %@", date(c.day, from: today), date(after.day, from: today))
+        case .paid(let c, let after): return paid(c, then: after, today: today)
         case .passed(let last, _): return T("%@，已过预计扣款日", date(last.day, from: today))
         case .waiting, .ended: return next.trialEnd ? T("%@试用到期", date(next.day, from: today)) : T("%@，%@", date(next.day, from: today), every(s.cycle))
         }
     }
+
+    static func paid(_ c: Charge, then next: Charge, today: Day) -> String { T("%@已付，下次 %@", date(c.day, from: today), date(next.day, from: today)) }
 
     static func date(_ day: Day, from today: Day) -> String {
         let p = day.parts, far = abs(day - today) > 300

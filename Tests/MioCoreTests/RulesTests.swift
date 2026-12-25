@@ -100,6 +100,17 @@ func sub(_ name: String, cycle: Cycle = .monthly, _ day: Day, leads: [Int] = [3,
         #expect(s.status(on: today) == .waiting(s.charge(1)) && s.coming(from: today) == s.charge(1))
     }
 
+    @Test func 标错了能撤销() {
+        // 过了扣款日才付的，那一期七天内都能撤销；约好的“稍后”还在
+        var s = sub(Day(2026, 12, 20)); s.snooze = .init(due: Day(2027, 1, 20), until: at(Day(2027, 1, 18), 20)); s.pay(s.charge(0))
+        #expect(s.settled(on: today) == s.charge(0) && s.settled(on: Day(2026, 12, 27)) != nil && s.settled(on: Day(2026, 12, 28)) == nil)
+        s.pay(s.charge(1)); let plan = ReminderPlan(zone: shanghai), late = at(Day(2027, 1, 19), 10)
+        #expect(s.settled(on: Day(2027, 1, 19)) == s.charge(1) && plan.due([s], now: late).isEmpty); s.paid = nil; #expect(plan.due([s], now: late).count == 1)
+        // 周付的刚补付完上一期，先不问下一期，等到了提醒的日子再问
+        var w = sub("周付", cycle: .weekly, Day(2026, 12, 20), leads: [1]); w.pay(w.charge(0))
+        #expect(w.payable(on: today) == nil && w.settled(on: today) == w.charge(0) && w.payable(on: Day(2026, 12, 26)) == w.charge(1))
+    }
+
     @Test func 离扣款还远的不给标_免得标错一期() {
         // 刚扣过，下一期还有一个月：人说的“付过了”是刚过去的那一期
         #expect(sub(Day(2027, 1, 23)).payable(on: today) == nil && sub(Day(2027, 1, 7)).payable(on: today) != nil)

@@ -31,8 +31,8 @@ public struct MailBody: Equatable, Sendable {
 
     public init(_ blocks: [Block] = [], files: [String] = [], cut: Bool = false) { self.blocks = blocks; self.files = files; self.cut = cut }
 
-    /// 最多显示这么多字
-    static let most = 30_000
+    /// 最多显示这么多字、这么多段
+    static let most = 30_000, mostBlocks = 800
 
     public var text: String {
         blocks.enumerated().map { i, b in
@@ -41,12 +41,27 @@ public struct MailBody: Equatable, Sendable {
         }.joined()
     }
 
-    /// 拿一长排横线、等号当分隔的，去掉
-    static func unruled(_ s: String) -> String { ["-----", "=====", "_____", "*****", "~~~~~", "─────", "━━━━━", "—————", "#####"].contains(where: s.contains) ? s.replacingOccurrences(of: #"([-=_*~─━—#])\1{4,}"#, with: "", options: .regularExpression) : s }
+    /// 拿一长排横线、等号当分隔的，去掉。夹在网址和单词中间的不动
+    static func unruled(_ s: String) -> String {
+        let marks = "-=_*~─━—#"
+        guard marks.contains(where: { s.contains(String(repeating: $0, count: 5)) }) else { return s }
+        return s.split(omittingEmptySubsequences: false, whereSeparator: \.isWhitespace).map { word -> Substring in
+            var w = word
+            if w.contains("://") || w.hasPrefix("www.") { return w }
+            for c in marks {
+                let head = w.prefix { $0 == c }.count; if head > 4 { w = w.dropFirst(head) }
+                let tail = w.reversed().prefix { $0 == c }.count; if tail > 4 { w = w.dropLast(tail) }
+            }
+            return w
+        }.joined(separator: " ")
+    }
+
+    /// 从中间断开时，最后可能是半个单词、半截网址，不要了
+    static func whole(_ s: String) -> String { s.suffix(300).lastIndex(where: \.isWhitespace).map { String(s[..<$0]) } ?? s }
 
     var count: Int { blocks.reduce(0) { $0 + $1.text.count } }
 
-    /// 有网页写的就用它，那才是发信人想让人看到的样子；里面几乎没有字的，才用纯文本那份
+    /// 同一段话有网页写的就用它，那才是发信人想让人看到的样子；里面几乎没有字的，才用纯文本那份
     public init(_ shape: Shape, _ body: (TextPart) -> [UInt8]?) {
         func read(_ parts: [TextPart]) -> MailBody {
             var all = MailBody()
@@ -57,8 +72,12 @@ public struct MailBody: Equatable, Sendable {
             }
             return all
         }
-        self = read(shape.html)
-        if count < 40 { let other = read(shape.plain); if other.count > count { self = other } }
+        for piece in shape.pieces {
+            guard count < Self.most else { cut = true; break }
+            var r = read(piece.html)
+            if r.count < 40 { let other = read(piece.plain); if other.count > r.count { r = other } }
+            blocks += r.blocks; cut = cut || r.cut
+        }
         files = shape.files
     }
 
@@ -77,24 +96,36 @@ public struct MailBody: Equatable, Sendable {
 
 extension MailBody {
     /// 没写成链接的网址也能点；网址太长只留网站名；写着一个网站、实际去另一个的，把实际的写出来
-    static func link(_ run: Run) -> [Run] {
-        if let url = run.link {
-            var r = run
-            let shown = r.text.trimmingCharacters(in: .whitespaces)
-            guard let said = host(shown) else { return [r] }
-            r.text = r.text.replacingOccurrences(of: shown, with: short(shown))
-            if let real = url.host(), Brands.base(real) != Brands.base(said) { r.text += " (\(real))" }
-            return [r]
+    static func link(_ runs: [Run]) -> [Run] {
+        var out: [Run] = [], i = 0
+        while i < runs.count {
+            guard let url = runs[i].link else { out += link(runs[i]); i += 1; continue }
+            // 一个链接里有粗有细，是分成几截的，合起来看才知道写的是哪个网站
+            let end = runs[i...].firstIndex { $0.link != url } ?? runs.count, shown = runs[i..<end].map(\.text).joined(), bare = shown.trimmingCharacters(in: .whitespacesAndNewlines)
+            var some = Array(runs[i..<end])
+            if some.count == 1, !bare.contains(where: \.isWhitespace), host(bare) != nil { some[0].text = shown.replacingOccurrences(of: bare, with: short(bare)) }
+            if let real = url.host(), shown.split(whereSeparator: { $0.isWhitespace || !$0.isASCII }).contains(where: { w in host(String(w)).map { !same($0, real) } == true }) { some[some.count - 1].text += " (\(real))" }
+            out += some; i = end
         }
+        return out
+    }
+
+    /// 同一家的网站：一样，或者只有前半截不同。谁都能去开一个的那种，要完全一样
+    private static func same(_ a: String, _ b: String) -> Bool { let base = Brands.base(a); return a == b || base == Brands.base(b) && !shared.contains(base) }
+    private static let shared: Set = ["github.io", "gitlab.io", "vercel.app", "netlify.app", "pages.dev", "workers.dev", "web.app", "firebaseapp.com", "herokuapp.com", "onrender.com", "fly.dev", "azurewebsites.net", "cloudfront.net", "amazonaws.com", "blogspot.com", "wordpress.com", "webflow.io", "notion.site", "myshopify.com", "substack.com"]
+
+    private static func link(_ run: Run) -> [Run] {
         guard !run.code, run.text.contains("://") || run.text.contains("www."), let regex = try? NSRegularExpression(pattern: #"<?((?:https?://|www\.)[^\s<>"'，。；！？、）】》]+)>?"#, options: .caseInsensitive) else { return [run] }
         var out: [Run] = [], from = run.text.startIndex
         for m in regex.matches(in: run.text, range: NSRange(run.text.startIndex..., in: run.text)) {
             guard let whole = Range(m.range, in: run.text), let r = Range(m.range(at: 1), in: run.text) else { continue }
-            var s = String(run.text[r]), tail = ""
-            while let c = s.last, ".,;:!?)]*_".contains(c), c != ")" || s.count(where: { $0 == ")" }) > s.count(where: { $0 == "(" }) { tail = String(c) + tail; s.removeLast() }
-            guard let url = web(s.lowercased().hasPrefix("www.") ? "https://" + s : s) else { continue }
+            // 后面跟着的标点不算网址；括号要成对的才算
+            var s = run.text[r], extra = s.count { $0 == ")" } - s.count { $0 == "(" }
+            while let c = s.last, ".,;:!?)]*_".contains(c), c != ")" || extra > 0 { if c == ")" { extra -= 1 }; s.removeLast() }
+            let tail = String(run.text[s.endIndex..<r.upperBound]), site = String(s)
+            guard let url = web(site.lowercased().hasPrefix("www.") ? "https://" + site : site) else { continue }
             if from < whole.lowerBound { out.append(Run(String(run.text[from..<whole.lowerBound]), bold: run.bold)) }
-            out.append(Run(short(s), bold: run.bold, link: url)); if !tail.isEmpty { out.append(Run(tail, bold: run.bold)) }
+            out.append(Run(short(site), bold: run.bold, link: url)); if !tail.isEmpty { out.append(Run(tail, bold: run.bold)) }
             from = whole.upperBound
         }
         if from < run.text.endIndex { out.append(Run(String(run.text[from...]), bold: run.bold)) }
@@ -108,11 +139,15 @@ extension MailBody {
         return u
     }
 
-    /// 这串字本身就是个网址时，它写的是哪个网站
-    static func host(_ s: String) -> String? {
-        guard s.utf8.count < 2000, s.range(of: #"^(https?://)?([a-z0-9-]+\.)+[a-z]{2,}([/?#:]\S*)?$"#, options: [.regularExpression, .caseInsensitive]) != nil else { return nil }
-        return URL(string: s.contains("://") ? s : "https://" + s)?.host()?.lowercased()
+    /// 这个词是个网址时，它写的是哪个网站。没写 https:// 的只认常见的结尾，README.md 不是网址
+    static func host(_ word: String) -> String? {
+        guard word.utf8.count < 2000, word.contains(".") else { return nil }
+        let w = word.lowercased().trimmingCharacters(in: .alphanumerics.inverted), scheme = ["https://", "http://"].first(where: w.hasPrefix), name = w.dropFirst(scheme?.count ?? 0).prefix { !"/?#:".contains($0) }
+        let parts = name.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count > 1, parts.allSatisfy({ p in !p.isEmpty && p.allSatisfy { $0 == "-" || $0.isASCII && ($0.isLetter || $0.isNumber) } }), let last = parts.last, last.count > 1, last.allSatisfy(\.isLetter) else { return nil }
+        return scheme != nil || name.hasPrefix("www.") || endings.contains(String(last)) ? String(name) : nil
     }
+    private static let endings: Set = ["com", "net", "org", "io", "ai", "app", "dev", "co", "me", "tv", "cn", "hk", "tw", "jp", "kr", "uk", "de", "fr", "it", "es", "eu", "us", "ca", "au", "in", "ru", "tr", "gov", "edu", "info", "biz", "xyz", "top", "site", "online", "shop", "store", "club", "vip", "link", "live"]
 
     static func short(_ s: String) -> String {
         let bare = s.replacingOccurrences(of: #"^(https?://)?(www\.)?"#, with: "", options: [.regularExpression, .caseInsensitive]), site = bare.prefix { !"/?#".contains($0) }, page = bare.prefix { !"?#".contains($0) }
@@ -124,9 +159,8 @@ extension MailBody {
 
 extension MailBody {
     public static func plain(_ s: String, flowed: Bool = false) -> MailBody {
-        var lines = s.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: #"\[(image|cid):[^\]]*\]"#, with: "", options: .regularExpression).split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-        let cut = lines.reduce(0) { $0 + $1.count } > most
-        if cut { var room = most; lines = Array(lines.prefix { room -= $0.count; return room > 0 }) }
+        let s = s.replacingOccurrences(of: "\r\n", with: "\n"), cut = s.count > most
+        let lines = (cut ? whole(String(s.prefix(most))) : s).replacingOccurrences(of: #"\[(image|cid):[^\]\n]{0,300}\]"#, with: "", options: .regularExpression).split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         // 很多软件把一段话按七十多格硬拆成几行，面板比那还窄，要先接回去
         let widest = lines.lazy.filter { !$0.contains("://") }.map(width).max() ?? 0, wrapped = (60...80).contains(widest)
         var out: [Block] = [], now: [String] = [], quoted = false, apart = true, before = "", mark = ""
@@ -134,7 +168,7 @@ extension MailBody {
             defer { now = []; mark = "" }
             let text = now.joined().trimmingCharacters(in: .whitespacesAndNewlines)
             guard text.contains(where: { $0.isLetter || $0.isNumber || $0.isSymbol && !"=~+|<>^`".contains($0) }) else { apart = apart || !text.isEmpty; return }
-            out.append(Block(kind: mark.isEmpty ? .text : .item(mark), cells: [link(Run(text))], apart: apart, indent: mark.isEmpty ? 0 : 1, quoted: quoted)); apart = false
+            out.append(Block(kind: mark.isEmpty ? .text : .item(mark), cells: [link([Run(text)])], apart: apart, indent: mark.isEmpty ? 0 : 1, quoted: quoted)); apart = false
         }
         for raw in lines {
             var line = raw, q = false
@@ -158,11 +192,12 @@ extension MailBody {
             before = whole
         }
         flush()
+        let more = out.count > mostBlocks; if more { out.removeLast(out.count - mostBlocks) }
         // 单独一行“- 安娜”是署名，不是列表
         func dot(_ i: Int) -> Bool { if out.indices.contains(i), case .item(let m) = out[i].kind { !m.first!.isNumber } else { false } }
         let dots = out.indices.map(dot), lone = out.indices.map { i in out[i].kind == .item("-") && !dot(i - 1) && !dot(i + 1) }
         for i in out.indices where dots[i] { if lone[i] { out[i].kind = .text; out[i].indent = 0; out[i].cells[0].insert(Run("- "), at: 0) } else { out[i].kind = .item("•") } }
-        return MailBody(out, cut: cut)
+        return MailBody(out, cut: cut || more)
     }
 
     /// 汉字占两格

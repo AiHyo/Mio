@@ -175,17 +175,29 @@ extension Subscription {
     public func coming(from today: Day) -> Charge { let next = next(from: today); return next.day == paid ? charge(next.index + 1) : next }
 
     /// 现在能标成“已付”的那一期。离扣款还远的不给标：人说的多半是刚过去的那一期，标错了，下一期就漏提醒。
-    /// due 是提醒上写明的那一期，只认它，不看远近
+    /// 上一期刚标过的，也等到了提醒的日子才问下一期。due 是提醒上写明的那一期，只认它，不看远近
     public func payable(on today: Day, due: Day? = nil) -> Charge? {
-        let charge: Charge? = switch status(on: today) {
+        let status = status(on: today)
+        let charge: Charge? = switch status {
         case .passed(let last, _): last
-        case .due(let c), .handled(let c), .waiting(let c): !c.trialEnd && (due != nil || c.day - today <= min(30, cycle.shortestDays / 2)) ? c : nil
+        case .due(let c), .handled(let c), .waiting(let c): !c.trialEnd && (due != nil || c.day - today <= min(30, cycle.shortestDays / 2) && (status.isDue || settled(on: today) == nil)) ? c : nil
         case .paid, .ended: nil
         }
         return due == nil || due == charge?.day ? charge : nil
     }
 
-    public mutating func pay(_ charge: Charge) { paid = charge.day; if snooze?.due == charge.day { snooze = nil } }
+    /// 已经标成“已付”、还能撤销的那一期：就是这一期，或者刚过去七天之内的
+    public func settled(on today: Day) -> Charge? {
+        guard ended == nil, let paid else { return nil }
+        let next = next(from: today)
+        if next.day == paid { return next }
+        guard next.index > 0, today - paid <= Self.passedDays else { return nil }
+        let last = charge(next.index - 1)
+        return last.day == paid ? last : nil
+    }
+
+    /// 约好的“稍后”先留着：付过了就不会再响，万一撤销，还照原来的提醒
+    public mutating func pay(_ charge: Charge) { paid = charge.day }
 
     public var longestLead: Int { leads.max() ?? -1 }
 

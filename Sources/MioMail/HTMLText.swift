@@ -9,11 +9,11 @@ struct HTMLText {
     private struct Open { let name: String, style: Style; var count = 0, own = false, button = false }
 
     private let s: [UInt8], alts: Bool
-    private var i = 0, open: [Open] = [], total = 0, cut = false
+    private var i = 0, open: [Open] = [], total = 0, made = 0, cut = false
     private var runs: [Run] = [], first = Style(), space = false, mark: String?, apart = true
     /// 每进一个格子就另起一叠，出来时交给它所在的那一行
     private var pile: [[Block]] = [[]], rows: [[[Block]]] = []
-    /// 样式表里写着不显示的类；已经知道后面再也找不到结尾的标签，免得每次都从头找到尾
+    /// 样式表里写着不显示的类，写成 .a 或 span.a；已经知道后面再也找不到结尾的标签，免得每次都从头找到尾
     private var gone: Set<String> = [], endless: Set<String> = []
 
     private init(_ html: String, _ alts: Bool) { s = Array(html.utf8); self.alts = alts }
@@ -93,7 +93,7 @@ struct HTMLText {
         switch name {
         case "br": newline(); return
         case "hr": flush(); apart = true; return
-        case "img": if alts, let t = a["alt"], t.contains(where: \.isLetter), !t.contains(".") { flush(); write(MIME.entities(t)); flush() }; return
+        case "img": if alts, let t = a["alt"], t.contains(where: \.isLetter), !t.contains("."), a["width"] != "1", !hides(name, a, Css(a["style"])) { flush(); write(MIME.entities(t)); flush() }; return
         case "script", "style", "title":
             let e = find("</" + name, i) ?? s.count
             if name == "style" { learn(s[i..<e]) }
@@ -110,8 +110,7 @@ struct HTMLText {
 
         let css = Css(a["style"])
         var st = style
-        st.hidden = st.hidden || a["hidden"] != nil || css["display"] == "none" || css["visibility"] == "hidden" || css["mso-hide"] == "all" || css["opacity"] == "0" || css["max-height"].map { Css.zero($0) } == true
-            || !gone.isEmpty && a["class"]?.split(whereSeparator: \.isWhitespace).contains { gone.contains(String($0)) } == true
+        st.hidden = st.hidden || hides(name, a, css)
         if let h = Self.heads[name] { st.size = h; st.bold = true }
         switch name {
         case "b", "strong", "th": st.bold = true
@@ -135,13 +134,18 @@ struct HTMLText {
         // 不在表格里的格子，当普通的一段
         var o = Open(name: !inTable && (Self.cell.contains(name) || name == "tr") ? "div" : name, style: st, own: own, button: button)
         switch o.name {
-        case "ol": o.count = (a["start"].flatMap(Int.init) ?? 1) - 1
+        case "ol": o.count = (a["start"].flatMap(Int.init).map { min(max($0, 0), 9999) } ?? 1) - 1
         case "li": if let k = open.lastIndex(where: { $0.name == "ul" || $0.name == "ol" }) { open[k].count += 1; mark = css.bare ? nil : open[k].name == "ol" ? "\(open[k].count)." : "•" }
         case "table": rows.append([])
         case "td", "th": pile.append([]); apart = true
         default: break
         }
         open.append(o)
+    }
+
+    private func hides(_ name: String, _ a: [String: String], _ css: Css) -> Bool {
+        a["hidden"] != nil || css["display"] == "none" || css["visibility"] == "hidden" || css["mso-hide"] == "all" || css["opacity"] == "0" || css["max-height"].map { Css.zero($0) } == true
+            || !gone.isEmpty && a["class"]?.split(whereSeparator: \.isWhitespace).contains { gone.contains("." + $0) || gone.contains(name + "." + $0) } == true
     }
 
     /// 只看最外层的规则。写在 @media 里的是给手机的，不算
@@ -157,7 +161,7 @@ struct HTMLText {
                     if Css(String(decoding: body, as: UTF8.self))["display"] == "none" {
                         for one in String(decoding: head, as: UTF8.self).split(separator: ",") {
                             let p = one.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: ".", omittingEmptySubsequences: false)
-                            if p.count == 2, p[0].allSatisfy(\.isLetter), p[1].allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }) { gone.insert(String(p[1])) }
+                            if p.count == 2, p[0].allSatisfy(\.isLetter), p[1].allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }) { gone.insert(p[0].lowercased() + "." + p[1]) }
                         }
                     }
                     head = []; body = []
@@ -223,7 +227,8 @@ struct HTMLText {
         var out = ""
         func ready() -> Bool { !out.isEmpty || !runs.isEmpty }
         for u in text.unicodeScalars {
-            if st.pre, u == "\n" || u == " " || u == "\t" { if ready() { out.unicodeScalars.append(u) }; continue }
+            if total >= MailBody.most { cut = true; out = MailBody.whole(out); break }
+            if st.pre, u == "\n" || u == " " || u == "\t" { if ready() { out.unicodeScalars.append(u); total += 1 }; continue }
             if u.properties.isWhitespace || u.properties.generalCategory == .control { space = true; continue }
             // 广告邮件用一串看不见的字符占位。表情里连接几个图形的那几个字符要留着
             if u.properties.isDefaultIgnorableCodePoint || u == "\u{2800}" || u == "\u{FFFC}" || u == "\u{FFFD}" { if [0x200D, 0xFE0F, 0xFE0E].contains(u.value), !space, !out.isEmpty { out.unicodeScalars.append(u) }; continue }
@@ -231,11 +236,10 @@ struct HTMLText {
                 if !out.isEmpty { out += " " } else if let last = runs.last, !last.text.hasSuffix("\n") { if last.link == nil { runs[runs.count - 1].text += " " } else if st.link == nil { out = " " } else { runs.append(Run(" ")) } }
                 space = false
             }
-            out.unicodeScalars.append(u)
+            out.unicodeScalars.append(u); total += 1
         }
         guard !out.isEmpty else { return }
         if runs.isEmpty { first = st }
-        total += out.count; if total > MailBody.most { cut = true }
         if let last = runs.last, last.bold == st.bold, last.code == st.code, last.link == st.link { runs[runs.count - 1].text += out } else { runs.append(Run(out, bold: st.bold, code: st.code, link: st.link)) }
     }
 
@@ -254,12 +258,10 @@ struct HTMLText {
         let text = runs.map(\.text).joined()
         // 只有一条竖线、一排横杠的，是用来隔开的
         guard text.contains(where: { $0.isLetter || $0.isNumber || $0.isSymbol && !"=~+|<>^`".contains($0) }) else { return }
-        var b = Block(cells: [runs.flatMap(MailBody.link)], apart: apart, indent: first.lists, quoted: first.quoted, size: first.size)
+        var b = Block(cells: [MailBody.link(runs)], apart: apart, indent: first.lists, quoted: first.quoted, size: first.size)
         if first.pre, first.code { b.kind = .code } else if kind == .button { if text.count <= 40, !text.contains("\n") { b.kind = .button } } else if let mark { b.kind = .item(mark) }
         mark = nil
-        // 给手机和电脑各写一遍、靠样式藏掉一份的，只留一份
-        if let old = pile[pile.count - 1].last, old.cells == b.cells, old.kind == b.kind { return }
-        pile[pile.count - 1].append(b); apart = false
+        pile[pile.count - 1].append(b); apart = false; made += 1; if made >= MailBody.mostBlocks { cut = true }
     }
 }
 

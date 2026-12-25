@@ -34,7 +34,7 @@ enum Rehearsal {
         private func state() -> String {
             let f = DateFormatter(); f.locale = Money.plain; f.dateFormat = "MM-dd HH:mm:ss"
             let all: [String: Any] = ["现在": Now.date.timeIntervalSince1970, "卡片": cards.showing?.title ?? "", "内容": cards.showing?.lines ?? [], "待处理": model.due.count, "图标": ["", "蓝", "红"][status.shown?.dot ?? 0], "下次": alarm.next.map(f.string) ?? "", "面板": panel.isOpen, "许可": model.notes?.rawValue ?? "", "停在": model.panel.pages.map { if case .letter(let m) = $0 { "信 \(m.subject)" } else { "\($0)" } }, "去了": Web.last?.absoluteString ?? "", "草稿": model.panel.draft.map { "\($0.sub.name) \($0.sub.amount) \($0.sub.card)" } ?? "", "搜索": model.panel.query, "问": model.panel.ask?.title ?? "", "提示": model.panel.toast?.text ?? "", "在看": model.scanner.reading, "头一次": model.scanner.first, "认到": model.panel.found.map { "\($0.bill.name)\($0.added ? "，加了" : "")" }, "订阅": model.active.count,
-                "邮箱": "\(model.mail.state)", "未读": model.mail.unread.count, "系统弹了": FakeCenter.main?.shown.map(\.title) ?? [], "系统排着": FakeCenter.main?.waiting.map { f.string(from: $0.date) } ?? [], "信": model.mail.letters.map { [$0.from, $0.subject, $0.snippet, $0.unread ? "未读" : "已读"] }]
+                "邮箱": "\(model.mail.state)", "钥匙串": Secrets.fakes, "未读": model.mail.unread.count, "系统弹了": FakeCenter.main?.shown.map(\.title) ?? [], "系统排着": FakeCenter.main?.waiting.map { f.string(from: $0.date) } ?? [], "信": model.mail.letters.map { [$0.from, $0.subject, $0.snippet, $0.unread ? "未读" : "已读"] }]
             return String(decoding: (try? JSONSerialization.data(withJSONObject: all, options: .sortedKeys)) ?? Data(), as: UTF8.self)
         }
 

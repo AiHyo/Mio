@@ -1,4 +1,5 @@
 import Foundation
+import Security
 import Synchronization
 @preconcurrency import XPC
 
@@ -9,9 +10,20 @@ nonisolated enum Keeper {
 
     enum Said: Int64 { case done, none, locked, failed }
 
-    /// 叫不动它时返回空
+    /// 密码只交给自己人：标识对得上，并且和 Mio 是同一张证书签的
+    private static let rule: String? = {
+        var me: SecCode?, still: SecStaticCode?, own: SecRequirement?, text: CFString?
+        guard SecCodeCopySelf([], &me) == errSecSuccess, let me, SecCodeCopyStaticCode(me, [], &still) == errSecSuccess, let still,
+              SecCodeCopyDesignatedRequirement(still, [], &own) == errSecSuccess, let own, SecRequirementCopyString(own, [], &text) == errSecSuccess,
+              let text = text as String?, let leaf = text.range(of: "certificate leaf = H\"") else { return nil }
+        return "identifier \"io.github.aihyo.Mio.key\" and " + text[leaf.lowerBound...]
+    }()
+
+    /// 没有它，或者叫不动它时，返回空
     static func call(_ what: String, _ name: String, _ account: String, password: String = "") -> (said: Said, password: String?)? {
+        guard here, let rule else { return nil }
         let line = xpc_connection_create("io.github.aihyo.Mio.key", nil), m = xpc_dictionary_create(nil, nil, 0)
+        guard xpc_connection_set_peer_code_signing_requirement(line, rule) == 0 else { return nil }
         xpc_connection_set_event_handler(line) { _ in }; xpc_connection_resume(line)
         defer { xpc_connection_cancel(line) }
         for (key, value) in ["do": what, "name": name, "account": account, "password": password] { xpc_dictionary_set_string(m, key, value) }

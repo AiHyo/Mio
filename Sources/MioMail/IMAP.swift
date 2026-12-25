@@ -193,21 +193,29 @@ public struct TextPart: Hashable, Sendable {
 
 /// 一封信由哪几块组成，从 BODYSTRUCTURE 里看出来
 public struct Shape: Equatable, Sendable {
-    public var html: [TextPart] = [], plain: [TextPart] = [], files: [String] = []
+    /// 一段正文。网页和纯文本是同一段话的两种写法，看一种就够
+    public struct Piece: Equatable, Sendable { public var html: [TextPart] = [], plain: [TextPart] = [] }
+    /// 从前到后的几段，多半只有一段
+    public var pieces: [Piece] = [], files: [String] = []
 
-    public init(_ t: Token) { walk(t, "", 0) }
+    public init(_ t: Token) { walk(t, "", 0, same: false) }
 
-    private mutating func walk(_ t: Token, _ number: String, _ depth: Int) {
+    /// same 是正在一段话的几种写法里面
+    private mutating func walk(_ t: Token, _ number: String, _ depth: Int, same: Bool) {
         guard let items = t.items, let first = items.first, depth < 20 else { return }
         if first.items != nil {
-            for (i, child) in items.prefix(while: { $0.items != nil }).enumerated() { walk(child, number.isEmpty ? "\(i + 1)" : "\(number).\(i + 1)", depth + 1) }
+            let children = items.prefix { $0.items != nil }, choice = !same && items.dropFirst(children.count).first?.string?.uppercased() == "ALTERNATIVE"
+            if choice { pieces.append(Piece()) }
+            for (i, child) in children.enumerated() { walk(child, number.isEmpty ? "\(i + 1)" : "\(number).\(i + 1)", depth + 1, same: same || choice) }
+            if choice, pieces.last == Piece() { pieces.removeLast() }
             return
         }
         guard items.count >= 6, let type = first.string?.uppercased(), let kind = items[1].string?.uppercased() else { return }
         let how = items.dropFirst(7).lazy.compactMap(\.items).first { ["ATTACHMENT", "INLINE"].contains($0.first?.string?.uppercased()) }, attached = how?.first?.string?.uppercased() == "ATTACHMENT"
         if type == "TEXT", kind == "PLAIN" || kind == "HTML", !attached {
             let part = TextPart(number: number.isEmpty ? "1" : number, html: kind == "HTML", charset: Self.param("CHARSET", items[2]), encoding: items[5].string ?? "7bit", flowed: Self.param("FORMAT", items[2])?.lowercased() == "flowed")
-            if part.html { html.append(part) } else { plain.append(part) }
+            if !same { pieces.append(Piece()) }
+            if part.html { pieces[pieces.count - 1].html.append(part) } else { pieces[pieces.count - 1].plain.append(part) }
             return
         }
         // 正文里用的图、电子签名，不算附件
@@ -218,15 +226,21 @@ public struct Shape: Equatable, Sendable {
     /// 名字里有中文的，会写成 NAME*，或者切成几段 NAME*0、NAME*1
     private static func param(_ key: String, _ t: Token) -> String? {
         guard let p = t.items else { return nil }
-        var pieces: [(String, String)] = [], i = 0
+        var pieces: [(n: Int, coded: Bool, text: String)] = [], i = 0
         while i + 1 < p.count {
-            if let k = p[i].string?.uppercased(), let v = p[i + 1].string { if k == key { return MIME.header(v) }; if k.hasPrefix(key + "*") { pieces.append((k, v)) } }
+            if let k = p[i].string?.uppercased(), let v = p[i + 1].string {
+                if k == key { return MIME.header(v) }
+                if k.hasPrefix(key + "*") { let tail = k.dropFirst(key.count + 1); pieces.append((Int(tail.prefix(while: \.isNumber)) ?? 0, tail.isEmpty || tail.hasSuffix("*"), v)) }
+            }
             i += 2
         }
-        guard !pieces.isEmpty else { return nil }
-        let whole = pieces.map(\.1).joined(), cut = whole.split(separator: "'", maxSplits: 2, omittingEmptySubsequences: false)
-        guard cut.count == 3, pieces[0].0.hasSuffix("*") else { return whole }
-        return MIME.text(MIME.percent(Array(cut[2].utf8)), charset: String(cut[0]))
+        // 先后看编号，不看写的顺序。第一段开头写着用的是哪种编码
+        pieces.sort { $0.n < $1.n }
+        guard let first = pieces.first else { return nil }
+        let cut = first.text.split(separator: "'", maxSplits: 2, omittingEmptySubsequences: false)
+        guard first.coded, cut.count == 3 else { return pieces.map(\.text).joined() }
+        pieces[0].text = String(cut[2])
+        return MIME.text(pieces.flatMap { $0.coded ? MIME.percent(Array($0.text.utf8)) : Array($0.text.utf8) }, charset: String(cut[0]))
     }
 }
 

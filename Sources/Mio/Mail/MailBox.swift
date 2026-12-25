@@ -42,9 +42,8 @@ import Synchronization
         // 已经读进来的不再读一遍，免得刚标的已读又变回去
         if shelf.account != account, let data = try? Data(contentsOf: file), let s = try? JSONDecoder().decode(Mailman.Shelf.self, from: data), s.account == account { shelf = s; letters = s.letters }
         state = .connecting
-        // 钥匙串可能要等用户点头，放到后面去读，不卡住界面
         Task { [weak self] in
-            let found = await Task.detached { Secrets.read(account, ask: ask) }.value
+            let found = await Secrets.shared.read(account, ask: ask)
             guard let self, self.account == account, man == nil else { return }
             switch found {
             case .password(let p): _ = hire(account, p, trusted: true) { [weak self] in self?.settle($0) }
@@ -77,8 +76,9 @@ import Synchronization
         }
         limit.cancel()
         guard mine == term else { return problem ?? "" }
+        if problem == nil, await !Secrets.shared.save(password, for: address) { problem = T("密码没能存进钥匙串") }
+        guard mine == term else { return problem ?? "" }
         manual = nil
-        if problem == nil, !Secrets.save(password, for: address) { problem = T("密码没能存进钥匙串") }
         if let problem { dismiss(); if state != .off, old != nil { state = .broken }; onChange(); return problem }
         account = address; state = .live
         // 之后的状态变化直接反映到界面
@@ -87,15 +87,12 @@ import Synchronization
         return nil
     }
 
-    /// 返回假表示密码没能从钥匙串里删掉
-    func disconnect() -> Bool {
+    func disconnect() {
         dismiss()
-        let clean = account.map(Secrets.delete) ?? true
         account = nil; state = .off; letters = []; shelf = .init(); owed = []
         saveTimer?.invalidate(); saveTimer = nil
         try? FileManager.default.removeItem(at: file)
         onChange()
-        return clean
     }
 
     /// 第几任。已经换掉的那一任，晚到的消息不再理会。
@@ -185,15 +182,15 @@ import Synchronization
 
     func show(primaryOnly on: Bool) { primaryOnly = on; if let man { Task { await man.show(primaryOnly: on) } } }
 
+    /// 这封信现在的样子。编号和会话都对得上才算同一封：换过邮箱，或者 Gmail 重新编过号，同一个编号会是别的信
+    func now(_ letter: Letter) -> Letter? { letters.first { $0.id == letter.id && $0.thread == letter.thread } }
+
     /// 取正文。没连上，或者这封已经不在列表里，就是空
-    func read(_ letter: Letter) async -> MailBody? {
-        guard let man, letters.contains(where: { $0.id == letter.id && $0.thread == letter.thread }) else { return nil }
-        return await man.read(letter.id)
-    }
+    func read(_ letter: Letter) async -> MailBody? { if let man, now(letter) != nil { await man.read(letter.id) } else { nil } }
 
     /// 网页打开后 Gmail 自己会标成已读
     func openInGmail(_ letter: Letter) {
-        for i in letters.indices where letters[i].id == letter.id { letters[i].unread = false }
+        for i in letters.indices where letters[i].id == letter.id && letters[i].thread == letter.thread { letters[i].unread = false }
         if let account, let url = letter.url(account: account) { Web.open(url) }
         onChange()
     }

@@ -72,7 +72,7 @@ private func gb(_ s: String) -> [UInt8] { Array(s.data(using: String.Encoding(ra
     @Test func 一封信() throws {
         let f = try #require(try read(mail).first?.fetched), m = try #require(Letter(f, uid: 4392))
         #expect(m == Letter(id: 4392, thread: 1278455344230334865, from: "Bank", address: "a@b.com", subject: "你好", snippet: "", date: Date(timeIntervalSince1970: 1_784_281_465), unread: true))
-        #expect(Shape(f["BODYSTRUCTURE"]!).plain == [TextPart(number: "1", html: false, charset: "UTF-8", encoding: "BASE64")])
+        #expect(Shape(f["BODYSTRUCTURE"]!).pieces.first?.plain == [TextPart(number: "1", html: false, charset: "UTF-8", encoding: "BASE64")])
         #expect(m.url(account: "me+a@example.com")?.absoluteString == "https://mail.google.com/mail/?authuser=me%2Ba@example.com#all/11bdfc5cae0c8191")
     }
 
@@ -112,12 +112,16 @@ private func gb(_ s: String) -> [UInt8] { Array(s.data(using: String.Encoding(ra
         func file(_ type: String, _ kind: String, _ name: Token = .atom("NIL"), _ how: Token = .atom("NIL")) -> Token { .list([.bytes(b(type)), .bytes(b(kind)), name, .atom("NIL"), .atom("NIL"), .bytes(b("base64")), .atom("10"), .atom("NIL"), how]) }
         func all(_ parts: Token..., kind: String = "mixed") -> Token { .list(parts + [.bytes(b(kind))]) }
         let picture = file("image", "png", words("name", "logo.png"))
-        #expect(Shape(text("plain")).plain.map(\.number) == ["1"]); #expect(Shape(picture) == Shape(.atom("NIL")))
+        func numbers(_ s: Shape) -> String { s.pieces.map { $0.plain.map(\.number).joined(separator: ",") + "/" + $0.html.map(\.number).joined(separator: ",") }.joined(separator: " ") }
+        #expect(numbers(Shape(text("plain"))) == "1/"); #expect(Shape(picture) == Shape(.atom("NIL")))
         let usual = Shape(all(all(text("plain"), all(text("html"), picture, kind: "related"), kind: "alternative"), file("application", "pdf", words("name", "=?utf-8?B?5Y+R56WoLnBkZg==?=")), file("application", "pkcs7-signature", words("name", "smime.p7s"))))
-        #expect(usual.plain == [TextPart(number: "1.1", html: false, charset: "gbk", encoding: "base64")]); #expect(usual.html.map(\.number) == ["1.2.1"]); #expect(usual.files == ["发票.pdf"])
+        #expect(usual.pieces[0].plain == [TextPart(number: "1.1", html: false, charset: "gbk", encoding: "base64")]); #expect(numbers(usual) == "1.1/1.2.1"); #expect(usual.files == ["发票.pdf"])
         // 当附件发来的文字不是正文；名字切成几段、写成百分号的也要拼回来；当附件发的图算附件
         let odd = Shape(all(text("plain", [.atom("NIL"), .list([.bytes(b("attachment")), words("filename", "说明.txt")])]), text("html", [], [.bytes(b("format")), .bytes(b("Flowed"))]), file("application", "zip", .atom("NIL"), .list([.bytes(b("ATTACHMENT")), words("filename*0*", "utf-8''%E8%B4%A6", "filename*1*", "%E5%8D%95.zip")])), file("image", "jpeg", words("name", "照片.jpg"), .list([.bytes(b("attachment")), .atom("NIL")]))))
-        #expect(odd.plain.isEmpty); #expect(odd.html.map(\.flowed) == [true]); #expect(odd.files == ["说明.txt", "账单.zip", "照片.jpg"])
+        #expect(numbers(odd) == "/2" && odd.pieces[0].html[0].flowed); #expect(odd.files == ["说明.txt", "账单.zip", "照片.jpg"])
+        // 同一段话的两种写法只看一种；前后两段的都要看。几截名字的先后按编号，不按写的顺序
+        #expect(numbers(Shape(all(all(text("plain"), all(text("html"), file("application", "pdf"), text("html")), kind: "alternative"), text("plain")))) == "1.1/1.2.1,1.2.3 2/")
+        #expect(Shape(file("application", "pdf", words("name*1", " 2026.pdf", "name*0*", "utf-8''%E8%B4%A6%E5%8D%95"))).files == ["账单 2026.pdf"])
     }
 
     @Test(arguments: [("17-Jul-2026 02:44:25 -0700", 1_784_281_465.0), (" 1-Jan-2027 00:00:00 +0000", 1_798_761_600), ("01-Jan-2027 08:00:00 +0800", 1_798_761_600)]) func 时间(s: String, want: Double) { #expect(Letter.date(s)?.timeIntervalSince1970 == want) }

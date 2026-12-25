@@ -485,7 +485,7 @@ private struct MailPane: View {
         guard ready, !busy else { return }
         busy = true; problem = ""
         Task {
-            let error = await model.link(address.trimmingCharacters(in: .whitespaces), password.filter { !$0.isWhitespace })
+            let error = await model.link(address.trimmingCharacters(in: .whitespaces), password.filter { !$0.isWhitespace }, in: nav)
             busy = false
             if let error { problem = error } else { password = ""; nav.say(T("连上了，新邮件一到就提醒你")) }
         }

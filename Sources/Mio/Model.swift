@@ -61,6 +61,8 @@ enum Access: String { case allowed, denied, unasked }
     func keep(_ page: Page, draft: Draft? = nil, found: [Found] = []) { kept.append(([.add, page], draft, "", found, .distantFuture)) }
 
     private func dropLetters() { pages.removeAll { if case .letter = $0 { true } else { false } } }
+    /// 换了邮箱，原来那个邮箱的信不能再留着
+    func forgetLetters() { glance = nil; dropLetters() }
 
     func show(_ letter: Letter) {
         if case .letter(let m) = pages.last, m.id == letter.id, m.thread == letter.thread { return }
@@ -246,7 +248,7 @@ enum Access: String { case allowed, denied, unasked }
     /// 这一期的钱已经付了。和“知道了”不同：不再算进合计，直接看下一期
     func pay(_ id: UUID, due: Day? = nil, in nav: Nav?) {
         guard let s = sub(id), let charge = s.payable(on: today, due: due) else { return }
-        let back = undo([id]) { $0.paid = $1.paid; $0.snooze = $1.snooze }
+        let back = undo([id]) { $0.paid = $1.paid }
         Motion.run { change(id) { $0.pay(charge) } }
         smile(1.9)
         nav?.say(T("%@这期已付", Say.date(charge.day, from: today)), undo: back)
@@ -359,33 +361,38 @@ enum Access: String { case allowed, denied, unasked }
     // MARK: 邮件
 
     /// 连上了才记下地址。返回给用户看的问题，没问题就是空
-    func link(_ address: String, _ password: String) async -> String? {
+    func link(_ address: String, _ password: String, in nav: Nav) async -> String? {
+        let old = settings.mailAccount
         if let problem = await mail.connect(address, password: password, primaryOnly: settings.primaryOnly) { return problem }
         set { $0.mailAccount = address }; smile(1.9)
+        if let old, old != address { leave(old, in: nav) }
         return nil
     }
 
     func unlink(in nav: Nav) {
-        let clean = mail.disconnect()
-        set { $0.mailAccount = nil }
-        if !clean { nav.say(T("密码没删掉，请到“钥匙串访问”里删掉“Mio”")) }
+        let old = settings.mailAccount
+        mail.disconnect(); set { $0.mailAccount = nil }
+        if let old { leave(old, in: nav) }
+    }
+
+    /// 不再用这个邮箱了：它的信和密码都不留
+    private func leave(_ account: String, in nav: Nav) {
+        panel.forgetLetters(); window.forgetLetters()
+        Task { if await !Secrets.shared.delete(account) { nav.say(T("密码没删掉，请到“钥匙串访问”里删掉“Mio”")) } }
     }
 
     /// 正文到了，人看到了，才算读过
-    func read(_ letter: Letter) { if mail.unread.contains(where: { $0.id == letter.id && $0.thread == letter.thread }) { mark(letter, unread: false) } }
+    func read(_ letter: Letter) { if mail.now(letter)?.unread == true { mark(letter, unread: false) } }
 
     /// 现在不处理，留成未读，退回列表
     func setAside(_ letter: Letter, in nav: Nav) { mark(letter, unread: true); nav.pop() }
 
     /// 寄信的商家有哪几个订阅，只要这期能标“已付”的和已经标过的
     func subs(about letter: Letter) -> [Subscription] {
-        Array(active.filter { s in
-            if case .paid = s.status(on: today) {} else if s.payable(on: today) == nil { return false }
-            return letter.comes(from: s, brands)
-        }.prefix(3))
+        Array(active.filter { ($0.payable(on: today) ?? $0.settled(on: today)) != nil && letter.comes(from: $0, brands) }.prefix(3))
     }
 
-    func mark(_ letter: Letter, unread: Bool) { Motion.run { mail.mark([letter.id], unread: unread) }; onChange() }
+    func mark(_ letter: Letter, unread: Bool) { if mail.now(letter) != nil { Motion.run { mail.mark([letter.id], unread: unread) }; onChange() } }
 
     func readAll(in nav: Nav) {
         let ids = mail.unread.map(\.id)

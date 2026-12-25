@@ -30,8 +30,8 @@ class Gmail:
         self.refuse, self.validity, self.slow = None, 7, 0
         # 每次都顺口说一句没有编号的“有变化”，写成 EXISTS 就是每次都说又多了一封；取正文时插一句“这封在手机上读过了”；同时最多有过几条连接
         self.chatty, self.sneak, self.most, self.extra = False, False, 0, 0
-        # 含有这几个字的命令，想一秒再回答
-        self.lazy = None
+        # 含有这几个字的命令，想几秒再回答
+        self.lazy, self.think = None, 1
         self.lock = threading.RLock(); self.sock = socket.create_server(('127.0.0.1', 0)); self.port = self.sock.getsockname()[1]
         threading.Thread(target=self._listen, daemon=True).start()
 
@@ -107,7 +107,7 @@ class Gmail:
                         if self.chatty: self.extra += 1; self._send(c, f'* {len(self.letters) + self.extra} EXISTS' if self.chatty == 'EXISTS' else '* 1 FETCH (FLAGS (\\Seen))')
                         answer = self._answer(tag, cmd)
                 if answer:
-                    if self.lazy and self.lazy in cmd: time.sleep(1)
+                    if self.lazy and self.lazy in cmd: time.sleep(self.think)
                     self._send(c, answer)
         except OSError: pass
         finally: self.idle.discard(c); self.live.discard(c); c.close()

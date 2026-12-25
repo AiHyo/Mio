@@ -166,7 +166,7 @@ public actor Mailman {
             guard !Task.isCancelled else { return }
             // 连上没多久就断的，越等越久，免得反复登录惹恼 Google
             if let since, .now - since > .seconds(60) { tries = 0 }
-            report(.offline); stale = true; tries += 1
+            report(.offline); dismissReaders(); stale = true; tries += 1
             await pause(.seconds(min(300, 1 << min(tries, 9))))
         }
     }
@@ -314,21 +314,26 @@ public actor Mailman {
                 jobs.removeFirst()
             case .read(let id, let reader):
                 jobs.removeFirst()
-                do { hand(try await body(id), to: reader) } catch MailError.failed { hand(nil, to: reader) } catch { hand(nil, to: reader); throw error }
+                do { hand(try await body(id), to: reader) } catch MailError.failed { hand(nil, to: reader) }
+                // 取这封的时候来了新邮件，先去看它，剩下的再接着取
+                if arrived { return }
             }
         }
     }
 
     /// 已经归档或删掉的，取回来是空的
     private func body(_ id: UInt32) async throws -> MailBody? {
-        func ask(_ what: String, _ key: String) async throws -> [String: Token]? { try await command("UID FETCH \(id) (UID \(what))", limit: .seconds(25)).lazy.compactMap(\.fetched).first { f in Self.uid(f) == id && f.keys.contains { $0.hasPrefix(key) } } }
+        // 先问组成、再取正文，两趟加起来最多等这么久：这期间收不到新邮件
+        let until = ContinuousClock.now + .seconds(25)
+        func ask(_ what: String, _ key: String) async throws -> [String: Token]? { try await command("UID FETCH \(id) (UID \(what))", limit: max(.seconds(1), until - .now)).lazy.compactMap(\.fetched).first { f in Self.uid(f) == id && f.keys.contains { $0.hasPrefix(key) } } }
         if shapes[id] == nil { shapes[id] = try await ask("BODYSTRUCTURE", "BODYSTRUCTURE")?["BODYSTRUCTURE"].map(Shape.init) }
-        guard var shape = shapes[id] else { return nil }
-        shape.html = Array(shape.html.prefix(3)); shape.plain = Array(shape.plain.prefix(3))
-        let parts = shape.html + shape.plain
+        guard let shape = shapes[id] else { return nil }
+        let all = shape.pieces.flatMap { $0.html + $0.plain }, parts = all.prefix(6)
         guard !parts.isEmpty else { return MailBody(files: shape.files) }
         guard let f = try await ask(parts.map { "BODY.PEEK[\($0.number)]<0.\(MailBody.room($0))>" }.joined(separator: " "), "BODY[") else { return nil }
-        return MailBody(shape) { p in f.first { $0.key.hasPrefix("BODY[\(p.number)]") }?.value.data }
+        var got = MailBody(shape) { p in f.first { $0.key.hasPrefix("BODY[\(p.number)]") }?.value.data }
+        if parts.count < all.count { got.cut = true }
+        return got
     }
 
     /// 刚在 Mio 里标过、还没告诉服务器的，以 Mio 为准
@@ -406,7 +411,7 @@ public actor Mailman {
             guard let shape = f["BODYSTRUCTURE"].map(Shape.init) else { continue }
             shapes[id] = shape
             // 摘要用纯文本那份就够，小得多
-            if brief.contains(id), let p = shape.plain.first ?? shape.html.first { parts[p, default: []].append(id) }
+            if brief.contains(id), let one = shape.pieces.first, let p = one.plain.first ?? one.html.first { parts[p, default: []].append(id) }
         }
         // 正文位置和编码相同的一起取，少跑几趟。取不到就不显示摘要
         for (part, group) in parts {

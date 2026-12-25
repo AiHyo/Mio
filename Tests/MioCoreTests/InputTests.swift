@@ -87,8 +87,8 @@ let brands = Brands(contentsOf: URL(filePath: #filePath).deletingLastPathCompone
     }
 
     @Test func 发件人的图标() {
-        for (name, address, key) in [("DMIT, Inc.", "billing@dmit.io", "dmit"), ("PayPal", "service@paypal.com.hk", "paypal"), ("someone", "notifications@github.com", "github"), ("Google One", "noreply@google.com", "googleone"), ("安全提醒", "no-reply@accounts.google.com", "google"), ("iCloud", "noreply@icloud.com", "icloud"),
-                                     ("PayPal", "service@paypa1.example.net", nil), ("PayPal", "a@paypal.example.net", nil), ("Anna", "anna@icloud.com", nil), ("GitHub", "", nil)] as [(String, String, String?)] { #expect(brands.sender(name, address)?.key == key, "\(name) \(address)") }
+        for (name, address, key) in [("DMIT, Inc.", "billing@dmit.io", "dmit"), ("PayPal", "service@intl.paypal.com", "paypal"), ("OpenAI", "noreply@tm.openai.com", "openai"), ("Anthropic", "team@mail.anthropic.com", "claude"), ("Amazon.co.jp", "auto-confirm@amazon.co.jp", "amazon"), ("someone", "notifications@github.com", "github"), ("Google One", "noreply@google.com", "googleone"), ("安全提醒", "no-reply@accounts.google.com", "google"), ("iCloud", "no_reply@email.apple.com", "icloud"), ("支付宝", "service@mail.alipay.com", "alipay"),
+                                     ("PayPal", "service@paypa1.example.net", nil), ("PayPal", "a@paypal.example.net", nil), ("PayPal", "billing@pay-pal.example", nil), ("PayPal", "a@paypal.xyz", nil), ("Anna", "anna@icloud.com", nil), ("QQ音乐", "12345@qq.com", nil), ("Proton", "someone@proton.me", nil), ("Proton", "no-reply@notify.proton.me", "proton"), ("GitHub", "", nil)] as [(String, String, String?)] { #expect(brands.sender(name, address)?.key == key, "\(name) \(address)") }
     }
 
     @Test func 服务名不会误认() {

@@ -10,16 +10,25 @@ struct LetterPage: View {
     var onHeight: (CGFloat) -> Void = { _ in }
     @State private var mail: MailBody?
     @State private var failed = false
+    /// 点过几次“再试一次”
+    @State private var round = 0
     /// 说的是付款的事
     @State private var pays = false
+    /// 这一页、下面那条订阅，各有多高
     @State private var tall: CGFloat = 0
     @State private var strip: CGFloat = 0
 
+    private var live: Bool { model.mail.state == .live }
+    private var ready: Bool { mail != nil || failed || !live }
+    private var about: [Subscription] { ready && pays ? model.subs(about: letter) : [] }
+
+    /// 还在取的时候高度先不动，取到了一次长到位
+    private func tell() { if ready, tall > 0 { onHeight(tall + (about.isEmpty ? 0 : strip)) } }
+
     var body: some View {
-        let live = model.mail.state == .live, ready = mail != nil || failed || !live, about = ready && pays ? model.subs(about: letter) : []
+        let about = about
         VStack(spacing: 0) {
-            // 还在取的时候高度先不动，取到了一次长到位
-            Page(onHeight: { if ready { tall = $0; onHeight($0 + strip) } }) {
+            Page(onHeight: { tall = $0; tell() }) {
                 PageHead(title: "", back: nav.pop) {
                     menu
                     Button { model.mail.openInGmail(letter) } label: { HStack(spacing: 5) { Text(T("在 Gmail 里打开")); GlyphView(glyph: .out, size: 13) } }.buttonStyle(Pill())
@@ -34,19 +43,22 @@ struct LetterPage: View {
             }
             if !about.isEmpty {
                 VStack(spacing: 6) { ForEach(about) { PaidRow(sub: $0) } }
-                    .padding(.init(top: 0, leading: 12, bottom: 12, trailing: 12)).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { strip = $0; if tall > 0 { onHeight(tall + $0) } }
+                    .padding(.init(top: 0, leading: 12, bottom: 12, trailing: 12)).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { strip = $0; tell() }
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
         .foregroundStyle(Ink.text).environment(\.openURL, OpenURLAction { Web.open($0); return .handled })
         .onAppear { pays = letter.isAboutPaying(nil); if !live { model.mail.check(force: true) } }
-        .task(id: model.mail.state) { await load() }
+        .onChange(of: ready) { DispatchQueue.main.async(execute: tell) }  // 正文和占位的灰条正好一样高时，上面不会再报
+        .task(id: [live ? 1 : 0, round]) { await load() }
     }
 
+    /// 离开这一页就不取了；断线的连上再取
     private func load() async {
-        guard mail == nil, model.mail.state == .live else { return }
+        guard mail == nil, live else { return }
+        if failed { Motion.run { failed = false } }
         let got = await model.mail.read(letter)
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, got != nil || live else { return }
         Motion.run { mail = got; failed = got == nil; if got != nil { pays = letter.isAboutPaying(got) } }
         // 整封都是图片的，还没看到内容，不算读过
         if got?.blocks.isEmpty == false { model.read(letter) }
@@ -80,7 +92,7 @@ struct LetterPage: View {
             if !letter.snippet.isEmpty { Text(letter.snippet).body13().fixedSize(horizontal: false, vertical: true) }
             switch model.mail.state {
             case .locked: Unlock()
-            case .live: Text(T("没取到正文，可能已经归档或删掉了")).note12(); Button(T("再试一次")) { Motion.run { failed = false }; Task { await load() } }.buttonStyle(Pill())
+            case .live: Text(T("没取到正文，可能已经归档或删掉了")).note12(); Button(T("再试一次")) { round += 1 }.buttonStyle(Pill())
             case .off, .broken: Text(T("邮箱停着，重新连接后才能看正文")).note12()
             case .connecting, .offline: Text(T("没连上 Gmail，连上后自动显示正文")).note12()
             }
@@ -211,12 +223,12 @@ private struct PaidRow: View {
     @State private var stamped = false
 
     var body: some View {
-        let due = sub.payable(on: model.today)
+        let due = sub.payable(on: model.today), done = due == nil ? sub.settled(on: model.today) : nil
         HStack(spacing: 11) {
             BrandIcon(model.brand(sub), name: sub.name, size: 30)
             VStack(alignment: .leading, spacing: 1) {
                 Text(sub.name).body13(.semibold)
-                HStack(spacing: 4) { if due == nil { GlyphView(glyph: .check, size: 11, weight: 2.4).foregroundStyle(Ink.ok) }; Text(Say.line(sub, today: model.today)).note12().monospacedDigit().minimumScaleFactor(0.85) }
+                HStack(spacing: 4) { if done != nil { GlyphView(glyph: .check, size: 11, weight: 2.4).foregroundStyle(Ink.ok) }; Text(done.map { Say.paid($0, then: sub.coming(from: model.today), today: model.today) } ?? Say.line(sub, today: model.today)).note12().monospacedDigit().minimumScaleFactor(0.85) }
             }
             .lineLimit(1)
             Spacer(minLength: 0)

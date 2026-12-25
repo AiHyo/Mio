@@ -191,9 +191,10 @@ struct PaidStrip: View {
     let sub: Subscription
 
     var body: some View {
-        if case .paid(let c, _) = sub.status(on: model.today) {
+        if let c = sub.settled(on: model.today) {
             strip { GlyphView(glyph: .check, size: 14, weight: 2.2).foregroundStyle(Ink.ok); Text(T("%@这期已付", Say.date(c.day, from: model.today))) } act: { Button(T("撤销")) { model.unpay(sub.id) }.buttonStyle(Pill()) }
-        } else if let c = sub.payable(on: model.today) {
+        }
+        if let c = sub.payable(on: model.today) {
             strip { Text(T("%@这期付过了？", Say.date(c.day, from: model.today))) } act: { Button { model.pay(sub.id, due: c.day, in: nil) } label: { HStack(spacing: 5) { GlyphView(glyph: .check, size: 13, weight: 2); Text(T("已付")) } }.buttonStyle(Pill()) }
         }
     }

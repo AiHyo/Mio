@@ -138,7 +138,8 @@ final class SystemNotes: NSObject, UNUserNotificationCenterDelegate {
             }
         case "read": model.mail.mark(letters.map(\.id), unread: false); model.onChange()
         case UNNotificationDismissActionIdentifier: break
-        default: onOpen(mail, letters.count == 1 ? letters[0] : nil)
+        // 说的就是一封信，才直接看它；好几封的，剩下一封也还是看列表
+        default: onOpen(mail, keys.count == 1 ? letters.first : nil)
         }
     }
 }

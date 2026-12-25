@@ -138,7 +138,9 @@ def 提醒弹出来了才想起来付过():
     m = Mio([sub('DMIT', '2026-12-29')], now='2026-12-28T14:00:00', settings={'noteStyle': 'system'}, notes=True); m.until('系统弹了', lambda s: s['系统弹了'] == ['DMIT 明天扣款']); m.do('click paid', 0.3); same(m.state()['待处理'], 0); same(m.saved()['subscriptions'][0]['paid'], '2026-12-29')
     # 过了扣款日才去点旧通知上的“已付”，说的还是那一期
     m.do('close'); m.quit()
-    m = Mio([sub('DMIT', '2026-12-29', **told('2026-12-29', '2026-12-28')), sub('试用', '2026-12-30', trial=True)], now='2026-12-31T14:00:00'); m.do('open', 0.8); assert '12月29日，已过预计扣款日' in m.text(); m.do('edit DMIT', 0.8); m.press('已付'); m.press('返回'); assert '1月29日，每月' in m.text(); m.quit()
+    m = Mio([sub('DMIT', '2026-12-29', **told('2026-12-29', '2026-12-28')), sub('试用', '2026-12-30', trial=True)], now='2026-12-31T14:00:00'); m.do('open', 0.8); assert '12月29日，已过预计扣款日' in m.text(); m.do('edit DMIT', 0.8); m.press('已付'); m.press('返回'); assert '1月29日，每月' in m.text()
+    # 补付的是过去那一期，标错了也撤得回来
+    m.do('edit DMIT', 0.8); assert '12月29日这期已付' in m.text(); m.press('撤销'); assert '12月29日这期付过了？' in m.text(); same('paid' in one(m, 'DMIT'), False); m.quit()
 
 @scene
 def 离扣款还远_不给标已付():
@@ -763,6 +765,26 @@ def 断线时点开_连上自动显示_归档了的说清楚():
     g.letters.append(b); m.press('再试一次'); m.until('取到了', lambda s: s['未读'] == 0); m.quit()
 
 @scene
+def 重试时走开_不算读过():
+    g = Gmail(); a = g.put(subject='甲'); m = linked(g); m.do('open mail', 0.8); g.letters.remove(a); m.press('甲'); m.do(0.5); assert '可能已经归档或删掉了' in m.text()
+    g.letters.append(a); g.lazy, g.think = 'BODY.PEEK[1]', 2.5; m.press('再试一次', '返回'); m.do(2.4); same((m.state()['停在'], a.seen, m.state()['未读']), ([], False, 1)); m.quit()
+
+@scene
+def 取信时来了新邮件_先去看它():
+    g = Gmail(); a, b = g.put(subject='甲'), g.put(subject='乙'); m = linked(g); g.settle(); m.do('open mail', 0.8); start = len(g.log); g.lazy, g.think, g.chatty = 'BODY.PEEK[1]', 2, 'EXISTS'; m.press('甲', '返回', '乙'); m.until('乙看到了', lambda s: s['未读'] == 1, 9); g.chatty = False
+    did = g.log[start:]; one, two = [next(i for i, l in enumerate(did) if f'FETCH {x.uid} ' in l and 'BODY.PEEK[1]' in l) for x in (a, b)]; assert any('SEARCH' in l for l in did[one:two]), did[one:two]; m.quit()
+
+@scene
+def 换了邮箱_旧的信不留着():
+    g = Gmail(); g.put(subject='旧邮箱的信'); m = linked(g); m.do('open mail', 0.8); m.press('旧邮箱的信'); m.do(0.4, 'close', 0.5, 'window mail', 0.9); m.press('断开', '断开'); m.do(0.5, 'shut', 0.4, 'open', 0.7); same(m.state()['停在'], []); assert '旧邮箱的信' not in m.text(); m.quit()
+
+@scene
+def 换一个邮箱来连_旧的密码也不留():
+    g = Gmail(); g.put(subject='旧邮箱的信'); m = Mio(now=NOW, gmail=g); m.do('window mail', 0.9); m.fill('Gmail 地址', ME); m.fill('应用专用密码', g.password); m.press('连接'); m.until('连上', lambda s: s['邮箱'] == 'live'); same(m.state()['钥匙串'], [ME]); m.do('shut', 0.4, 'open mail', 0.8); m.press('旧邮箱的信'); m.do(0.4, 'close', 0.4)
+    g.password = 'changedchangedch'; g.drop(); m.until('失效', lambda s: s['邮箱'] == 'broken', 8); m.do('window mail', 0.9); m.fill('Gmail 地址', 'other@example.com'); m.fill('应用专用密码', g.password); m.press('连接'); m.until('连上新的', lambda s: s['邮箱'] == 'live')
+    m.do(0.3); same((m.state()['钥匙串'], m.saved()['settings']['mailAccount']), (['other@example.com'], 'other@example.com')); m.do('shut', 0.4, 'open', 0.7); same(m.state()['停在'], []); m.quit()
+
+@scene
 def 取正文取到一半断线_连上接着取():
     g = Gmail(); a = g.put(subject='甲', text='甲的正文在这里'); m = linked(g); g.settle(); m.do('open', 0.7, 'tab mail', 0.5); g.lazy = 'BODY.PEEK[1]'; m.press('甲'); g.drop(); m.until('断线', lambda s: s['邮箱'] == 'offline'); g.lazy = None
     m.until('连上再取', lambda s: s['未读'] == 0, 9); m.do(0.5); assert '连上后自动' not in m.text(); g.put(subject='乙'); m.until('还照常收信', lambda s: s['未读'] == 1); m.quit()
@@ -773,6 +795,7 @@ def 看着信就能标已付():
     m = linked(g, subs=[sub('DMIT as3-pro-tiny', '2026-12-29', amount='10.90'), sub('Notion', '2027-02-20')]); m.do('open', 0.7, 'tab mail', 0.5); m.press('周报'); m.do(0.5); assert '已付' not in m.text(), '没说付款的事'; m.press('返回', '发票'); m.do(0.5); assert '已付' not in m.text(), '还早着的不问'; m.press('返回')
     m.press('自动续费失败'); m.do(0.5); assert 'DMIT as3-pro-tiny' in m.text(); m.press('已付'); m.do(0.5); t = m.text(); assert '12月29日已付，下次 1月29日' in t, t; same(one(m, 'DMIT as3-pro-tiny')['paid'], '2026-12-29')
     m.press('撤销'); m.do(0.3); same('paid' in one(m, 'DMIT as3-pro-tiny'), False); same(m.state()['停在'], ['信 自动续费失败']); m.quit()
+    g = Gmail(); g.put('DMIT, Inc. <billing@dmit.io>', '自动续费失败', '扣款失败，请手动付款'); m = linked(g, subs=[sub('DMIT', '2026-12-23')]); m.do('open mail', 0.8); m.press('自动续费失败'); m.do(0.5); m.press('已付'); m.do(0.5); t = m.text(); assert '12月23日已付，下次 1月23日' in t, t; m.press('撤销'); m.do(0.3); assert '12月23日，已过预计扣款日' in m.text(), m.text(); m.quit()
 
 @scene
 def 看信时收起_两分钟内再打开还停在这封():
@@ -783,7 +806,8 @@ def 看信时收起_两分钟内再打开还停在这封():
 @scene
 def 系统通知里点一封信_直接看它():
     g = Gmail(); m = linked(g, notes=True, **SYS); g.put('Chase <bank@example.com>', '账单'); m.until('系统弹了', lambda s: s['系统弹了'] == ['Chase']); m.do('click open'); s = m.until('面板里看', lambda s: s['面板'] and s['未读'] == 0); same((s['停在'], s['去了']), (['信 账单'], ''))
-    m.do('close', 0.6); [g.put(f'店{i} <{i}@example.com>', f'第{i}封', quiet=i < 1) for i in range(2)]; m.until('合并成一条', lambda s: s['系统弹了'] == ['来了 2 封新邮件']); m.do('click open', 0.7); s = m.state(); same((s['停在'], s['面板']), ([], True), '好几封就看列表'); assert '第0封' in m.text(); m.quit()
+    m.do('close', 0.6); [g.put(f'店{i} <{i}@example.com>', f'第{i}封', quiet=i < 1) for i in range(2)]; m.until('合并成一条', lambda s: s['系统弹了'] == ['来了 2 封新邮件']); m.do('click open', 0.7); s = m.state(); same((s['停在'], s['面板']), ([], True), '好几封就看列表'); assert '第0封' in m.text()
+    m.do('close', 0.6); two = [g.put(f'馆{i} <{i}@example.com>', f'馆{i}', quiet=i < 1) for i in range(2)]; m.until('又合并成一条', lambda s: s['系统弹了'] == ['来了 2 封新邮件']); g.archive(two[0]); m.until('归档了一封', lambda s: '馆0' not in str(s['信'])); m.do('click open', 0.7); same(m.state()['停在'], [], '剩一封也看列表'); same(two[1].seen, False); m.quit()
 
 @scene
 def 哪些邮件不弹():

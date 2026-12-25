@@ -29,11 +29,13 @@ if [[ $mode == release && -f $id/identity ]]; then
   sign=(--sign $(<$id/identity) --keychain $chain --options runtime --timestamp=none)
   # 替 Mio 读密码的小程序只编一次、签一次，以后原样抄进来：它的指纹不变，macOS 就不会再问。源码变了才重做
   key=$id/Mio.xpc; sum=$(cat Sources/MioKey/main.swift Resources/MioKey.plist | shasum -a 256 | cut -c1-64)
-  if [[ ! -d $key || $(<$id/Mio.xpc.sum) != $sum ]]; then
-    [[ -d $key ]] && { print "读密码的小程序改过了，更新后 macOS 会再问一次密码"; mv $key "$key.$(date +%s)" }
+  # 存着的那份得是这张证书签的，否则 Mio 和它互相不认
+  ours() { codesign --verify --strict -R="identifier \"io.github.aihyo.Mio.key\" and certificate leaf = H\"$(<$id/identity)\"" $1 2>/dev/null }
+  if [[ ! -d $key || $(<$id/Mio.xpc.sum) != $sum ]] || ! ours $key; then
+    [[ -d $key ]] && { print "读密码的小程序换了，更新后 macOS 会再问一次密码"; mv $key "$key.$(date +%s)" }
     swift build $flags --product MioKey >/dev/null 2>&1; new=$id/.Mio.xpc; rm -rf $new; mkdir -p $new/Contents/MacOS
     cp $bin/MioKey $new/Contents/MacOS/; cp Resources/MioKey.plist $new/Contents/Info.plist; strip -rSTx $new/Contents/MacOS/MioKey 2>/dev/null
-    codesign --force $sign $new 2>/dev/null; codesign --verify --strict $new; mv $new $key; print $sum > $id/Mio.xpc.sum
+    codesign --force $sign $new 2>/dev/null; ours $new; mv $new $key; print $sum > $id/Mio.xpc.sum
   fi
   mkdir -p $out/Contents/XPCServices; cp -R $key $out/Contents/XPCServices/
 fi

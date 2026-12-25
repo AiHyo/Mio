@@ -41,12 +41,20 @@ private func show(_ r: MailBody) -> String {
     }
 
     @Test func 藏起来的字和占位符() {
-        #expect(show(.html("<title>标题</title><div style=\"display:none;max-height:0\">预览 &zwnj;&nbsp;&#847;</div><!--[if mso]><p>给 Outlook 的</p><![endif]--><![if !mso]><p>你好&#8203;，👨‍👩‍👧 ❤️</p><![endif]><p style='font-size:0'>零号字</p><p hidden>藏</p><p>你好&#8203;，👨‍👩‍👧 ❤️</p><script>alert(1)</script>")) == "你好，👨‍👩‍👧 ❤️")
+        #expect(show(.html("<title>标题</title><div style=\"display:none;max-height:0\">预览 &zwnj;&nbsp;&#847;</div><!--[if mso]><p>给 Outlook 的</p><![endif]--><![if !mso]><p>你好&#8203;，👨‍👩‍👧 ❤️</p><![endif]><p style='font-size:0'>零号字</p><p hidden>藏</p><script>alert(1)</script>")) == "你好，👨‍👩‍👧 ❤️")
+    }
+
+    @Test func 该藏的藏_不该藏的不藏() {
+        #expect(show(.html("<style>span.a{display:none} .b,p.c{display:none}</style><div class=a>付款金额</div><span class='x a'>藏</span><p class=b>藏</p><p class=c>藏</p><div class=c>$10.90</div>")) == "付款金额\n\n$10.90")
+        #expect(MailBody.html("<img hidden alt='付款成功'><img style='display:none' alt='付款成功'><img width=1 height=1 alt='统计'>").blocks.isEmpty)
+        // 内容一样的两笔是两笔，验证码里挨着的两个 4 也是两个
+        #expect(show(.html("<ul><li>费用 $10</li><li>费用 $10</li></ul>")) == "• 费用 $10\n• 费用 $10"); #expect(show(.html("<div>4</div><div>4</div><div>1</div>")) == "4\n4\n1")
     }
 
     @Test func 列表和引用() {
         #expect(show(.html("<ul><li><b>甲</b>：一</li><li>乙<ul><li>乙一</li></ul></li></ul><ol start=3><li>丙</li><li><p>丁</p><p>接着说</p></li></ol>")) == "• **甲**：一\n• 乙\n  • 乙一\n\n3. 丙\n\n4. 丁\n\n接着说")
         #expect(show(.html("<div>好的，<b>周二下午三点</b>见。<div><br></div><div>安娜</div></div><blockquote class=gmail_quote><div>下周见吗？</div><div>高街 12 号</div></blockquote>")) == "好的，**周二下午三点**见。\n\n安娜\n\n> 下周见吗？\n> 高街 12 号")
+        #expect(show(.html("<ol start=-9223372036854775808><li>甲</ol><ol start=9223372036854775807><li>乙<li>丙</ol>")) == "0. 甲\n\n9999. 乙\n10000. 丙")
         #expect(show(.html("<p>跑一下 <code>make test</code></p><pre>a  b\n  c</pre>")) == "跑一下 make test\n\n` a  b⏎  c")
     }
 
@@ -54,6 +62,11 @@ private func show(_ r: MailBody) -> String {
         #expect(show(.html("<p>登录 <a href=\"http://paypa1.example.net/x\">https://www.paypal.com/signin</a>，或者 <a href=\"javascript:alert(1)\">点这里</a>，<a href='mailto:a@b.com'>写信</a>。</p>")) == "登录 [paypal.com/signin (paypa1.example.net)]，或者 点这里，写信。")
         #expect(show(.plain("https://github.com/example/mio/issues/42#issuecomment-3141592653")) == "[github.com/example/mio/issues/42…]")
         #expect(show(.html("<a href='https://click.news.dmit.io/1'>dmit.io</a> <a href=\" https://例子.com/账单 \">账单</a>")) == "[dmit.io] [账单]")
+        // 分成几截写的、夹在一句话里的也认得出来
+        #expect(show(.html("<a href='https://example.net/x'><b>paypal</b>.com</a>")) == "**[paypal]**[.com (example.net)]"); #expect(show(.html("<a href='https://example.net/x'>去 PayPal.com 登录</a>")) == "[去 PayPal.com 登录 (example.net)]")
+        // 谁都能开一个的网站，前半截不同就是两家；同一家公司的不啰嗦，文件名不是网址
+        #expect(show(.html("<a href='https://bob.github.io'>alice.github.io</a> <a href='https://accounts.google.com/x'>myaccount.google.com</a> <a href='https://github.com/a'>README.md</a>")) == "[alice.github.io (bob.github.io)] [myaccount.google.com] [README.md]")
+        #expect(MailBody.plain("https://example.com/a_____b").blocks[0].cells[0][0].link?.path() == "/a_____b"); #expect(show(.plain("-----原始邮件-----\na_____b")) == "原始邮件⏎a_____b")
         #expect(show(.plain("看 https://docs.example.com/a/very/long/path/that/goes/on/and/on?t=0123456789。或 www.example.com/x)，(见 https://e.com/a_(b))")) == "看 [docs.example.com/…]。或 [example.com/x])，(见 [e.com/a_(b)])")
     }
 
@@ -71,9 +84,11 @@ private func show(_ r: MailBody) -> String {
     @Test func 先用网页那份_没字才用纯文本() {
         func part(_ n: String, _ html: Bool) -> TextPart { TextPart(number: n, html: html, charset: "gbk", encoding: "base64") }
         func pack(_ s: String) -> [UInt8] { Array(Data(s.data(using: String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue))))!).base64EncodedString().utf8) }
-        var shape = Shape(.atom("NIL")); shape.html = [part("2", true)]; shape.plain = [part("1", false)]; shape.files = ["发票.pdf"]
+        var shape = Shape(.atom("NIL")); shape.pieces = [.init(html: [part("2", true)], plain: [part("1", false)])]; shape.files = ["发票.pdf"]
         let plain = pack("纯文本里写得很全，一共有四十来个字，这样才看得出来到底用的是哪一份，再凑几个字就够了。")
         #expect(show(MailBody(shape) { $0.html ? pack("<p>网页那份也写得很全，一共有四十来个字，这样才看得出来到底用的是哪一份，再凑几个字就够了。</p>") : plain }).hasPrefix("网页")); let r = MailBody(shape) { $0.html ? pack("<img src=a>") : plain }; #expect(show(r).hasPrefix("纯文本")); #expect(r.files == ["发票.pdf"])
+        // 不是两种写法，而是前后两段的，两段都要
+        shape.pieces = [.init(html: [part("1", true)]), .init(plain: [part("2", false)])]; #expect(show(MailBody(shape) { $0.html ? pack("<p>账单在上面</p>") : pack("付款说明在下面") }) == "账单在上面\n\n付款说明在下面")
         #expect(MailBody(shape) { _ in nil } == MailBody(files: ["发票.pdf"])); #expect(MailBody(shape) { $0.html ? Array(repeating: 65, count: MailBody.room($0)) : nil }.cut)
     }
 
@@ -83,7 +98,7 @@ private func show(_ r: MailBody) -> String {
         for (name, who, address, want) in [("DMIT as3-pro-tiny", "DMIT, Inc.", "billing@dmit.io", true), ("Claude Pro", "Anthropic, PBC", "invoice@stripe.com", true), ("健身房", "超级健身房", "a@b.com", true), ("Linode", "Billing", "no-reply@akamai.com", true), ("蓝天云主机", "蓝天云主机", "a@b.com", true), ("Skyline VPS", "Support", "help@skyline.example", true),
                                            ("DMIT", "Chase", "a@chase.com", false), ("Apple Music", "Apple", "a@apple.com", false), ("VPS 香港", "vps", "a@vps.com", false), ("A", "a", "a@a.com", false)] { #expect(from(who, address).comes(from: sub(name), brands) == want, "\(name) ← \(who)") }
         #expect(from("", "", "Automatic renewal failed: Invoice #1").isAboutPaying(nil)); #expect(from("", "", "续费失败").isAboutPaying(MailBody())); #expect(!from("", "", "Weekly update").isAboutPaying(.html("<p style='font-size:16px'>这周更新了三个功能，都在下面。</p><p style='font-size:11px'>Manage billing</p>")))
-        #expect(from("", "", "提醒").isAboutPaying(.html("<p>您的信用卡扣款失败</p>")))
+        #expect(from("", "", "提醒").isAboutPaying(.html("<p>您的信用卡扣款失败</p>"))); #expect(from("", "", "ご請求金額のお知らせ").isAboutPaying(nil)); #expect(!from("", "", "您的重設密碼請求").isAboutPaying(nil))
     }
 
     /// 只取开头一段，在哪里切断都不能崩；标签没关、关错了也一样
@@ -94,10 +109,14 @@ private func show(_ r: MailBody) -> String {
     }
 
     /// 存心写得很怪的，也不能把 Mio 拖住
-    @Test(.timeLimit(.minutes(1)), arguments: ["<svg>", "<div>", "</div>", "<b><table><td>", "<!--", "<a href=", "<li>", "<style>.a{", "&", "a.", "<p>----------", "<br>x"]) func 很怪的邮件也很快(piece: String) {
-        let s = String(repeating: piece, count: 300_000 / piece.utf8.count), t = ContinuousClock.now
+    @Test(.timeLimit(.minutes(1)), arguments: ["<svg>", "<div>", "</div>", "<b><table><td>", "<!--", "<a href=", "<li>", "<style>.a{", "&", "a.", "<p>----------", "<br>x", "[cid:", "https://a.com/", ")", "-"]) func 很怪的邮件也很快(piece: String) {
+        let s = "https://example.com/x" + String(repeating: piece, count: 300_000 / piece.utf8.count) + "x)", t = ContinuousClock.now
         _ = MailBody.html(s); _ = MailBody.plain(s); #expect(ContinuousClock.now - t < .seconds(3))
     }
 
-    @Test func 太长的只留前面() { let r = MailBody.html(String(repeating: "<p>一二三四五六七八九十</p><p>不重复</p>", count: 5000)); #expect(r.cut); #expect(r.count < MailBody.most + 100); #expect(MailBody.plain(String(repeating: "一二三四五六七八九十\n", count: 5000)).cut) }
+    @Test func 太长的只留前面() { let r = MailBody.html(String(repeating: "<p>一二三四五六七八九十</p><p>不重复</p>", count: 5000)); #expect(r.cut); #expect(r.count < MailBody.most + 100); #expect(MailBody.plain(String(repeating: "一二三四五六七八九十\n", count: 5000)).cut)
+        // 一整段不换行的也一样，断在网址中间的那半截不要
+        #expect(!MailBody.html(String(repeating: "<p>字</p>" + String(repeating: " ", count: 100), count: 700)).cut, "源码里的缩进不算字数")
+        for r in [MailBody.html("<p>" + String(repeating: "字", count: 90_000)), .plain(String(repeating: "字", count: 90_000)), .plain(String(repeating: "字", count: 29_990) + " https://example.com/abc")] { #expect(r.cut && (29_000...30_100).contains(r.count) && !r.text.contains("example"), "\(r.count)") }
+    }
 }
