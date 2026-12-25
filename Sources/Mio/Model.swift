@@ -65,7 +65,7 @@ enum Access: String { case allowed, denied, unasked }
     func forgetLetters() { glance = nil; dropLetters() }
 
     func show(_ letter: Letter) {
-        if case .letter(let m) = pages.last, m.id == letter.id, m.thread == letter.thread { return }
+        if case .letter(let m) = pages.last, m.same(as: letter) { return }
         closeToast(); Motion.run { dropLetters(); pages.append(.letter(letter)) }
     }
 

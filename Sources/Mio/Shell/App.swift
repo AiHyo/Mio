@@ -151,7 +151,7 @@ final class App: NSObject, NSApplicationDelegate {
     /// 夜里、面板正开着邮件页、或者发件人设成了不提醒，都只亮小点。
     /// cat 是系统没收下，这回由猫来送；等回音的工夫情形可能变了，所以从头再看一遍
     private func newMail(_ letters: [Letter], cat: Bool = false) {
-        let list = letters.filter { m in !model.settings.muted.contains(m.address) && model.mail.letters.contains { $0.id == m.id && $0.thread == m.thread && $0.unread } }
+        let list = letters.filter { m in !model.settings.muted.contains(m.address) && model.mail.now(m)?.unread == true }
         guard let newest = list.first, !(model.settings.quiet && Quiet.contains(Now.date, in: .current)) else { return }
         if Presence.locked { held += list; return }
         guard panel.isOpen else {

@@ -15,6 +15,9 @@ public struct Letter: Identifiable, Hashable, Codable, Sendable {
     public init(id: UInt32, thread: UInt64, from: String, address: String, subject: String, snippet: String, date: Date, unread: Bool) {
         self.id = id; self.thread = thread; self.from = from; self.address = address; self.subject = subject; self.snippet = snippet; self.date = date; self.unread = unread
     }
+
+    /// 是不是同一封信，不管读没读过。换过邮箱，或者 Gmail 重新编过号，同一个编号会是别的信
+    public func same(as m: Letter) -> Bool { id == m.id && thread == m.thread && date == m.date }
 }
 
 extension Letter {

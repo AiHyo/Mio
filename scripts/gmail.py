@@ -24,14 +24,23 @@ class Letter:
         return base64.encodebytes(parts[numbers.index(n)][1].encode()).replace(b'\n', b'\r\n')
 
 
+def about(cmd, letters):
+    """这句是不是在取其中一封的正文。取摘要只要一两千字节"""
+    return '0000>' in cmd and any(f'FETCH {m.uid} ' in cmd for m in letters)
+
+
 class Gmail:
     def __init__(self, password='abcdefghijklmnop'):
         self.password, self.letters, self.next, self.log, self.idle, self.live, self.down, self.dead = password, [], 101, [], set(), set(), False, False
         self.refuse, self.validity, self.slow = None, 7, 0
         # 每次都顺口说一句没有编号的“有变化”，写成 EXISTS 就是每次都说又多了一封；取正文时插一句“这封在手机上读过了”；同时最多有过几条连接
         self.chatty, self.sneak, self.most, self.extra = False, False, 0, 0
-        # 含有这几个字的命令，想几秒再回答
-        self.lazy, self.think = None, 1
+        # 含有这几个字的命令，想几秒再回答；一来一回要多久，真的 Gmail 隔着大洋要 0.25 秒
+        self.lazy, self.think, self.far = None, 1, 0
+        # 这几封的正文先不给；这几封一来取正文就断线
+        self.shy, self.deadly = [], []
+        # 下次答正文的时候，顺口说这封在手机上读过了；later 是说完又在手机上标回了未读
+        self.gossip, self.later = None, False
         self.lock = threading.RLock(); self.sock = socket.create_server(('127.0.0.1', 0)); self.port = self.sock.getsockname()[1]
         threading.Thread(target=self._listen, daemon=True).start()
 
@@ -77,6 +86,7 @@ class Gmail:
 
     def _send(self, c, data):
         if self.dead: return
+        if self.far: time.sleep(self.far)
         try: c.sendall(data if isinstance(data, bytes) else (data + '\r\n').encode())
         except OSError: pass
 
@@ -101,7 +111,8 @@ class Gmail:
                         assert line == 'DONE', line
                         self.idle.discard(c); self._send(c, f'{waiting} OK IDLE terminated (Success)'); waiting = None; continue
                     tag, cmd = line.split(' ', 1); self.log.append(re.sub(r'(AUTHENTICATE PLAIN) .*', r'\1', cmd))
-                    if self.refuse and cmd.startswith(self.refuse): self._send(c, f'{tag} NO [CANNOT] Not allowed (Failure)')
+                    if about(cmd, self.deadly): break
+                    if (self.refuse and cmd.startswith(self.refuse)) or about(cmd, self.shy): self._send(c, f'{tag} NO [CANNOT] Not allowed (Failure)')
                     elif cmd == 'IDLE': waiting = tag; self.idle.add(c); self._send(c, '+ idling')
                     else:
                         if self.chatty: self.extra += 1; self._send(c, f'* {len(self.letters) + self.extra} EXISTS' if self.chatty == 'EXISTS' else '* 1 FETCH (FLAGS (\\Seen))')
@@ -134,6 +145,7 @@ class Gmail:
             for n, m in enumerate(self.letters, 1):
                 if str(m.uid) not in r[1].split(','): continue
                 want, item = r[2], [f'UID {m.uid}'.encode()]
+                if self.gossip and '0000>' in want: x = self.gossip; self.gossip = None; x.seen = not self.later; out += b'* %d FETCH (UID %d FLAGS (\\Seen))\r\n' % (self.letters.index(x) + 1, x.uid)
                 if self.sneak and 'BODY.PEEK[1]' in want: m.seen = True; out += b'* %d FETCH (UID %d FLAGS (\\Seen))\r\n' % (n, m.uid)
                 if 'X-GM-THRID' in want: item.insert(0, f'X-GM-THRID {0x1234567890 + m.uid}'.encode())
                 if 'INTERNALDATE' in want: item.append(f'INTERNALDATE "{m.date}"'.encode())

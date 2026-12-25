@@ -647,11 +647,14 @@ def 换语言马上生效():
 
 ME = 'me@example.com'
 def write(home, subs): f = Path(home, '临时备份.json'); f.write_text(json.dumps({'subscriptions': subs})); return f
-def linked(g, home=None, notes=False, subs=(), **settings):
-    """已经连好、第一次列完的状态"""
+def linked(g, home=None, notes=False, subs=(), ahead=True, **settings):
+    """已经连好、第一次列完的状态。ahead=False 是正文一封都没能提前取到，点开了才去取"""
     if home is None:
         home = tempfile.mkdtemp(prefix='mio-'); Path(home, 'mio.json').write_text(json.dumps({'subscriptions': list(subs), 'settings': {'theme': 'light', 'mailAccount': ME, **settings}}))
-    m = Mio(home=home, now=NOW, gmail=g, notes=notes); m.until('连上', lambda s: s['邮箱'] == 'live'); return m
+    if not ahead: g.shy = list(g.letters)
+    m = Mio(home=home, now=NOW, gmail=g, notes=notes); m.until('连上', lambda s: s['邮箱'] == 'live')
+    if not ahead: g.settle(); same(m.state()['取好'], []); g.shy = []
+    return m
 
 @scene
 def 第一次连接_列出未读但不弹():
@@ -674,7 +677,7 @@ def 搜索慢半拍也只弹一次_之后不再问():
     """Gmail 说来了信，有时要过几秒才搜得到。隔 5 秒、25 秒再各找一次，然后就安静地等。"""
     g = Gmail(); m = linked(g); g.settle(); start = len(g.log); g.put('Chase <bank@example.com>', '账单', lag=3); time.sleep(2); same(m.state()['卡片'], '', '还搜不到')
     s = m.until('再找一次就有了', lambda s: s['卡片'], 7); same(s['内容'][0], '账单'); m.do('fold', 0.6); wait(g, 'UID SEARCH UID 101:*', lambda: same(m.state()['卡片'], '', '不该再弹'))
-    g.settle(); same([' '.join(l.split()[:2]) for l in g.log[start:]], ['NOOP', 'UID SEARCH', 'IDLE', 'NOOP', 'UID SEARCH', 'UID FETCH', 'UID FETCH', 'IDLE', 'NOOP', 'UID SEARCH', 'UID SEARCH', 'IDLE'], '一封邮件前后问的话'); n = len(g.log); time.sleep(3); same(g.log[n:], [], '空闲时不该再去问服务器'); home = m.quit(); m = linked(g, home); m.do(1.5); same(m.state()['卡片'], '', '重启后也不再弹'); m.quit()
+    g.settle(); same([' '.join(l.split()[:2]) for l in g.log[start:]], ['NOOP', 'UID SEARCH', 'IDLE', 'NOOP', 'UID SEARCH', 'UID FETCH', 'UID FETCH', 'UID FETCH', 'IDLE', 'NOOP', 'UID SEARCH', 'UID SEARCH', 'IDLE'], '一封邮件前后问的话'); n = len(g.log); time.sleep(3); same(g.log[n:], [], '空闲时不该再去问服务器'); home = m.quit(); m = linked(g, home); m.do(1.5); same(m.state()['卡片'], '', '重启后也不再弹'); m.quit()
 
 def wait(g, line, check=lambda: None, limit=36):
     """等服务器收到这一句：找新邮件的第三遍，最后才会不带条件地搜一次"""
@@ -756,7 +759,7 @@ BILL = '<style>.p{display:none}</style><div class="p">预览字</div><p>您的�
 
 @scene
 def 点一封信_在面板里看正文():
-    g = Gmail(); a = g.put('DMIT, Inc. <billing@dmit.io>', '自动续费失败', '纯文本那份', BILL, files=['账单.pdf']); g.put(subject='别的信'); m = linked(g); g.settle(); start = len(g.log); g.lazy = 'BODY.PEEK[1.2]'
+    g = Gmail(); a = g.put('DMIT, Inc. <billing@dmit.io>', '自动续费失败', '纯文本那份', BILL, files=['账单.pdf']); g.put(subject='别的信'); m = linked(g, ahead=False); start = len(g.log); g.lazy = 'BODY.PEEK[1.2]'
     m.do('open', 0.7, 'tab mail', 0.5); m.press('自动续费失败'); same((m.state()['停在'], a.seen), (['信 自动续费失败'], False), '正文还没到，不算读过'); m.until('读过了', lambda s: s['未读'] == 1); m.do(0.6); t = m.text()
     assert '请在 12 月 29 日之前手动付款' in t and '账单.pdf' in t and '预览字' not in t and '纯文本' not in t, t
     same((a.seen, m.state()['去了']), (True, ''), '没有打开浏览器'); same([l for l in g.log[start:] if 'FETCH' in l and 'BODY' in l], ['UID FETCH 101 (UID BODY.PEEK[1.2]<0.300000> BODY.PEEK[1.1]<0.100000>)'], '只问一句')
@@ -766,24 +769,106 @@ def 点一封信_在面板里看正文():
 
 @scene
 def 断线时点开_连上自动显示_归档了的说清楚():
-    g = Gmail(); a, b = g.put(subject='甲', text='甲的正文在这里'), g.put(subject='乙'); m = linked(g); g.down = True; g.drop(); m.until('断线', lambda s: s['邮箱'] == 'offline')
+    g = Gmail(); a, b = g.put(subject='甲', text='甲的正文在这里'), g.put(subject='乙'); m = linked(g, ahead=False); g.shy = [b]; g.down = True; g.drop(); m.until('断线', lambda s: s['邮箱'] == 'offline')
     m.do('open', 0.7, 'tab mail', 0.5); m.press('甲'); assert '连上后自动显示正文' in m.text(), m.text(); same(a.seen, False); g.down = False; m.until('连上就取', lambda s: s['未读'] == 1, 9); m.do(0.5); assert '连上后自动' not in m.text()
-    m.press('返回'); g.letters.remove(b); m.press('乙'); m.do(0.5); t = m.text(); assert '可能已经归档或删掉了' in t, t; same(m.state()['未读'], 1, '没看到就还是未读')
+    m.press('返回'); g.settle(); g.shy = []; g.letters.remove(b); m.press('乙'); m.do(0.5); t = m.text(); assert '可能已经归档或删掉了' in t, t; same(m.state()['未读'], 1, '没看到就还是未读')
     g.letters.append(b); m.press('再试一次'); m.until('取到了', lambda s: s['未读'] == 0); m.quit()
 
 @scene
 def 重试时走开_不算读过():
-    g = Gmail(); a = g.put(subject='甲'); m = linked(g); m.do('open mail', 0.8); g.letters.remove(a); m.press('甲'); m.do(0.5); assert '可能已经归档或删掉了' in m.text()
+    g = Gmail(); a = g.put(subject='甲'); m = linked(g, ahead=False); m.do('open mail', 0.8); g.letters.remove(a); m.press('甲'); m.do(0.5); assert '可能已经归档或删掉了' in m.text()
     g.letters.append(a); g.lazy, g.think = 'BODY.PEEK[1]', 2.5; m.press('再试一次', '返回'); m.do(2.4); same((m.state()['停在'], a.seen, m.state()['未读']), ([], False, 1)); m.quit()
 
 @scene
-def 取信时来了新邮件_先去看它():
-    # 服务器每次都说又来了一封，也不会一直轮不到取信
-    g = Gmail(); all = [g.put(subject=x) for x in '甲乙丙']; m = linked(g); g.settle(); m.do('open mail', 0.8); start = len(g.log); g.lazy, g.think, g.chatty = 'BODY.PEEK[1]', 2, 'EXISTS'
-    def asked(x): return next((i for i, l in enumerate(g.log) if i >= start and f'FETCH {x.uid} ' in l and 'BODY.PEEK[1]' in l), None)
-    m.press('甲', '返回', '乙'); m.until('在取乙', lambda s: asked(all[1]), 9); m.press('返回', '丙'); m.until('丙看到了', lambda s: s['未读'] == 2, 9); g.chatty = False
-    for x, y in zip(all, all[1:]): did = g.log[asked(x):asked(y)]; assert any('SEARCH' in l for l in did), did
-    m.quit()
+def 一封接一封地点开_收信也不停():
+    # 上一封还在取，下一封已经点开等着了。这时真来了一封新的，服务器还每次都说又来了
+    g = Gmail(); all = [g.put(subject=f'第{i}封', age=100 - i) for i in range(9)]; m = linked(g, ahead=False); m.do('open mail', 0.8); start = len(g.log); g.lazy, g.think, g.chatty = '0000>', 0.6, 'EXISTS'; new = None
+    def asked(x, what='0000>'): return next((i for i, l in enumerate(g.log) if i >= start and f'{x.uid} ' in l and what in l), None)
+    for x in all:
+        m.do('back', f"read {next(i for i, y in enumerate(m.state()['信']) if y[1] == x.subject)}"); m.until(f'在取{x.subject}', lambda s: asked(x), 5); new = new or g.put(subject='新来的')
+    assert asked(new, 'HEADER') < asked(all[-1]), g.log[start:]; m.until('列出来了', lambda s: s['信'][0][1] == '新来的', 3); g.chatty = False; m.quit()
+
+LONG = '第一行\n\n' + '中间的话。' * 60 + '\n\n{}说到最后'
+
+@scene
+def 前面几封提前取好_点开当场就有():
+    g = Gmail(); all = [g.put(subject=f'第{i}封', text=LONG.format(i), age=(20 - i) * 3600) for i in range(14)]; m = linked(g); s = m.until('取好', lambda s: len(s['取好']) == 10); same(s['取好'], [f'第{i}封' for i in range(13, 3, -1)], '列表里最前面的')
+    g.settle(); same((any(x.seen for x in all), m.state()['未读']), (False, 14), '还没看，不算读过')
+    # 断着网也能看；一闪就退回去的不算读过
+    g.down = True; g.drop(); m.until('断线', lambda s: s['邮箱'] == 'offline'); m.do('open mail', 0.7, 'read 2'); assert '11说到最后' in m.text(); m.do(0.5, 'back', 0.6, 'read 3', 0.15, 'back', 0.8); same([x[1] for x in m.state()['信'] if x[3] == '已读'], ['第11封'])
+    g.down = False; m.do('wake'); m.until('连上再告诉 Gmail', lambda s: all[11].seen, 9); same([x.seen for x in all].count(True), 1)
+    home = m.quit(); assert not any('说到最后' in p.read_text(errors='ignore') for p in Path(home).rglob('*') if p.is_file()), '正文不该写进硬盘'
+
+@scene
+def 正忙着的时候_先取点开的那封():
+    g = Gmail(); all = [g.put(subject=f'第{i}封', text=LONG.format(i), age=(30 - i) * 3600) for i in range(24)]; asked = lambda x: next((i for i, l in enumerate(g.log) if f'FETCH {x.uid} ' in l and '0000>' in l), 999)
+    # 正在提前取别的
+    g.far = 0.12; m = linked(g); m.until('取了几封', lambda s: len(s['取好']) == 2, 9); m.do('open mail', 'read 14'); m.until('取到了', lambda s: '第9封' in s['取好']); assert asked(all[9]) < asked(all[16]), g.log[-20:]
+    # 正在核对收件箱
+    g.settle(); m.do('back', 0.5, 'stale', 'close', 0.4); n = len(g.log); m.do('open mail', 0.05, 'read 15'); m.until('取到了', lambda s: '第8封' in s['取好']); g.settle(); assert n <= asked(all[8]) < next(i for i, l in enumerate(g.log) if i >= n and 'SEARCH' in l), g.log[n:]
+    # 鼠标停在上面就开始取；留着的一共不超过 14 封，最前面 10 封一直在
+    m.do('back', 0.4, 'eye 18'); m.until('先取起来', lambda s: s['信'][18][1] in s['取好']); g.far = 0
+    for i in range(12, 21): m.do(f'read {i}', 0.3, 'back', 0.1)
+    s = m.state(); assert len(s['取好']) <= 14 and all_in([x[1] for x in s['信'] if x[3] == '未读'][:10], s['取好']), s['取好']; m.quit()
+
+def all_in(some, pool): return all(x in pool for x in some)
+
+@scene
+def 提前取不到的_不反复去问_点开时再取():
+    g = Gmail(); a = g.put(subject='甲', text=LONG.format('甲')); m = linked(g, ahead=False); g.shy = [a]; m.do('stale', 'open mail', 0.8, 'close', 0.4); g.settle(); same(sum('0000>' in l for l in g.log), 1); g.shy = []
+    # 不到半秒就退回去，或者收起了面板，不算读过
+    m.do('open mail', 0.7, 'read 0', 0.25); same(m.state()['取好'], ['甲']); m.do('back', 0.8, 'read 0', 0.2, 'close', 0.8); same((a.seen, m.state()['未读']), (False, 1)); m.do('open', 0.7); m.until('看到了', lambda s: a.seen); assert '甲说到最后' in m.text(); m.quit()
+
+@scene
+def 有一封一取就断线_跳过它():
+    # 前面还有一封总说不行的，也不会因为它又从头试起
+    g = Gmail(); g.put(subject='甲'); m = linked(g); g.settle(); g.deadly = [g.put(subject='坏的', quiet=True, age=9)]; g.shy = [g.put(subject='不给的', quiet=True)]; m.do('wake'); m.until('试两次就不碰了', lambda s: g.count('AUTHENTICATE') == 3 and s['邮箱'] == 'live', 15); g.settle()
+    g.put('Chase <bank@example.com>', '账单'); m.until('照常收信', lambda s: s['卡片'] == 'Chase'); m.until('别的照样提前取', lambda s: s['取好'] == ['账单', '甲']); same(g.count('AUTHENTICATE'), 3); m.quit()
+
+@scene
+def 提前取到一半_插进来一封慢的_不断线():
+    g = Gmail(); all = [g.put(subject=f'第{i}封', age=i * 60) for i in range(12)]; home = linked(g).quit(); m = linked(g, home=home); m.until('取好', lambda s: len(s['取好']) == 10); g.settle(); n = g.count('AUTHENTICATE'); m.do('open mail', 0.7)
+    a, b = all[10:]; g.far, g.lazy, g.think = 1, f'{b.uid} (UID BODY.PEEK', 8; m.do('eye 10')
+    while not g.count(f'{a.uid} (UID BODYSTRUCTURE'): time.sleep(0.02)
+    m.do('read 11'); m.until('点的那封', lambda s: b.subject in s['取好'], 14); m.until('先前那封', lambda s: a.subject in s['取好'], 4); same(g.count('AUTHENTICATE'), n); m.quit()
+
+@scene
+def 新邮件正要说_在手机上读过了():
+    # 刚拿到新邮件的标题，先去取人点开的旧信，服务器这时顺口说新的那封读过了
+    g = Gmail(); g.put(subject='旧信', age=60); m = linked(g, ahead=False); m.do('open mail', 0.7); g.lazy = 'HEADER'; n = g.count('HEADER'); g.gossip = g.put(subject='新信')
+    while g.count('HEADER') == n: time.sleep(0.02)
+    m.do('read 0'); s = m.until('列出来了', lambda s: len(s['信']) == 2, 4); same((g.gossip, s['信'][0][1], s['信'][0][3]), (None, '新信', '已读')); m.quit()
+    # 说完又标回了未读，随后拿到的标题才是最新的
+    g = Gmail(); g.put(subject='旧信', age=60); m = linked(g, ahead=False); m.do('open mail', 0.7); g.lazy, g.later = 'UID SEARCH UID', True; n = g.count('UID SEARCH UID'); g.gossip = g.put(subject='新信')
+    while g.count('UID SEARCH UID') == n: time.sleep(0.02)
+    m.do('read 0'); s = m.until('列出来了', lambda s: len(s['信']) == 2, 4); same((g.gossip, s['信'][0][1], s['信'][0][3]), (None, '新信', '未读')); m.quit()
+
+@scene
+def 鼠标一直在列表上动_新邮件照时补查():
+    # 说了来信却还搜不到，5 秒后该再找一次
+    g = Gmail(); [g.put(subject=f'第{i}封', age=(40 - i) * 3600) for i in range(30)]; m = linked(g); m.until('取好', lambda s: len(s['取好']) == 10); g.settle(); m.do('open mail', 0.6); t = time.time(); g.put(subject='新来的', lag=2.5)
+    for i in range(12, 29):
+        m.do(f'eye {i}', 0.4)
+        if m.state()['信'][0][1] == '新来的': break
+    same((m.state()['信'][0][1], time.time() - t < 7), ('新来的', True), '鼠标还在动的时候'); m.quit()
+
+@scene
+def 密码失效时看的信_连上后补告诉_Gmail():
+    g = Gmail(); a = g.put(subject='甲', text=LONG.format('甲')); m = linked(g); m.until('取好', lambda s: s['取好']); g.password = 'changedchangedch'; g.drop(); m.until('失效', lambda s: s['邮箱'] == 'broken', 8); m.do('open mail', 0.7, 'read 0', 0.7); assert '甲说到最后' in m.text(); same((m.state()['未读'], a.seen), (0, False))
+    # 先填错一次也不会丢
+    m.do('close', 0.4, 'window mail', 0.9); m.fill('Gmail 地址', ME); m.fill('应用专用密码', 'wrongwrongwrong1'); m.press('连接'); m.do(0.6); assert '地址或密码不对' in m.text(), m.text(); same(a.seen, False); m.fill('应用专用密码', g.password); m.press('连接'); m.until('补上', lambda s: a.seen and s['未读'] == 0); m.quit()
+
+@scene
+def 重新编号的当口_旧列表上点的不算():
+    # 甲和一封没列出来的广告换了编号。新列表还没到，这时点“全部已读”，不能标到广告上
+    g = Gmail(); a, ad = g.put(subject='甲'), g.put(subject='广告', category='promotions'); m = linked(g); g.settle(); m.do('open mail', 0.7); g.validity += 1; a.uid, ad.uid = ad.uid, a.uid; g.lazy, g.think, n = 'NOOP', 1.5, g.count('SELECT'); g.drop()
+    while g.count('SELECT') == n: time.sleep(0.02)
+    time.sleep(0.2); m.press('全部已读'); g.lazy = None; m.until('连上', lambda s: s['邮箱'] == 'live'); g.settle(); same((a.seen, ad.seen, m.state()['未读']), (False, False, 1)); m.quit()
+
+@scene
+def 邮件重新编号_不会显示成别的信():
+    g = Gmail(); a, b = (g.put(subject=x, text=LONG.format(x)) for x in '甲乙'); m = linked(g); m.until('取好', lambda s: len(s['取好']) == 2); g.settle(); g.validity += 1; a.uid, b.uid = b.uid, a.uid; g.drop(); m.until('断线', lambda s: s['邮箱'] != 'live'); m.until('重新取好', lambda s: s['邮箱'] == 'live' and len(s['取好']) == 2, 9)
+    m.do('open mail', 0.7); m.press('甲'); t = m.text(); assert '甲说到最后' in t and '乙说到最后' not in t, t; m.quit()
 
 @scene
 def 换了邮箱_旧的信不留着():
@@ -839,7 +924,7 @@ def 断开后马上退出_等密码删完():
 
 @scene
 def 取正文取到一半断线_连上接着取():
-    g = Gmail(); a = g.put(subject='甲', text='甲的正文在这里'); m = linked(g); g.settle(); m.do('open', 0.7, 'tab mail', 0.5); g.lazy = 'BODY.PEEK[1]'; m.press('甲'); g.drop(); m.until('断线', lambda s: s['邮箱'] == 'offline'); g.lazy = None
+    g = Gmail(); a = g.put(subject='甲', text='甲的正文在这里'); m = linked(g, ahead=False); m.do('open', 0.7, 'tab mail', 0.5); g.lazy = 'BODY.PEEK[1]'; m.press('甲'); g.drop(); m.until('断线', lambda s: s['邮箱'] == 'offline'); g.lazy = None
     m.until('连上再取', lambda s: s['未读'] == 0, 9); m.do(0.5); assert '连上后自动' not in m.text(); g.put(subject='乙'); m.until('还照常收信', lambda s: s['未读'] == 1); m.quit()
 
 @scene

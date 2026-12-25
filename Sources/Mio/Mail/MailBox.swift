@@ -15,13 +15,15 @@ import Synchronization
     private(set) var letters: [Letter] = []
     @ObservationIgnored private var man: Mailman?
     @ObservationIgnored private var shelf = Mailman.Shelf()
+    /// 提前取好的正文，不写进硬盘
+    @ObservationIgnored private var bodies: [UInt32: MailBody] = [:]
     @ObservationIgnored private let file: URL
     @ObservationIgnored private var saveTimer: Timer?
     @ObservationIgnored private var lastCheck = Date.distantPast
     @ObservationIgnored private var account: String?
     @ObservationIgnored private var primaryOnly = true
     /// 还没连上时标过的已读、未读，连上后补给 Gmail
-    @ObservationIgnored private var owed: [(ids: [UInt32], read: Bool)] = []
+    @ObservationIgnored private var owed: [Mailman.Mark] = []
     /// 刚到的新邮件，要不要弹由外面决定
     @ObservationIgnored var onFresh: ([Letter]) -> Void = { _ in }
     @ObservationIgnored var onChange: () -> Void = {}
@@ -119,8 +121,8 @@ import Synchronization
 
     private func dismiss() {
         term += 1
-        if let man { let before = leaving; leaving = Task { await before?.value; await man.stop() } }
-        man = nil
+        if let man { let before = leaving; leaving = Task { await before?.value; owed = await man.stop() + owed } }
+        man = nil; bodies = [:]
     }
 
     /// 换一任新的，等旧的挂断了才开始，不会同时有两条连接。返回这是第几任
@@ -129,9 +131,15 @@ import Synchronization
         let mine = term
         let new = Mailman(server: Self.server, account: account, password: password, trusted: trusted, shelf: shelf, primaryOnly: primaryOnly,
             onState: { [weak self] s in DispatchQueue.main.async { MainActor.assumeIsolated { if self?.term == mine { onState(s) } } } },
-            onUpdate: { [weak self] shelf, fresh in DispatchQueue.main.async { MainActor.assumeIsolated { if self?.term == mine { self?.update(shelf, fresh) } } } })
-        Task { [leaving, owed] in await leaving?.value; for o in owed { await new.mark(o.ids, read: o.read) }; await new.start() }
-        owed = []
+            onUpdate: { [weak self] shelf, fresh in DispatchQueue.main.async { MainActor.assumeIsolated { if self?.term == mine { self?.update(shelf, fresh) } } } },
+            onBodies: { [weak self] all in DispatchQueue.main.async { MainActor.assumeIsolated { if self?.term == mine { self?.bodies = all } } } })
+        Task { [leaving] in
+            await leaving?.value
+            guard term == mine else { return }
+            let list = owed; owed = []
+            for o in list { await new.mark(o.ids, read: o.read, in: o.validity) }
+            await new.start()
+        }
         man = new
         return mine
     }
@@ -192,20 +200,26 @@ import Synchronization
 
     func mark(_ ids: [UInt32], unread: Bool) {
         for i in letters.indices where ids.contains(letters[i].id) { letters[i].unread = unread }
-        if let man { Task { await man.mark(ids, read: !unread) } } else { owed.append((ids, !unread)); onChange() }
+        let validity = shelf.validity
+        if let man { Task { await man.mark(ids, read: !unread, in: validity) } } else { owed.append((ids, !unread, validity)); onChange() }
     }
 
     func show(primaryOnly on: Bool) { primaryOnly = on; if let man { Task { await man.show(primaryOnly: on) } } }
 
-    /// 这封信现在的样子。编号和会话都对得上才算同一封：换过邮箱，或者 Gmail 重新编过号，同一个编号会是别的信
-    func now(_ letter: Letter) -> Letter? { letters.first { $0.id == letter.id && $0.thread == letter.thread } }
+    /// 这封信现在的样子
+    func now(_ letter: Letter) -> Letter? { letters.first { $0.same(as: letter) } }
+
+    /// 已经取好的正文，点开当场就有。不看 letters：看了的话，列表一变正文就要跟着重排
+    func ready(_ letter: Letter) -> MailBody? { shelf.letters.contains { $0.same(as: letter) } ? bodies[letter.id] : nil }
+    /// 鼠标停在这封上了，还没取的先取起来
+    func eye(_ letter: Letter) { if let man, ready(letter) == nil, now(letter) != nil { Task { await man.eye(letter.id) } } }
 
     /// 取正文。没连上，或者这封已经不在列表里，就是空
-    func read(_ letter: Letter) async -> MailBody? { if let man, now(letter) != nil { await man.read(letter.id) } else { nil } }
+    func read(_ letter: Letter) async -> MailBody? { if let man, now(letter) != nil { await man.read(letter.id, in: shelf.validity) } else { nil } }
 
     /// 网页打开后 Gmail 自己会标成已读
     func openInGmail(_ letter: Letter) {
-        for i in letters.indices where letters[i].id == letter.id && letters[i].thread == letter.thread { letters[i].unread = false }
+        for i in letters.indices where letters[i].same(as: letter) { letters[i].unread = false }
         if let account, let url = letter.url(account: account) { Web.open(url) }
         onChange()
     }

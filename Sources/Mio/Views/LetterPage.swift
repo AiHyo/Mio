@@ -2,13 +2,14 @@ import MioCore
 import MioMail
 import SwiftUI
 
-/// 在面板里看一封信。正文现取现看，关掉面板就没了
+/// 在面板里看一封信。正文只在内存里，多半已经提前取好
 struct LetterPage: View {
     @Environment(Model.self) private var model
     @Environment(Nav.self) private var nav
+    @Environment(PanelStage.self) private var stage
     let letter: Letter
-    var onHeight: (CGFloat) -> Void = { _ in }
-    @State private var mail: MailBody?
+    @State var mail: MailBody?
+    let onHeight: (CGFloat) -> Void
     @State private var failed = false
     /// 点过几次“再试一次”
     @State private var round = 0
@@ -48,9 +49,10 @@ struct LetterPage: View {
             }
         }
         .foregroundStyle(Ink.text).environment(\.openURL, OpenURLAction { Web.open($0); return .handled })
-        .onAppear { pays = letter.isAboutPaying(nil); if !live { model.mail.check(force: true) } }
+        .onAppear { pays = letter.isAboutPaying(mail); if !live { model.mail.check(force: true) } }
         .onChange(of: [ready, about.isEmpty]) { DispatchQueue.main.async(execute: tell) }  // 正文和占位的灰条正好一样高，或者下面那条没了，上面都不会再报
         .task(id: [live ? 1 : 0, round]) { await load() }
+        .task(id: mail == nil) { await seen() }
     }
 
     /// 离开这一页就不取了；断线的连上再取
@@ -60,8 +62,13 @@ struct LetterPage: View {
         let got = await model.mail.read(letter)
         guard !Task.isCancelled, got != nil || live else { return }
         Motion.run { mail = got; failed = got == nil; if got != nil { pays = letter.isAboutPaying(got) } }
-        // 整封都是图片的，还没看到内容，不算读过
-        if got?.blocks.isEmpty == false { model.read(letter) }
+    }
+
+    /// 正文露出来半秒才算读过。整封都是图片的，还没看到内容，不算
+    private func seen() async {
+        guard mail?.blocks.isEmpty == false, (try? await Task.sleep(for: .milliseconds(450))) != nil else { return }
+        // 退回去、收起面板的动画没走完时，这里也还在跑
+        if stage.shown, nav.pages.last == .letter(letter) { model.read(letter) }
     }
 
     private var head: some View {
@@ -107,7 +114,7 @@ struct LetterPage: View {
             VStack(alignment: .leading, spacing: 10) { ForEach([1.0, 0.92, 0.97, 0.55], id: \.self) { w in Capsule().fill(Ink.fill2).frame(height: 9).scaleEffect(x: w, anchor: .leading) } }
                 .padding(.vertical, 4).opacity(on ? dim ? 0.45 : 1 : 0).accessibilityElement().accessibilityLabel(T("正在取正文"))
                 .task {
-                    guard (try? await Task.sleep(for: .milliseconds(180))) != nil else { return }
+                    guard (try? await Task.sleep(for: .milliseconds(400))) != nil else { return }
                     withAnimation(.easeOut(duration: 0.2)) { on = true }
                     if !Motion.calm { withAnimation(.easeInOut(duration: 0.75).repeatForever()) { dim = true } }
                 }

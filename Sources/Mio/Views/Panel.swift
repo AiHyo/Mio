@@ -39,7 +39,7 @@ struct PanelView: View {
         .glassEffect(.regular, in: .rect(cornerRadius: PanelMetrics.corner, style: .continuous))
         .scaleEffect(stage.shown || Motion.calm ? 1 : 0.9, anchor: stage.anchor).offset(y: stage.shown || Motion.calm ? 0 : -10).opacity(stage.shown ? 1 : 0)
         .padding(.horizontal, PanelMetrics.side).frame(maxHeight: .infinity, alignment: .top)
-        .environment(model).environment(nav).environment(flights).environment(\.openPane, openPane).spoken()
+        .environment(model).environment(nav).environment(stage).environment(flights).environment(\.openPane, openPane).spoken()
     }
 
     @ViewBuilder private func content(_ page: Nav.Page) -> some View {
@@ -47,7 +47,7 @@ struct PanelView: View {
         case .add: AddPage { report(page, $0) }
         case .new: NewPage { report(page, $0) }
         case .found: FoundPage { report(page, $0) }
-        case .letter(let m): LetterPage(letter: m) { report(page, $0) }
+        case .letter(let m): LetterPage(letter: m, mail: model.mail.ready(m)) { report(page, $0) }
         case .edit(let id): EditPage(id: id, onHeight: { report(page, $0) }, leave: { if let s = model.sub(id) { flights.home(s, model.brand(s)) }; model.panel.pop() })
         }
     }

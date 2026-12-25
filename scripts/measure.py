@@ -21,7 +21,7 @@ from gmail import Gmail
 # 项目：(预算, 单位, 说明)
 BUDGET = {
     '安装大小': (5, 'MB'), '启动到能用': (600, '毫秒'), '启动后内存': (14, 'MB'), '用过之后的内存': (25, 'MB'), '再开关 20 次多占': (2, 'MB'), '面板开着时内存': (36, 'MB'), '管理窗口关掉后内存': (34, 'MB'),
-    '第一次点开': (200, '毫秒'), '之后点开': (100, '毫秒'), '看 20 封信多占': (2, 'MB'), '看一封长信': (5000, '百万条指令'), '空闲处理器': (0.01, '%'), '空闲唤醒': (0.2, '次/秒'), '面板开着不动时处理器': (1, '%'), '收一封邮件并弹卡片': (1000, '百万条指令'), '看一张账单截图': (1500, '毫秒'), '看完截图多占': (3, 'MB'),
+    '第一次点开': (200, '毫秒'), '之后点开': (100, '毫秒'), '点开一封信': (100, '毫秒'), '再看 20 封信多占': (2, 'MB'), '看一封长信': (5000, '百万条指令'), '空闲处理器': (0.01, '%'), '空闲唤醒': (0.2, '次/秒'), '面板开着不动时处理器': (1, '%'), '收一封邮件并弹卡片': (1000, '百万条指令'), '看一张账单截图': (1500, '毫秒'), '看完截图多占': (3, 'MB'),
 }
 
 
@@ -102,10 +102,20 @@ def main():
         for i in range(20): times.append(clock('clock panel')); m.do(0.35, *(['tab mail', 0.2] if i % 2 else []), 'close', 0.3)
         m.do(1.6); got['之后点开'] = sorted(times)[len(times) // 2]; got['再开关 20 次多占'] = usage(pid)['mem'] - first
 
+        # 从点下去到看见正文，网络和真的一样，一来一回 0.25 秒
+        m.do('open mail', 0.8); s = m.state(); near = [i for i, x in enumerate(s['信']) if x[1] in s['取好']]; g.far = 0.25; times = []
+        for i in near[:8]: times.append(clock(f'clock panel {i}')); m.do('back', 0.4)
+        # 读一次页面上的字，系统的辅助功能就一直跟着，会慢一半，所以放在最后
+        got['点开一封信'] = sorted(times)[len(times) // 2]; m.do(f'read {near[0]}'); assert '第 3 条' in m.text(), '正文没有马上出来'; g.far = 0; m.do('close', 1)
+
         # 看信也一样，先看过一封再开始算
-        m.do('open mail', 0.8, 'read 0', 0.8, 'back', 0.4, 'close', 1.6); first = usage(pid)['mem']; m.do('open mail', 0.8)
-        for i in range(20): m.do(f'read {i}', 0.35, 'back', 0.15)
-        m.do('close', 1.6); got['看 20 封信多占'] = usage(pid)['mem'] - first
+        m.do('open mail', 0.8, 'read 0', 0.8, 'back', 0.4, 'close', 1.6); mem = [usage(pid)['mem']]
+        # 系统记的数偶尔会自己跳一下，两份测试版一起跳，之后不再动。看两轮，都涨才是真的涨
+        for _ in range(2):
+            m.do('open mail', 0.8)
+            for i in range(20): m.do(f'read {i}', 0.2, 'back', 0.1)
+            m.do('close', 1.6); mem.append(usage(pid)['mem'])
+        got['再看 20 封信多占'] = min(mem[1] - mem[0], mem[2] - mem[1])
 
         # 先手动打开一次“新建订阅”页：第一次用哪一页都要多占一点，不算在看截图头上
         m.do('open add', 0.8, 'new 甲', 0.8); m.press('返回', '返回'); m.do('close', 1.6); first = usage(pid)['mem']; m.do(f'copy image {bill}', 'open add', 0.8); t = time.time(); m.do('paste'); m.until('填好', lambda s: s['草稿'] == 'Spotify 11.99 ', 20); got['看一张账单截图'] = (time.time() - t) * 1000

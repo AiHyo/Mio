@@ -34,7 +34,7 @@ enum Rehearsal {
         private func state() -> String {
             let f = DateFormatter(); f.locale = Money.plain; f.dateFormat = "MM-dd HH:mm:ss"
             let all: [String: Any] = ["现在": Now.date.timeIntervalSince1970, "卡片": cards.showing?.title ?? "", "内容": cards.showing?.lines ?? [], "待处理": model.due.count, "图标": ["", "蓝", "红"][status.shown?.dot ?? 0], "下次": alarm.next.map(f.string) ?? "", "面板": panel.isOpen, "许可": model.notes?.rawValue ?? "", "停在": model.panel.pages.map { if case .letter(let m) = $0 { "信 \(m.subject)" } else { "\($0)" } }, "去了": Web.last?.absoluteString ?? "", "草稿": model.panel.draft.map { "\($0.sub.name) \($0.sub.amount) \($0.sub.card)" } ?? "", "搜索": model.panel.query, "问": model.panel.ask?.title ?? "", "提示": model.panel.toast?.text ?? "", "在看": model.scanner.reading, "头一次": model.scanner.first, "认到": model.panel.found.map { "\($0.bill.name)\($0.added ? "，加了" : "")" }, "订阅": model.active.count,
-                "邮箱": "\(model.mail.state)", "钥匙串": Secrets.fakes, "未读": model.mail.unread.count, "系统弹了": FakeCenter.main?.shown.map(\.title) ?? [], "系统排着": FakeCenter.main?.waiting.map { f.string(from: $0.date) } ?? [], "信": model.mail.letters.map { [$0.from, $0.subject, $0.snippet, $0.unread ? "未读" : "已读"] }]
+                "邮箱": "\(model.mail.state)", "钥匙串": Secrets.fakes, "未读": model.mail.unread.count, "系统弹了": FakeCenter.main?.shown.map(\.title) ?? [], "系统排着": FakeCenter.main?.waiting.map { f.string(from: $0.date) } ?? [], "取好": model.mail.letters.filter { model.mail.ready($0) != nil }.map(\.subject), "信": model.mail.letters.map { [$0.from, $0.subject, $0.snippet, $0.unread ? "未读" : "已读"] }]
             return String(decoding: (try? JSONSerialization.data(withJSONObject: all, options: .sortedKeys)) ?? Data(), as: UTF8.self)
         }
 
@@ -95,6 +95,7 @@ enum Rehearsal {
             case "paste": if !model.pasteImage(into: arg == "window" ? model.window : model.panel) { print("没当成图") }
             case "currency": model.panel.draft?.chosen = arg; model.panel.draft?.priced = true; model.panel.draft?.sub.currency = arg  // 和在菜单里选一样
             case "read": if let i = Int(arg), model.mail.letters.indices.contains(i) { model.panel.show(model.mail.letters[i]) }
+            case "eye": if let i = Int(arg), model.mail.letters.indices.contains(i) { model.mail.eye(model.mail.letters[i]) }
             case "back": model.panel.pop()
             // 真的弹菜单会闪在用户屏幕上，所以直接做菜单里那一项的事
             case "aside": if case .letter(let m) = model.panel.pages.last { model.setAside(m, in: model.panel) }
@@ -124,7 +125,7 @@ enum Rehearsal {
             case "clock":
                 // 从点下去到第一帧画完用了多少毫秒
                 let t = ContinuousClock.now
-                if arg == "window" { window.open(.subs) } else { panel.open() }
+                if arg == "window" { window.open(.subs) } else if let i = arg.split(separator: " ").last.flatMap({ Int($0) }) { model.panel.show(model.mail.letters[i]) } else { panel.open() }
                 NSApp.windows.filter { $0.isVisible && $0.title != Backdrop.title }.forEach { $0.layoutIfNeeded(); $0.displayIfNeeded() }; CATransaction.flush()
                 print("耗时", (ContinuousClock.now - t) / Duration.milliseconds(1))
             case "size": print(String(format: "内存 %.1f MB", Memory.footprint))

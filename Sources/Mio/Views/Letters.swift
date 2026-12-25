@@ -59,6 +59,8 @@ struct MailList: View {
                 }
             }
             .padding(5).frame(maxWidth: .infinity, alignment: .leading).panelCard()
+            // 停稳了才算，一路划过去的不取
+            .task(id: hover) { if let m = letters.first(where: { $0.id == hover }), (try? await Task.sleep(for: .milliseconds(90))) != nil { model.mail.eye(m) } }
         }
     }
 }
