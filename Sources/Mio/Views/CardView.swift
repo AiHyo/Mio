@@ -86,6 +86,7 @@ struct CardView: View {
                 Button(note.letters.count == 1 ? T("打开") : T("查看")) { act(.view) }.buttonStyle(Pill(kind: .card))
             } else {
                 Button { act(.ok) } label: { HStack(spacing: 5) { GlyphView(glyph: .check, size: 13, weight: 2); Text(note.charges.count > 1 ? T("全部知道了") : T("知道了")) } }.buttonStyle(Pill(kind: .card))
+                if note.charges.count == 1, !note.charges[0].charge.trialEnd { Button(T("已付")) { act(.paid) }.buttonStyle(Pill(kind: .card)).help(T("自己付过了，这期不再提醒")) }
                 // 几个一起时，用扣款最早的那个决定能推迟到什么时候
                 if let first = note.charges.min(by: { $0.charge.day < $1.charge.day }) { LaterMenu(options: model.plan.laterOptions(first.charge, now: Now.date)) { act(.later($0)) } }
             }

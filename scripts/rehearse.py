@@ -122,6 +122,31 @@ def 处理过和退订的不弹():
     time.sleep(0.4); s = m.state(); same(s['卡片'], ''); same(s['待处理'], 0); same(s['下次'], '01-27 09:00:00', '下一期'); m.quit()
 
 @scene
+def 这期已付_不再提醒也不算钱_能撤销():
+    m = Mio([sub('DMIT', '2026-12-29')], now='2026-12-24T22:00:00', notes=True); m.do('open', 0.8); assert '$20.00' in m.text(); same(m.state()['下次'], '12-26 09:00:00')
+    m.do('cursor DMIT', 0.5); m.press('已付'); s = m.until('记下', lambda s: s['下次'] == '01-26 09:00:00', 3); t = m.text(); assert '12月29日已付，下次 1月29日' in t and '$0.00' in t, t
+    same(m.saved()['subscriptions'][0]['paid'], '2026-12-29'); assert all(d.startswith('01-') or d.startswith('02-') for d in s['系统排着'][:4]), s['系统排着']
+    m.press('撤销'); m.until('变回来', lambda s: s['下次'] == '12-26 09:00:00', 3); same('paid' in m.saved()['subscriptions'][0], False)
+    # 编辑页最上面也有，标完就在原处撤销
+    m.do('edit DMIT', 0.8); assert '12月29日这期付过了？' in m.text(); m.press('已付'); t = m.text(); assert '12月29日这期已付' in t and '1月29日 周五' in t and '会在 1月26日、1月28日' in t, t; m.press('撤销'); assert '12月29日这期付过了？' in m.text(); m.quit()
+
+@scene
+def 提醒弹出来了才想起来付过():
+    m = Mio([sub('DMIT', '2026-12-29')], now='2026-12-28T14:00:00', notes=True); m.until('弹出', lambda s: s['卡片'] == 'DMIT 明天扣款'); m.told('DMIT', '2026-12-28'); m.press('已付'); s = m.until('收起', lambda s: s['卡片'] == '' and s['待处理'] == 0, 3); same(s['下次'], '01-26 09:00:00'); m.quit()
+    # 橙色卡片上的，和系统通知上的
+    m = Mio([sub('DMIT', '2026-12-29', **told('2026-12-29', '2026-12-28'))], now='2026-12-28T14:00:00'); m.do('open', 0.8); m.press('已付'); m.until('标上', lambda s: s['待处理'] == 0, 3); same(m.saved()['subscriptions'][0]['paid'], '2026-12-29'); m.quit()
+    m = Mio([sub('DMIT', '2026-12-29')], now='2026-12-28T14:00:00', settings={'noteStyle': 'system'}, notes=True); m.until('系统弹了', lambda s: s['系统弹了'] == ['DMIT 明天扣款']); m.do('click paid', 0.3); same(m.state()['待处理'], 0); same(m.saved()['subscriptions'][0]['paid'], '2026-12-29')
+    # 过了扣款日才去点旧通知上的“已付”，说的还是那一期
+    m.do('close'); m.quit()
+    m = Mio([sub('DMIT', '2026-12-29', **told('2026-12-29', '2026-12-28')), sub('试用', '2026-12-30', trial=True)], now='2026-12-31T14:00:00'); m.do('open', 0.8); assert '12月29日，已过预计扣款日' in m.text(); m.do('edit DMIT', 0.8); m.press('已付'); m.press('返回'); assert '1月29日，每月' in m.text(); m.quit()
+
+@scene
+def 离扣款还远_不给标已付():
+    # 昨天刚扣过，下一期还有一个月。这时标“已付”多半是弄错了
+    m = Mio([sub('DMIT', '2026-12-29', handled='2026-12-29'), sub('试用', '2027-01-02', trial=True)], now='2026-12-30T14:00:00'); m.do('fold', 0.4, 'open', 0.8); t = m.text(); assert '已付' not in t, t
+    m.do('edit DMIT', 0.8); assert '付过了' not in m.text(); m.do('close', 0.5); m.quit()
+
+@scene
 def 稍后到点再弹_撞上常规提醒只弹一次():
     m = Mio([sub('Claude', '2026-12-31', snooze={'due': '2026-12-31', 'until': '2026-12-30T01:00:00Z'}, **told('2026-12-31', '2026-12-28'))], now='2026-12-30T08:59:57')
     same(m.state()['卡片'], '', '稍后期间'); time.sleep(3.6); same(m.state()['卡片'], 'Claude 明天扣款'); m.do('fold', 0.6); same(m.state()['卡片'], ''); m.do(1); same(m.state()['卡片'], '', '没有第二条'); m.quit()

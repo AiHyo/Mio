@@ -144,7 +144,7 @@ enum Access: String { case allowed, denied, unasked }
 
     /// 过期没处理的排在前面，其余按下一次扣款日
     private func soonest(_ a: Subscription, _ b: Subscription) -> Bool { (order(a), a.name) < (order(b), b.name) }
-    private func order(_ s: Subscription) -> Int { if case .passed(let c, _) = s.status(on: today) { c.day.number } else { s.next(from: today).day.number } }
+    private func order(_ s: Subscription) -> Int { if case .passed(let c, _) = s.status(on: today) { c.day.number } else { s.coming(from: today).day.number } }
 
     /// 默认货币用最常用的那个
     var usualCurrency: String {
@@ -225,6 +225,17 @@ enum Access: String { case allowed, denied, unasked }
         smile()
         nav?.say(s.next(from: today).trialEnd ? T("试用到期前不再提醒") : T("这一期不再提醒"), undo: back)
     }
+
+    /// 这一期的钱已经付了。和“知道了”不同：不再算进合计，直接看下一期
+    func pay(_ id: UUID, due: Day? = nil, in nav: Nav?) {
+        guard let s = sub(id), let charge = s.payable(on: today, due: due) else { return }
+        let back = undo([id]) { $0.paid = $1.paid; $0.snooze = $1.snooze }
+        Motion.run { change(id) { $0.pay(charge) } }
+        smile(1.9)
+        nav?.say(T("%@这期已付", Say.date(charge.day, from: today)), undo: back)
+    }
+
+    func unpay(_ id: UUID) { Motion.run { change(id) { $0.paid = nil } } }
 
     func snooze(_ id: UUID, due: Day? = nil, until: Date, in nav: Nav?) {
         guard let s = sub(id), s.ended == nil, due == nil || due == s.next(from: today).day else { return }

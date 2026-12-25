@@ -74,6 +74,8 @@ public struct Subscription: Identifiable, Hashable, Sendable {
     public var group = ""
     /// 点过“知道了”的那一期
     public var handled: Day?
+    /// 已经付过钱的那一期：不再提醒，也不再算进合计
+    public var paid: Day?
     public var snooze: Snooze?
     public var told: Told?
     /// 标记为已退订的日期
@@ -87,7 +89,7 @@ public struct Subscription: Identifiable, Hashable, Sendable {
 }
 
 extension Subscription: Codable {
-    private enum Key: String, CodingKey { case id, name, icon, amount, currency, cycle, anchor, monthDay, trial, leads, card, group, handled, snooze, told, ended, since }
+    private enum Key: String, CodingKey { case id, name, icon, amount, currency, cycle, anchor, monthDay, trial, leads, card, group, handled, paid, snooze, told, ended, since }
 
     /// 除了日期都可以缺，旧文件和手改过的文件也读得进来。离谱的数字收到合理范围，免得后面一算就崩
     public init(from decoder: Decoder) throws {
@@ -107,6 +109,7 @@ extension Subscription: Codable {
         card = try c.decodeIfPresent(String.self, forKey: .card) ?? ""
         group = try c.decodeIfPresent(String.self, forKey: .group) ?? ""
         handled = try c.decodeIfPresent(Day.self, forKey: .handled)
+        paid = try c.decodeIfPresent(Day.self, forKey: .paid)
         snooze = try c.decodeIfPresent(Snooze.self, forKey: .snooze)
         told = try c.decodeIfPresent(Told.self, forKey: .told)
         ended = try c.decodeIfPresent(Day.self, forKey: .ended)
@@ -119,7 +122,7 @@ extension Subscription: Codable {
         try c.encode(NSDecimalNumber(decimal: amount).description(withLocale: Money.plain), forKey: .amount)
         try c.encode(currency, forKey: .currency); try c.encode(cycle, forKey: .cycle); try c.encode(anchor, forKey: .anchor)
         try c.encodeIfPresent(monthDay, forKey: .monthDay); try c.encode(trial, forKey: .trial); try c.encode(leads, forKey: .leads); try c.encode(card, forKey: .card); try c.encode(group, forKey: .group)
-        try c.encodeIfPresent(handled, forKey: .handled); try c.encodeIfPresent(snooze, forKey: .snooze); try c.encodeIfPresent(told, forKey: .told); try c.encodeIfPresent(ended, forKey: .ended)
+        try c.encodeIfPresent(handled, forKey: .handled); try c.encodeIfPresent(paid, forKey: .paid); try c.encodeIfPresent(snooze, forKey: .snooze); try c.encodeIfPresent(told, forKey: .told); try c.encodeIfPresent(ended, forKey: .ended)
         if since != .distantPast { try c.encode(since, forKey: .since) }
     }
 }
@@ -139,12 +142,14 @@ public enum Status: Hashable, Sendable {
     case waiting(Charge)
     /// 这一期点过“知道了”
     case handled(Charge)
+    /// 这一期已经付过钱，等的是下一期
+    case paid(Charge, next: Charge)
     /// 过了预计扣款日还没处理，保留 7 天
     case passed(Charge, next: Charge)
     case ended(Day)
 
     public var charge: Charge? {
-        switch self { case .due(let c), .waiting(let c), .handled(let c), .passed(_, let c): c; case .ended: nil }
+        switch self { case .due(let c), .waiting(let c), .handled(let c), .paid(_, let c), .passed(_, let c): c; case .ended: nil }
     }
     public var isDue: Bool { if case .due = self { true } else { false } }
 }
@@ -166,16 +171,33 @@ extension Subscription {
         return charge(k)
     }
 
+    /// 下一次要付的。这一期付过了，就是再下一期
+    public func coming(from today: Day) -> Charge { let next = next(from: today); return next.day == paid ? charge(next.index + 1) : next }
+
+    /// 现在能标成“已付”的那一期。离扣款还远的不给标：人说的多半是刚过去的那一期，标错了，下一期就漏提醒。
+    /// due 是提醒上写明的那一期，只认它，不看远近
+    public func payable(on today: Day, due: Day? = nil) -> Charge? {
+        let charge: Charge? = switch status(on: today) {
+        case .passed(let last, _): last
+        case .due(let c), .handled(let c), .waiting(let c): !c.trialEnd && (due != nil || c.day - today <= min(30, cycle.shortestDays / 2)) ? c : nil
+        case .paid, .ended: nil
+        }
+        return due == nil || due == charge?.day ? charge : nil
+    }
+
+    public mutating func pay(_ charge: Charge) { paid = charge.day; if snooze?.due == charge.day { snooze = nil } }
+
     public var longestLead: Int { leads.max() ?? -1 }
 
     public func status(on today: Day) -> Status {
         if let ended { return .ended(ended) }
         let next = next(from: today)
+        if next.day == paid { return .paid(next, next: charge(next.index + 1)) }
         if next.day - today <= longestLead { return handled == next.day ? .handled(next) : .due(next) }
         if handled == next.day { return .handled(next) }
         if next.index > 0, !leads.isEmpty {
             let last = charge(next.index - 1)
-            if last.day != handled, today - last.day <= Self.passedDays, last.day >= Day(since, in: .gmt) - 1 { return .passed(last, next: next) }
+            if last.day != handled, last.day != paid, today - last.day <= Self.passedDays, last.day >= Day(since, in: .gmt) - 1 { return .passed(last, next: next) }
         }
         return .waiting(next)
     }
@@ -189,7 +211,7 @@ extension Subscription {
 
     /// 改了日期：从新日期重新推算，旧的确认和稍后都作废
     public mutating func setDate(_ day: Day, now: Date) {
-        anchor = day; monthDay = nil
+        anchor = day; monthDay = nil; paid = nil
         restart(now: now)
     }
 
@@ -197,14 +219,14 @@ extension Subscription {
     public mutating func setCycle(_ new: Cycle, today: Day, now: Date) {
         rebase(on: today)
         cycle = new
-        leads = leads.filter(allows)
+        leads = leads.filter(allows); paid = nil
         restart(now: now)
     }
 
     /// 打开试用后，下一个日期就是试用到期日
     public mutating func setTrial(_ on: Bool, today: Day, now: Date) {
         rebase(on: today)
-        trial = on
+        trial = on; paid = nil
         restart(now: now)
     }
 
@@ -226,7 +248,7 @@ extension Subscription {
 
     /// 把起点挪到下一次扣款日，同时记住最初选的是几号。按周算的没有“几号”，以下一次的日子为准
     private mutating func rebase(on today: Day) {
-        let next = next(from: today)
+        let next = coming(from: today)
         guard next.index > 0 else { return }
         let original = cycle.unit == .week ? next.day.parts.day : monthDay ?? anchor.parts.day
         anchor = next.day

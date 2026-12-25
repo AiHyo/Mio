@@ -340,5 +340,10 @@
  "不用记了": "Skip it",
  "选择货币": "Choose currency",
  "邮箱停着，等你处理": "mail is paused and needs you",
- "新版要读取存着的 Gmail 密码，macOS 会请你输入这台 Mac 的密码，可能会连着问两次。允许之后，以后更新不再问。": "The new version needs to read your saved Gmail password, so macOS will ask for this Mac’s password, maybe twice. Once you allow it, future updates won’t ask again."
+ "新版要读取存着的 Gmail 密码，macOS 会请你输入这台 Mac 的密码，可能会连着问两次。允许之后，以后更新不再问。": "The new version needs to read your saved Gmail password, so macOS will ask for this Mac’s password, maybe twice. Once you allow it, future updates won’t ask again.",
+ "已付": "Paid",
+ "自己付过了，这期不再提醒": "Already paid it yourself? No more reminders this time",
+ "%@这期已付": "%@ marked as paid",
+ "%@这期付过了？": "Already paid for %@?",
+ "%@已付，下次 %@": "%@ paid, next %@"
 }

@@ -79,6 +79,51 @@ func sub(_ name: String, cycle: Cycle = .monthly, _ day: Day, leads: [Int] = [3,
         #expect(s.status(on: Day(2027, 1, 22)).isDue)
     }
 
+    @Test func 这期已付_直接看下一期() {
+        var s = sub(Day(2026, 12, 29)); let next = s.charge(1)
+        #expect(s.payable(on: today) == s.charge(0))
+        s.pay(s.charge(0))
+        #expect(s.status(on: today) == .paid(s.charge(0), next: next) && s.coming(from: today) == next && s.payable(on: today) == nil)
+        #expect(!s.status(on: Day(2026, 12, 28)).isDue && !s.status(on: Day(2026, 12, 29)).isDue)
+        // 过了这一天就和平常一样，一月照常提醒
+        #expect(s.status(on: Day(2026, 12, 30)) == .waiting(next) && s.status(on: Day(2027, 1, 26)).isDue)
+        #expect(Ledger.upcoming([s], today: today).isEmpty && Ledger.upcoming([s], today: Day(2026, 12, 31)) == [Total(currency: "USD", amount: 10)])
+        #expect(Ledger.yearly([s]) == [Total(currency: "USD", amount: 120)])
+        let plan = ReminderPlan(zone: shanghai)
+        #expect(plan.due([s], now: at(Day(2026, 12, 28), 10)).isEmpty && plan.upcoming([s], after: at(today, 8)).first?.date == at(Day(2027, 1, 26), 9))
+    }
+
+    @Test func 扣款失败后才付的_标的是过去那一期() {
+        var s = sub(Day(2026, 12, 20))
+        #expect(s.status(on: today) == .passed(s.charge(0), next: s.charge(1)) && s.payable(on: today) == s.charge(0))
+        s.pay(s.charge(0))
+        #expect(s.status(on: today) == .waiting(s.charge(1)) && s.coming(from: today) == s.charge(1))
+    }
+
+    @Test func 离扣款还远的不给标_免得标错一期() {
+        // 刚扣过，下一期还有一个月：人说的“付过了”是刚过去的那一期
+        #expect(sub(Day(2027, 1, 23)).payable(on: today) == nil && sub(Day(2027, 1, 7)).payable(on: today) != nil)
+        #expect(sub(cycle: .yearly, Day(2027, 1, 23)).payable(on: today) != nil && sub(cycle: .yearly, Day(2027, 1, 24)).payable(on: today) == nil)
+        #expect(sub(cycle: .weekly, Day(2026, 12, 30)).payable(on: today) == nil && sub(cycle: .weekly, Day(2026, 12, 27)).payable(on: today) != nil)
+        // 提醒上写明是哪一期的，不看远近，但只认那一期
+        let far = sub(Day(2027, 1, 23)); #expect(far.payable(on: today, due: Day(2027, 1, 23)) == far.charge(0) && far.payable(on: today, due: Day(2026, 12, 23)) == nil)
+        // 试用还没开始付钱，退订了的不用付
+        var trial = sub(Day(2026, 12, 26)); trial.trial = true
+        var gone = sub(Day(2026, 12, 26)); gone.ended = today
+        #expect(trial.payable(on: today) == nil && gone.payable(on: today) == nil)
+    }
+
+    @Test func 付过之后改周期_看到的下次日期不变() {
+        var s = sub(Day(2026, 12, 31)); s.pay(s.charge(0))
+        s.setCycle(.quarterly, today: today, now: at(today, 9))
+        #expect(s.paid == nil && (0...1).map { s.charge($0).day.iso } == ["2027-01-31", "2027-04-30"])
+        var t = sub(Day(2026, 12, 29)); t.pay(t.charge(0)); t.setDate(Day(2027, 1, 30), now: at(today, 9))
+        #expect(t.paid == nil && t.coming(from: today).day == Day(2027, 1, 30))
+        // 退订又恢复，付过的还是付过的
+        var r = sub(Day(2026, 12, 29)); r.pay(r.charge(0)); r.ended = today; r.revive(now: at(today, 10))
+        #expect(r.status(on: today) == .paid(r.charge(0), next: r.charge(1)))
+    }
+
     @Test func 过期未处理保留七天() {
         let s = sub(Day(2026, 12, 25))
         #expect(s.status(on: Day(2026, 12, 26)) == .passed(s.charge(0), next: s.charge(1)))

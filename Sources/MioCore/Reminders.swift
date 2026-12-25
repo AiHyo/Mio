@@ -61,7 +61,7 @@ public struct ReminderPlan: Sendable {
 
     /// 某一期还没送到的提醒时刻，已经处理或正在“稍后”的不算
     private func moments(_ s: Subscription, _ charge: Charge) -> [Date] {
-        guard s.ended == nil, s.handled != charge.day else { return [] }
+        guard s.ended == nil, s.handled != charge.day, s.paid != charge.day else { return [] }
         let told = s.told.flatMap { $0.due == charge.day ? $0.on : nil }
         let regular = s.leads.map { charge.day - $0 }.filter { d in told.map { d > $0 } ?? true }.map(morning).filter { $0 > s.since }
         guard let snooze = s.snooze, snooze.due == charge.day else { return regular }
@@ -140,10 +140,10 @@ public enum Ledger {
         }
     }
 
-    /// 从今天算到第 days - 1 天，每一笔分别计入，周付可能有四五笔
+    /// 从今天算到第 days - 1 天，每一笔分别计入，周付可能有四五笔。已经付过的那期不算
     public static func upcoming(_ all: [Subscription], today: Day, days: Int = 30) -> [Total] {
         add(all.lazy.filter { $0.ended == nil }.flatMap { s in
-            var out: [(Decimal, String)] = [], charge = s.next(from: today)
+            var out: [(Decimal, String)] = [], charge = s.coming(from: today)
             while charge.day - today < days { out.append((s.amount, s.currency)); charge = s.charge(charge.index + 1) }
             return out
         })

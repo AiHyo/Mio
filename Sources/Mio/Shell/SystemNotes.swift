@@ -33,12 +33,10 @@ final class SystemNotes: NSObject, UNUserNotificationCenterDelegate {
     func setCategories() {
         func action(_ id: String, _ title: String) -> UNNotificationAction { UNNotificationAction(identifier: id, title: title) }
         func category(_ id: String, _ actions: [UNNotificationAction]) -> UNNotificationCategory { UNNotificationCategory(identifier: id, actions: actions, intentIdentifiers: []) }
-        let ok = action("ok", T("知道了")), two = action("two", T("2 小时后")), tomorrow = action("tomorrow", T("明天再提醒"))
-        // 来不及的“稍后”不给，所以分四种
-        center?.set([
-            category("due", [ok]), category("due-two", [ok, two]), category("due-tomorrow", [ok, tomorrow]), category("due-two-tomorrow", [ok, two, tomorrow]),
-            category("dues", [action("ok", T("全部知道了"))]), category("mail", [action("read", T("标为已读")), action("open", T("打开"))]),
-        ])
+        let ok = action("ok", T("知道了")), paid = action("paid", T("已付")), two = action("two", T("2 小时后")), tomorrow = action("tomorrow", T("明天再提醒"))
+        // 来不及的“稍后”不给，试用到期没有“已付”，所以各分四种
+        let later = [("", []), ("-two", [two]), ("-tomorrow", [tomorrow]), ("-two-tomorrow", [two, tomorrow])]
+        center?.set(Set(later.flatMap { [category("due" + $0.0, [ok, paid] + $0.1), category("trial" + $0.0, [ok] + $0.1)] } + [category("dues", [action("ok", T("全部知道了"))]), category("mail", [action("read", T("标为已读")), action("open", T("打开"))])]))
     }
 
     func refresh() { Task { await look() } }
@@ -102,7 +100,7 @@ final class SystemNotes: NSObject, UNUserNotificationCenterDelegate {
         guard !note.demo else { return c }
         if note.isMail { c.categoryIdentifier = "mail"; c.userInfo["letters"] = note.letters.map(Self.key); return c }
         c.userInfo["items"] = note.charges.map { "\($0.subscription.uuidString)|\($0.charge.day.iso)" }
-        c.categoryIdentifier = note.charges.count > 1 ? "dues" : "due" + model.plan.laterOptions(note.charges[0].charge, now: date).map { $0.0 == .twoHours ? "-two" : "-tomorrow" }.joined()
+        c.categoryIdentifier = note.charges.count > 1 ? "dues" : (note.charges[0].charge.trialEnd ? "trial" : "due") + model.plan.laterOptions(note.charges[0].charge, now: date).map { $0.0 == .twoHours ? "-two" : "-tomorrow" }.joined()
         return c
     }
 
@@ -129,6 +127,7 @@ final class SystemNotes: NSObject, UNUserNotificationCenterDelegate {
         let charges = items.compactMap(Self.item), letters = model.mail.letters.filter { keys.contains(Self.key($0)) }
         switch action {
         case "ok": for (id, day) in charges { model.handle(id, due: day, in: nil) }
+        case "paid": for (id, day) in charges { model.pay(id, due: day, in: nil) }
         case "two", "tomorrow":
             for (id, day) in charges {
                 guard let s = model.sub(id) else { continue }

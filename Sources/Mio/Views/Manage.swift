@@ -204,10 +204,8 @@ private struct SubsPane: View {
 
         private var note: Text {
             if let day = sub.ended { return Text(T("%@退订", Say.date(day, from: model.today))).font(.system(size: 12)).foregroundStyle(Ink.second) }
-            let next = sub.next(from: model.today)
-            if sub.status(on: model.today).isDue { return Text(next.trialEnd ? T("%@试用到期", Say.relative(next.day - model.today)) : T("%@扣款", Say.relative(next.day - model.today))).font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.hot) }
-            let date = Say.date(next.day, from: model.today)
-            return Text(next.trialEnd ? T("%@试用到期", date) : T("%@，%@", date, Say.every(sub.cycle))).font(.system(size: 12)).foregroundStyle(Ink.second)
+            let due = sub.status(on: model.today).isDue
+            return Text(Say.line(sub, today: model.today)).font(.system(size: 12, weight: due ? .semibold : .regular)).foregroundStyle(due ? Ink.hot : Ink.second)
         }
     }
 }

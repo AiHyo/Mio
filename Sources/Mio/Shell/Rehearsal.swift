@@ -73,6 +73,7 @@ enum Rehearsal {
             case "export": try? model.exportData().write(to: URL(filePath: arg))
             case "import": do { try model.importData(Data(contentsOf: URL(filePath: arg))) } catch { print("导入失败 \(error)") }
             case "handle": if let id = pick() { model.handle(id, in: nil) }
+            case "pay": if let id = pick() { model.pay(id, in: model.panel) }
             case "leads": if let s = model.active.first { model.change(s.id) { $0.leads = arg.split(separator: ",").compactMap { Int($0) } } }
             case "at": model.set { $0.remindAt = Int(arg) ?? 540 }
             case "end": if let id = pick() { model.unsubscribe(id, in: model.panel) }

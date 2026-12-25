@@ -34,7 +34,7 @@ struct SubscriptionForm: View {
     @State private var custom = false
     @State private var picking = false
 
-    private var next: Charge { sub.next(from: model.today) }
+    private var next: Charge { sub.coming(from: model.today) }
 
     var body: some View {
         VStack(spacing: 9) {
@@ -47,6 +47,8 @@ struct SubscriptionForm: View {
                 }
             }
             .padding(.init(top: 2, leading: 4, bottom: 5, trailing: 4))
+
+            if !isNew { PaidStrip(sub: sub) }
 
             group {
                 row(T("金额")) {
@@ -180,6 +182,25 @@ struct SubscriptionForm: View {
         .monospacedDigit().padding(.init(top: 0, leading: 14, bottom: 9, trailing: 12))
     }
     private var line: some View { Ink.line.frame(height: 1).padding(.leading, 14) }
+}
+
+/// 编辑页最上面：这一期是不是已经自己付过了
+struct PaidStrip: View {
+    @Environment(Model.self) private var model
+    @Environment(\.look) private var look
+    let sub: Subscription
+
+    var body: some View {
+        if case .paid(let c, _) = sub.status(on: model.today) {
+            strip { GlyphView(glyph: .check, size: 14, weight: 2.2).foregroundStyle(Ink.ok); Text(T("%@这期已付", Say.date(c.day, from: model.today))) } act: { Button(T("撤销")) { model.unpay(sub.id) }.buttonStyle(Pill()) }
+        } else if let c = sub.payable(on: model.today) {
+            strip { Text(T("%@这期付过了？", Say.date(c.day, from: model.today))) } act: { Button { model.pay(sub.id, due: c.day, in: nil) } label: { HStack(spacing: 5) { GlyphView(glyph: .check, size: 13, weight: 2); Text(T("已付")) } }.buttonStyle(Pill()) }
+        }
+    }
+
+    private func strip(@ViewBuilder _ text: () -> some View, @ViewBuilder act: () -> some View) -> some View {
+        HStack(spacing: 7) { text(); Spacer(minLength: 0); act() }.monospacedDigit().lineLimit(1).padding(.init(top: 7, leading: 14, bottom: 7, trailing: 8)).frame(minHeight: 43).panelCard(look.card, radius: 17).transition(.opacity)
+    }
 }
 
 struct CurrencyMenu: View {

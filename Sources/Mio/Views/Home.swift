@@ -147,7 +147,7 @@ struct SubsList: View {
 
     var body: some View {
         let all = model.active, due = all.filter { $0.status(on: model.today).isDue }, rest = all.filter { !$0.status(on: model.today).isDue }
-        let near = rest.filter { $0.next(from: model.today).day - model.today < 30 }, far = rest.filter { $0.next(from: model.today).day - model.today >= 30 }
+        let near = rest.filter { $0.coming(from: model.today).day - model.today < 30 }, far = rest.filter { $0.coming(from: model.today).day - model.today >= 30 }
         VStack(spacing: 8) {
             if model.subs.isEmpty {
                 Button { nav.add() } label: { HStack(spacing: 5) { GlyphView(glyph: .plus, size: 13, weight: 2); Text(T("添加订阅")) } }.buttonStyle(Pill(kind: .primary, wide: true)).padding(12).panelCard()
@@ -242,7 +242,8 @@ struct DueCard: View {
     @Environment(Flights.self) private var flights: Flights?
     let sub: Subscription
     let space: Namespace.ID
-    @State private var stamped = false
+    /// 猫盖的章：橙色是知道了，绿色是已付
+    @State private var stamp: Color?
     @State private var hover = false
 
     var body: some View {
@@ -259,10 +260,11 @@ struct DueCard: View {
                     Text(Money.text(sub.amount, sub.currency)).body13(.semibold).monospacedDigit()
                     Text(charge.trialEnd ? T("到期后%@", Say.every(sub.cycle)) : Say.every(sub.cycle)).note12()
                 }
-                .padding(.trailing, 21).opacity(stamped ? 0 : 1).animation(.easeOut(duration: 0.1), value: stamped)
+                .padding(.trailing, 21).opacity(stamp != nil ? 0 : 1).animation(.easeOut(duration: 0.1), value: stamp)
             }
             HStack(spacing: 7) {
-                Button(action: acknowledge) { HStack(spacing: 5) { GlyphView(glyph: .check, size: 13, weight: 2); Text(T("知道了")) } }.buttonStyle(Pill(kind: .card))
+                Button { press(Ink.orange) { model.handle(sub.id, in: nav) } } label: { HStack(spacing: 5) { GlyphView(glyph: .check, size: 13, weight: 2); Text(T("知道了")) } }.buttonStyle(Pill(kind: .card))
+                if !charge.trialEnd { Button(T("已付")) { press(Ink.ok) { model.pay(sub.id, due: charge.day, in: nav) } }.buttonStyle(Pill(kind: .card)).help(T("自己付过了，这期不再提醒")) }
                 if let snooze = sub.snooze, snooze.due == charge.day, snooze.until > Now.date {
                     Text(T("%@ %@ 再提醒", Say.relative(Day(snooze.until, in: .current) - model.today), Say.clock(snooze.until))).note12().monospacedDigit().padding(.leading, 4)
                 } else {
@@ -275,7 +277,7 @@ struct DueCard: View {
         .padding(.init(top: 11, leading: 12, bottom: 11, trailing: 12))
         .panelCard(Ink.due)
         .overlay(alignment: .trailing) {
-            if stamped { GlyphView(glyph: .paw, size: 74).foregroundStyle(Ink.orange).rotationEffect(.degrees(-14)).padding(.trailing, 20).transition(.scale(scale: 2.1).combined(with: .opacity)) }
+            if let stamp { GlyphView(glyph: .paw, size: 74).foregroundStyle(stamp).rotationEffect(.degrees(-14)).padding(.trailing, 20).transition(.scale(scale: 2.1).combined(with: .opacity)) }
         }
         .overlay { if model.cursor == sub.id { RoundedRectangle(cornerRadius: 19, style: .continuous).strokeBorder(Ink.accent.opacity(0.55), lineWidth: 2.5) } }
         .contentShape(.rect(cornerRadius: 19)).onTapGesture(perform: open)
@@ -285,10 +287,10 @@ struct DueCard: View {
 
     private func open() { flights?.out(sub, model.brand(sub)); nav.push(.edit(sub.id)) }
 
-    private func acknowledge() {
-        guard !stamped else { return }
-        Motion.run(Motion.pop) { stamped = true }
-        DispatchQueue.main.asyncAfter(deadline: .now() + (Motion.calm ? 0.1 : 0.33)) { model.handle(sub.id, in: nav) }
+    private func press(_ color: Color, then act: @escaping () -> Void) {
+        guard stamp == nil else { return }
+        Motion.run(Motion.pop) { stamp = color }
+        DispatchQueue.main.asyncAfter(deadline: .now() + (Motion.calm ? 0.1 : 0.33), execute: act)
     }
 }
 
@@ -314,30 +316,51 @@ struct SubRow: View {
     let sub: Subscription
     let space: Namespace.ID
     @State private var hover = false
+    @State private var stamped = false
+    /// 金额和箭头有多宽、“已付”有多宽：按钮盖在这一行上面，要知道摆在哪、给名字留多少
+    @State private var tail: CGFloat = 60
+    @State private var pill: CGFloat = 52
 
     var body: some View {
+        let due = sub.payable(on: model.today), shown = due != nil && (hover || stamped || model.cursor == sub.id)
         Button { flights?.out(sub, model.brand(sub)); nav.push(.edit(sub.id)) } label: {
             HStack(spacing: 11) {
                 BrandIcon(model.brand(sub), name: sub.name).modifier(TakeOff(id: sub.id)).matchedGeometryEffect(id: sub.id, in: space)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(sub.name).body13(.semibold).lineLimit(1)
-                    Text(line).note12().monospacedDigit().lineLimit(1)
+                    HStack(spacing: 4) {
+                        if case .paid = sub.status(on: model.today) { GlyphView(glyph: .check, size: 11, weight: 2.4).foregroundStyle(Ink.ok) }
+                        Text(Say.line(sub, today: model.today)).note12().monospacedDigit().lineLimit(1).minimumScaleFactor(0.85)
+                    }
                 }
+                .padding(.trailing, shown ? pill + 4 : 0)
                 Spacer(minLength: 0)
-                Text(Money.text(sub.amount, sub.currency)).body13(.medium).monospacedDigit()
-                GlyphView(glyph: .next, size: 13).foregroundStyle(hover ? Ink.second : Ink.third).offset(x: hover ? 3 : 0).padding(.leading, -4)
+                HStack(spacing: 7) {
+                    Text(Money.text(sub.amount, sub.currency)).body13(.medium).monospacedDigit()
+                    GlyphView(glyph: .next, size: 13).foregroundStyle(hover ? Ink.second : Ink.third).offset(x: hover ? 3 : 0)
+                }
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { tail = $0 }
             }
             .padding(.init(top: 6, leading: 9, bottom: 6, trailing: 8))
         }
-        .buttonStyle(Press()).onHover { h in withAnimation(Motion.base.swiftUI) { hover = h } }
+        .buttonStyle(Press())
+        .overlay(alignment: .trailing) {
+            ZStack {
+                if stamped { GlyphView(glyph: .paw, size: 34).foregroundStyle(Ink.ok).rotationEffect(.degrees(-14)).transition(.scale(scale: 2.1).combined(with: .opacity)) } else if shown, let due {
+                    Button(T("已付")) { pay(due) }.buttonStyle(Pill(kind: .card)).help(T("自己付过了，这期不再提醒"))
+                        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { pill = $0 }
+                        .transition(.scale(scale: 0.8, anchor: .trailing).combined(with: .opacity))
+                }
+            }
+            .padding(.trailing, tail + 8 + 11)
+        }
+        .onHover { h in withAnimation(Motion.base.swiftUI) { hover = h } }
     }
 
-    private var line: String {
-        let status = sub.status(on: model.today), next = sub.next(from: model.today), date = Say.date(next.day, from: model.today)
-        switch status {
-        case .handled: return next.trialEnd ? T("%@试用到期，不再提醒", Say.relative(next.day - model.today)) : T("%@扣款，不再提醒", Say.relative(next.day - model.today))
-        case .passed(let last, _): return T("%@，已过预计扣款日", Say.date(last.day, from: model.today))
-        default: return next.trialEnd ? T("%@试用到期", date) : T("%@，%@", date, Say.every(sub.cycle))
-        }
+    /// 猫先盖个章再挪走。这半秒里再点也不算，免得连点两下标到补上来的下一行
+    private func pay(_ due: Charge) {
+        guard !stamped else { return }
+        Motion.run(Motion.pop) { stamped = true }
+        DispatchQueue.main.asyncAfter(deadline: .now() + (Motion.calm ? 0.1 : 0.42)) { model.pay(sub.id, due: due.day, in: nav); stamped = false }
     }
 }

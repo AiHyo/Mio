@@ -98,7 +98,7 @@ final class CardController: NSObject {
 
     private func rest() { timer?.invalidate(); timer = nil; if let watcher { NSEvent.removeMonitor(watcher) }; watcher = nil }
 
-    enum Act { case open, ok, later(Date), read, view }
+    enum Act { case open, ok, paid, later(Date), read, view }
 
     private func act(_ a: Act) {
         guard let note = showing else { return }
@@ -107,6 +107,7 @@ final class CardController: NSObject {
         switch a {
         case .open: break
         case .ok: for r in note.charges { model.handle(r.subscription, due: r.charge.day, in: nil) }; close()
+        case .paid: for r in note.charges { model.pay(r.subscription, due: r.charge.day, in: nil) }; close()
         case .later(let date): for r in note.charges { model.snooze(r.subscription, due: r.charge.day, until: date, in: nil) }; close()
         case .read: model.mail.mark(note.letters.map(\.id), unread: false); model.onChange(); close()
         case .view: if note.letters.count == 1 { model.open(note.letters[0]); close() } else { close(); onOpen(true) }
