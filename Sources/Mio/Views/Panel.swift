@@ -53,6 +53,8 @@ struct PanelView: View {
     }
 
     private func report(_ page: Nav.Page?, _ h: CGFloat) {
+        // 比屏幕还长的都一样高，不用跟着变
+        let h = min(h, stage.limit)
         guard heights[page] != h else { return }
         if ready { Motion.run { heights[page] = h } } else { heights[page] = h; DispatchQueue.main.async { ready = true } }
     }

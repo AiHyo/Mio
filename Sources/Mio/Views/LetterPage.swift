@@ -108,54 +108,83 @@ private struct MailText: View {
     @Environment(\.openURL) private var openURL
     let mail: MailBody
     let more: () -> Void
+    private let pieces: [ArraySlice<MailBody.Block>]
+
+    init(mail: MailBody, more: @escaping () -> Void) { self.mail = mail; self.more = more; pieces = Self.pieces(mail.blocks) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if mail.blocks.isEmpty { Text(T("这封信里没有文字，多半是图片")).note12() }
-            // 长信只排看得见的那几段
-            if mail.blocks.count > 60 { LazyVStack(alignment: .leading, spacing: 0) { blocks } } else { blocks }
+            // 长信只排看得见的那几块
+            if pieces.count > 40 { LazyVStack(alignment: .leading, spacing: 0) { blocks } } else { blocks }
             if mail.cut { door(.out, T("后面还有，去 Gmail 里看")).padding(.top, 12) }
             ForEach(Array(mail.files.prefix(5).enumerated()), id: \.offset) { i, name in door(.clip, name).padding(.top, i == 0 ? 14 : 5) }
             if mail.files.count > 5 { door(.clip, T("还有 %d 个附件", mail.files.count - 5)).padding(.top, 5) }
         }
     }
 
+    /// 连着的几段并成一块，能一起选中，排起来也快。链接去的网站不同就分开：鼠标停在上面，要说得准去哪
+    private static func pieces(_ blocks: [MailBody.Block]) -> [ArraySlice<MailBody.Block>] {
+        func plain(_ b: MailBody.Block) -> Bool { b.kind == .text || b.kind == .title }
+        var out: [ArraySlice<MailBody.Block>] = [], hosts: [String] = [], room = 0
+        for i in blocks.indices {
+            let b = blocks[i], mine = b.hosts, whole = hosts.isEmpty ? mine : hosts
+            if let last = out.last?.last, plain(b), plain(last), b.quoted == last.quoted, b.indent == last.indent, mine.allSatisfy(whole.contains), room > 0 { out[out.count - 1] = blocks[out[out.count - 1].startIndex...i]; hosts = whole } else { out.append(blocks[i...i]); hosts = mine; room = 1500 }
+            room -= b.text.count
+        }
+        return out
+    }
+
     private var blocks: some View {
-        ForEach(Array(mail.blocks.enumerated()), id: \.offset) { i, b in
-            // 连着的几段引用，左边的竖线不断开
-            let gap: CGFloat = i == 0 ? 0 : !b.apart ? b.kind == .row ? 5 : 3 : b.kind == .title ? 15 : 10, joined = b.quoted && i > 0 && mail.blocks[i - 1].quoted
-            view(b).padding(.leading, CGFloat(max(0, min(b.indent, 5))) * 17)
+        ForEach(Array(pieces.enumerated()), id: \.offset) { i, piece in
+            // 连着的几块引用，左边的竖线不断开
+            let b = piece.first!, gap: CGFloat = i == 0 ? 0 : !b.apart ? b.kind == .row ? 5 : 3 : b.kind == .title ? 15 : 10, joined = b.quoted && i > 0 && pieces[i - 1].last!.quoted
+            view(piece).padding(.leading, CGFloat(max(0, min(b.indent, 5))) * 17)
                 .padding(.leading, b.quoted ? 12 : 0).padding(.top, joined ? gap : 0).overlay(alignment: .leading) { if b.quoted { Ink.fill2.frame(width: 2.5) } }
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.top, joined ? 0 : gap)
-                .help(b.hosts.joined(separator: "\n"))
+                .modifier(Whither(hosts: piece.flatMap(\.hosts)))
         }
     }
 
-    @ViewBuilder private func view(_ b: MailBody.Block) -> some View {
-        let size: CGFloat = b.small ? 11.5 : 13, tone = b.small || b.quoted ? Ink.second : Ink.text
+    @ViewBuilder private func view(_ piece: ArraySlice<MailBody.Block>) -> some View {
+        let b = piece.first!, size = Self.size(b)
         switch b.kind {
-        case .text: text(b.cells[0], size).foregroundStyle(tone)
-        case .title: text(b.cells[0], 16, .semibold)
-        case .item(let mark): text(b.cells[0], size).foregroundStyle(tone).overlay(alignment: .topLeading) { Text(mark).font(.system(size: size)).monospacedDigit().foregroundStyle(Ink.second).fixedSize().frame(width: 14, alignment: mark.count > 1 ? .trailing : .center).offset(x: -17) }
-        case .code: text(b.cells[0], 12).padding(.horizontal, 9).padding(.vertical, 7).frame(maxWidth: .infinity, alignment: .leading).background(Ink.fill, in: .rect(cornerRadius: 9, style: .continuous))
+        case .text, .title: text(piece)
+        case .item(let mark): text(piece).overlay(alignment: .topLeading) { Text(mark).font(.system(size: size)).monospacedDigit().foregroundStyle(Ink.second).fixedSize().frame(width: 14, alignment: mark.count > 1 ? .trailing : .center).offset(x: -17) }
+        case .code: text(piece).padding(.horizontal, 9).padding(.vertical, 7).frame(maxWidth: .infinity, alignment: .leading).background(Ink.fill, in: .rect(cornerRadius: 9, style: .continuous))
         case .button: if let url = b.cells[0].lazy.compactMap(\.link).first { Button { openURL(url) } label: { HStack(spacing: 5) { Text(b.text).lineLimit(1); GlyphView(glyph: .out, size: 12) } }.buttonStyle(Pill()) }
         case .row:
             HStack(alignment: .firstTextBaseline, spacing: 14) {
-                text(b.cells[0], size).foregroundStyle(b.small ? Ink.second : Ink.text.opacity(0.75)).frame(maxWidth: .infinity, alignment: .leading)
-                ForEach(Array(b.cells.dropFirst().enumerated()), id: \.offset) { _, cell in text(cell, size).foregroundStyle(tone).monospacedDigit().multilineTextAlignment(.trailing).layoutPriority(1) }
+                Self.set(Self.write(b.cells[0], size, b.small ? Ink.second : Ink.text.opacity(0.75))).frame(maxWidth: .infinity, alignment: .leading)
+                ForEach(Array(b.cells.dropFirst().enumerated()), id: \.offset) { _, cell in Self.set(Self.write(cell, size, Self.tone(b))).monospacedDigit().multilineTextAlignment(.trailing).layoutPriority(1) }
             }
         }
     }
 
-    private func text(_ runs: [MailBody.Run], _ size: CGFloat, _ weight: Font.Weight = .regular) -> some View {
+    private static func size(_ b: MailBody.Block) -> CGFloat { b.kind == .title ? 16 : b.kind == .code ? 12 : b.small ? 11.5 : 13 }
+    private static func tone(_ b: MailBody.Block) -> Color { b.small || b.quoted ? Ink.second : Ink.text }
+
+    private func text(_ piece: ArraySlice<MailBody.Block>) -> some View {
         var all = AttributedString()
-        for r in runs {
+        for b in piece {
+            if !all.characters.isEmpty {
+                all += "\n"
+                // 段落之间垫一行很矮的空行。复制出去，正好是空一行
+                if b.apart { var thin = AttributedString("\n"); thin.font = .system(size: b.kind == .title ? 8.5 : 4.3); all += thin }
+            }
+            all += Self.write(b.cells[0], Self.size(b), Self.tone(b), title: b.kind == .title)
+        }
+        return Self.set(all)
+    }
+
+    private static func set(_ s: AttributedString) -> some View { Text(s).font(.system(size: 13)).lineSpacing(2.5).tint(Ink.link).fixedSize(horizontal: false, vertical: true) }
+
+    private static func write(_ runs: [MailBody.Run], _ size: CGFloat, _ tone: Color, title: Bool = false) -> AttributedString {
+        runs.reduce(into: AttributedString()) { all, r in
             var a = AttributedString(r.text)
-            if r.code { a.font = .system(size: size - 0.5, design: .monospaced) } else if r.bold { a.font = .system(size: size, weight: .semibold) }
-            if let l = r.link { a.link = l; a.foregroundColor = Ink.link }
+            a.font = r.code ? .system(size: size - 0.5, design: .monospaced) : .system(size: size, weight: title || r.bold ? .semibold : .regular); a.foregroundColor = r.link == nil ? tone : Ink.link; a.link = r.link
             all += a
         }
-        return Text(all).font(.system(size: size, weight: weight)).lineSpacing(size > 14 ? 1 : 2.5).tint(Ink.link).fixedSize(horizontal: false, vertical: true)
     }
 
     /// 面板里看不了的，点了去 Gmail
@@ -166,6 +195,12 @@ private struct MailText: View {
         }
         .buttonStyle(Press()).help(T("在 Gmail 里打开"))
     }
+}
+
+/// 鼠标停在链接上，说清楚去哪个网站
+private struct Whither: ViewModifier {
+    let hosts: [String]
+    func body(content: Content) -> some View { if hosts.isEmpty { content } else { content.help(Set(hosts).sorted().joined(separator: "\n")) } }
 }
 
 /// 这封信是哪个订阅的商家寄来的。自己付过了，看着信就能标
