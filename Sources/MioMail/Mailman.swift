@@ -329,12 +329,13 @@ public actor Mailman {
         func ask(_ what: String, _ key: String) async throws -> [String: Token]? { try await command("UID FETCH \(id) (UID \(what))", limit: max(.zero, until - .now)).lazy.compactMap(\.fetched).first { f in Self.uid(f) == id && f.keys.contains { $0.hasPrefix(key) } } }
         if shapes[id] == nil { shapes[id] = try await ask("BODYSTRUCTURE", "BODYSTRUCTURE")?["BODYSTRUCTURE"].map(Shape.init) }
         guard let shape = shapes[id] else { return nil }
-        var all: [TextPart] = []; for p in shape.pieces.flatMap({ $0.html + $0.plain }) where !all.contains(p) { all.append(p) }
-        let parts = all.prefix(6)
+        // 最多取六段
+        var parts: [TextPart] = [], more = false
+        for p in shape.pieces.lazy.flatMap({ $0.html + $0.plain }) where !parts.contains(p) { if parts.count == 6 { more = true; break }; parts.append(p) }
         guard !parts.isEmpty else { return MailBody(files: shape.files) }
         guard let f = try await ask(parts.map { "BODY.PEEK[\($0.number)]<0.\(MailBody.room($0))>" }.joined(separator: " "), "BODY[") else { return nil }
         var got = MailBody(shape) { p in f.first { $0.key.hasPrefix("BODY[\(p.number)]") }?.value.data }
-        if parts.count < all.count { got.cut = true }
+        if more { got.cut = true }
         return got
     }
 

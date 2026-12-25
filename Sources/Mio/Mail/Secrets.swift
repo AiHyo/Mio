@@ -14,6 +14,8 @@ actor Secrets {
     /// Mio 自己存的，和 MioKey 存的，平时只有一份。每条旁边写着一个号，一次比一次大：两份都在的，号大的才对。
     /// 不看日期：小程序卡住时没办完的那次，可能过后才写进去，日期反而更晚
     private let own = "Mio Gmail", kept = "Mio · Gmail"
+    /// 发出去过的最大的号。没存成的也算，它可能过后才写进去
+    private var last = 0
 
     /// 允许一次就够，以后更新不再问
     static var lasting: Bool { rehearsing ? ProcessInfo.processInfo.environment["MIO_LOCKED"] == "last" : Keeper.here }
@@ -27,7 +29,8 @@ actor Secrets {
             if env["MIO_LOCKED"] != nil, !ask { return .locked }
             return (Self.fake.withLock { $0[account] } ?? env["MIO_PASS"]).map(Found.password) ?? .none
         }
-        for (name, number) in stored(account) {
+        guard let list = stored(account) else { return .locked }
+        for (name, number) in list {
             if name == kept, let p = Keeper.call("read", kept, account)?.password { return .password(p) }
             // 不在 MioKey 那里，或者它读不出来：自己去读，要弹窗也由 Mio 来弹。读到了就交给它，用户以后不会再被问
             switch find(name, account, ask: ask) {
@@ -41,7 +44,8 @@ actor Secrets {
 
     func save(_ password: String, for account: String) -> Bool {
         if Self.rehearsing { return Self.pretend { $0[account] = password } }
-        let number = (stored(account).first?.number ?? 0) + 1
+        guard let list = stored(account) else { return false }
+        last = max(last, list.first?.number ?? 0) + 1; let number = last
         if keep(password, account, number) { _ = drop(own, account, ask: false); return true }
         // 没有 MioKey，或者叫不动它：自己存着，下次再交。用户刚点过“连接”，这时 macOS 要问就让它问
         let value = [kSecValueData: Data(password.utf8), kSecAttrGeneric: Data(String(number).utf8)], status = SecItemUpdate(query(own, account) as CFDictionary, value as CFDictionary)
@@ -63,16 +67,37 @@ actor Secrets {
     /// 没人要的密码，悄悄删掉。排在手上的事后面，不等结果
     nonisolated func forget(_ account: String) { line.async { self.assumeIsolated { _ = $0.delete(account, ask: false) } } }
 
+    /// 只留正在用的这个邮箱的，多出来的悄悄删掉：上次没连成、换掉了，还没删完就退出的。启动时对一遍
+    nonisolated func tidy(keeping account: String?) { line.async { self.assumeIsolated { s in for a in s.accounts() where a != account { _ = s.delete(a, ask: false) } } } }
+
+    /// 存着哪些邮箱的。只看名字，不用问用户
+    func accounts() -> Set<String> {
+        #if DEBUG || REHEARSAL
+        if Self.rehearsing { return Set(Self.fakes) }
+        #endif
+        popups(false); defer { popups(true) }
+        return Set([kept, own].flatMap { name -> [String] in
+            var q = query(name, ""), out: CFTypeRef?; q[kSecAttrAccount] = nil; q[kSecReturnAttributes] = true; q[kSecMatchLimit] = kSecMatchLimitAll
+            SecItemCopyMatching(q as CFDictionary, &out)
+            return (out as? [[CFString: Any]])?.compactMap { $0[kSecAttrAccount] as? String } ?? []
+        })
+    }
+
     /// 退出前等手上的事办完，最多三秒
     nonisolated func finish() { let done = DispatchSemaphore(value: 0); line.async { done.signal() }; _ = done.wait(timeout: .now() + 3) }
 
-    /// 存着哪几份，该用的在前。号一样大的用 MioKey 那份；以前的 Mio 存的没有号，算最早。看号不用问用户
-    private func stored(_ account: String) -> [(name: String, number: Int)] {
-        let list = [kept, own].compactMap { name -> (name: String, number: Int)? in
+    /// 存着哪几份，该用的在前。号一样大的用 MioKey 那份；以前的 Mio 存的没有号，算最早。
+    /// 看号不用问用户，钥匙串锁着也看得到。查的时候出了错，返回空：分不清新旧，就不要猜
+    private func stored(_ account: String) -> [(name: String, number: Int)]? {
+        var list: [(name: String, number: Int)] = []
+        popups(false); defer { popups(true) }
+        for name in [kept, own] {
             var q = query(name, account), out: CFTypeRef?; q[kSecReturnAttributes] = true
-            popups(false); defer { popups(true) }
-            guard SecItemCopyMatching(q as CFDictionary, &out) != errSecItemNotFound else { return nil }
-            return (name, ((out as? [CFString: Any])?[kSecAttrGeneric] as? Data).flatMap { Int(String(decoding: $0, as: UTF8.self)) } ?? 0)
+            switch SecItemCopyMatching(q as CFDictionary, &out) {
+            case errSecSuccess: list.append((name, ((out as? [CFString: Any])?[kSecAttrGeneric] as? Data).flatMap { Int(String(decoding: $0, as: UTF8.self)) } ?? 0))
+            case errSecItemNotFound: continue
+            default: return nil
+            }
         }
         return list.count == 2 && list[1].number > list[0].number ? list.reversed() : list
     }
@@ -122,19 +147,24 @@ actor Secrets {
     #if DEBUG || REHEARSAL
     private static let rehearsing = ProcessInfo.processInfo.environment["MIO_REHEARSE"] != nil
     static var fakes: [String] { fake.withLock { $0.keys.sorted() } }
+    /// 假的钥匙串写在这里，退出以后还看得到，下次启动接着用
+    private static let file = URL(filePath: (ProcessInfo.processInfo.environment["MIO_HOME"] ?? "/dev/null") + "/钥匙串.json")
+    private static let fake = Mutex((try? JSONDecoder().decode([String: String].self, from: Data(contentsOf: file))) ?? [:])
     #else
     private static let rehearsing = false
-    #endif
     private static let fake = Mutex<[String: String]>([:])
+    #endif
     /// 每件事要等多久，存不存得进
     static let mood = Mutex((wait: 0.0, full: false))
     private static func pretend(_ edit: (inout [String: String]) -> Void) -> Bool {
         let m = mood.withLock { $0 }
         Thread.sleep(forTimeInterval: m.wait); guard !m.full else { return false }
-        fake.withLock { edit(&$0) }
-        #if DEBUG || REHEARSAL
-        if let home = ProcessInfo.processInfo.environment["MIO_HOME"] { try? JSONEncoder().encode(fakes).write(to: URL(filePath: home + "/钥匙串.json")) }  // 退出以后还看得到
-        #endif
+        fake.withLock {
+            edit(&$0)
+            #if DEBUG || REHEARSAL
+            try? JSONEncoder().encode($0).write(to: file)
+            #endif
+        }
         return true
     }
 }

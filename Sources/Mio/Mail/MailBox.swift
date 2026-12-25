@@ -61,7 +61,7 @@ import Synchronization
     func connect(_ address: String, password: String, primaryOnly: Bool) async -> String? {
         let (states, feed) = AsyncStream.makeStream(of: Mailman.State.self)
         self.primaryOnly = primaryOnly
-        clear(except: address)
+        clear(except: address); abandon(for: address)
         let mine = hire(address, password, trusted: false) { feed.yield($0) }
         manual = (mine, address)
         var problem: String? = T("连不上 Google，检查一下网络再试")
@@ -76,8 +76,8 @@ import Synchronization
         }
         limit.cancel()
         if mine == term, problem == nil, await !Secrets.shared.save(password, for: address) { problem = T("密码没能存进钥匙串") }
-        if manual?.term == mine { manual = nil }
-        guard mine == term else { forget(address); return problem ?? "" }
+        guard mine == term else { return problem ?? "" }
+        manual = nil
         if let problem {
             dismiss(); clear(except: account); forget(address)
             if state != .off, account != nil { state = .broken }
@@ -93,14 +93,17 @@ import Synchronization
     /// 别的邮箱的信不留着
     private func clear(except address: String?) { if shelf.account != address { shelf = .init(); letters = [] } }
 
-    /// 没连成的，存下的密码不留。正在用的、正在连的除外
-    private func forget(_ address: String) { if address != account, address != manual?.address { Secrets.shared.forget(address) } }
+    /// 没连成的，存下的密码不留。正在用的除外
+    private func forget(_ address: String) { if address != account { Secrets.shared.forget(address) } }
+
+    /// 连到一半的那个不要了。当场就排队删，不等它自己发现：退出的时候等不到
+    private func abandon(for next: String? = nil) { if let a = manual?.address, a != next { manual = nil; forget(a) } }
 
     /// 要退出了：攒着的写掉，连到一半的不留密码
-    func close() { save(); if let a = manual?.address { manual = nil; forget(a) } }
+    func close() { save(); abandon() }
 
     func disconnect() {
-        dismiss()
+        dismiss(); abandon()
         account = nil; state = .off; letters = []; shelf = .init(); owed = []
         saveTimer?.invalidate(); saveTimer = nil
         try? FileManager.default.removeItem(at: file)

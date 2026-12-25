@@ -67,7 +67,7 @@ final class App: NSObject, NSApplicationDelegate {
         model.mail.onChange = { [weak self] in self?.updateIcon() }
         model.mail.onFresh = { [weak self] in self?.newMail($0) }
         model.mail.onLocked = { [weak self] in self?.explain() }
-        model.mail.start(model.settings.mailAccount, primaryOnly: model.settings.primaryOnly)
+        model.mail.start(model.settings.mailAccount, primaryOnly: model.settings.primaryOnly); Secrets.shared.tidy(keeping: model.settings.mailAccount)
         apply(); ready = true; updateIcon()
         // 先弄清系统替我们弹过哪些，再看有没有该提醒的，免得同一条说两遍
         Task { await alarm.start(); service.look() }

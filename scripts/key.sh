@@ -35,10 +35,13 @@ switch a[1] {
 case "读": print(say(await Secrets.shared.read("cat", ask: false)))
 case "点了允许再读": print(say(await Secrets.shared.read("cat", ask: true)))
 case "存": print(await Secrets.shared.save(a[2], for: "cat") ? "好了" : "没成")
+case "存给": print(await Secrets.shared.save(a[3], for: a[2]) ? "好了" : "没成")
+case "收拾": Secrets.shared.tidy(keeping: a[2]); Secrets.shared.finish(); print(await Secrets.shared.accounts().sorted().joined(separator: " "))
 case "删": print(await Secrets.shared.delete("cat", ask: false) ? "好了" : "没成")
 case "卡住时连存两次":
     // 头一次卡在小程序里，过后才写进去；第二次叫不动它。都办完以后，要的是第二次的
     setenv("MIO_PATIENCE", "0.8", 1); setenv("MIO_SLOW", "5", 1); let one = await Secrets.shared.save("旧的", for: "cat")
+    if a.count > 2 { var c: SecKeychain?; SecKeychainOpen(getenv("MIO_CHAIN"), &c); SecItemDelete([kSecClass: kSecClassGenericPassword, kSecAttrService: "Mio Gmail", kSecMatchSearchList: [c!]] as CFDictionary) }  // 当作自己也没存成
     unsetenv("MIO_SLOW"); let two = await Secrets.shared.save("新的", for: "cat"); unsetenv("MIO_PATIENCE"); sleep(3)
     print(one, two, Keeper.call("read", "Mio · Gmail", "cat")?.password ?? "", say(await Secrets.shared.read("cat", ask: false)))
 case "歇一会儿再叫":
@@ -86,6 +89,8 @@ chain b2
 check "回话没写办没办成：不当成办好了，自己存着" "$(ask vague 存 秘密) $(ask vague 读)，听到 $(heard vague)" "好了 读到 秘密，听到 hello save秘密 "
 chain b4
 check "迟到的旧密码盖不住新的" "$(ask one 卡住时连存两次)" "true true 旧的 读到 新的"
+chain b6
+check "头一次哪儿都没存成，也不和第二次抢号" "$(ask one 卡住时连存两次 x)" "true true 旧的 读到 新的"
 check "办完一件，过几秒再办下一件，不用等" "$(ask one 歇一会儿再叫)" "读到 秘密 很快"
 chain b5
 check "钥匙串一直不回话：小程序自己退出，不拖住 Mio" "$(ask one 一直不回话) $(ask one 读)" "true 很快 读到 秘密"
@@ -106,6 +111,8 @@ check "叫不动小程序时自己存着的，比小程序那份新，用它，�
 check "在没有证书的版本里换了密码，用新的" "$(ask plain 存 更新的) $(ask plain 读)" "好了 读到 更新的"
 check "再换回来，也不会用旧的" "$(ask one 读)" "要点头"
 check "在没有证书的版本里断开，小程序那份删不掉，如实说" "$(ask plain 删) $(where)" "没成 无有"
+chain g; ask one 存 正在用的 >/dev/null; ask one 存给 dog 没删完的 >/dev/null; ask plain 存给 bird 别的版本存的 >/dev/null
+check "启动时对一遍：只留正在用的邮箱，别的版本存的删不掉就算了，不弹窗" "$(ask one 收拾 cat) $(ask one 读)" "bird cat 读到 正在用的"
 chain f
 # 连着办很多件事，中间不能卡住，也不能丢
 check "连着存读二十次" "$(for i in {1..20}; do ask one 存 第$i个 >/dev/null; [[ $(ask two 读) == "读到 第$i个" ]] && print -n . || print -n ✘; done)" "...................."

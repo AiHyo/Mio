@@ -660,7 +660,7 @@ def 第一次连接_列出未读但不弹():
     m = Mio(now=NOW, gmail=g); m.do('window mail', 1); m.fill('Gmail 地址', ME); m.fill('应用专用密码', 'wrong wrong wrong w'); m.press('连接'); m.do(0.6); assert '不是登录密码' in m.text(), m.text(); same(m.state()['邮箱'], 'off')
     m.fill('应用专用密码', 'abcd efgh ijkl mnop'); m.press('连接'); s = m.until('连上', lambda s: s['邮箱'] == 'live'); m.do(0.8)
     same(s['信'], [['GitHub', '=?乱=码', '你的 密钥 已添加', '未读'], ['Chase', '你的 12 月账单已经出来了', '还款截止日是 1 月 18 日。', '未读']]); same(m.state()['卡片'], '', '第一次不弹'); assert '连上了' in m.text(); same(m.saved()['settings']['mailAccount'], ME)
-    home = m.quit(); assert not any('abcdefghijklmnop' in p.read_text(errors='ignore') for p in Path(home).rglob('*') if p.is_file()), '密码不该写进文件'
+    home = m.quit(); assert not any('abcdefghijklmnop' in p.read_text(errors='ignore') for p in Path(home).rglob('*') if p.is_file() and p.name != '钥匙串.json'), '密码不该写进文件'  # 那个是演练用的假钥匙串
 
 @scene
 def 新邮件马上弹_多封合并():
@@ -822,7 +822,16 @@ def 连别的连到一半又回头连原来的_别的邮箱的信不留():
 @scene
 def 正在存密码时退出_不留下没人要的密码():
     g = Gmail(); m = Mio(now=NOW, gmail=g); m.do('key 1', 'window mail', 0.9); m.fill('Gmail 地址', ME); m.fill('应用专用密码', g.password); m.press('连接'); same(m.state()['钥匙串'], []); home = m.quit()
-    same((json.loads(Path(home, '钥匙串.json').read_text()), m.saved()['settings'].get('mailAccount')), ([], None))
+    same((json.loads(Path(home, '钥匙串.json').read_text()), m.saved()['settings'].get('mailAccount')), ({}, None))
+
+@scene
+def 退出时没删完的密码_下次启动补删():
+    # 先连好一个，再去连别的，密码正在慢慢存的时候又换一个、又退出
+    g = Gmail(); m = Mio(now=NOW, gmail=g)
+    def go(who): m.do('window mail', 0.9); m.fill('Gmail 地址', who); m.fill('应用专用密码', g.password); m.press('连接'); m.do('shut', 0.4)
+    go(ME); m.until('连上', lambda s: s['邮箱'] == 'live'); was = g.password; g.password = 'changedchangedch'; g.drop(); m.until('失效', lambda s: s['邮箱'] == 'broken', 8); m.do('key 4'); go('first@example.com'); go('second@example.com'); home = m.quit()
+    left = json.loads(Path(home, '钥匙串.json').read_text()); assert ME in left and len(left) > 1, left; g.password = was
+    m = Mio(home=home, now=NOW, gmail=g); m.until('接着连原来的', lambda s: s['邮箱'] == 'live'); same(m.state()['钥匙串'], [ME]); m.quit()
 
 @scene
 def 断开后马上退出_等密码删完():

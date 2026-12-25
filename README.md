@@ -66,7 +66,7 @@ Mio 很少打开，但一直开着，所以占用有上限，超了就不算做�
 
 ```sh
 scripts/test.sh           # 文字完整性和规则测试，第一次约二十秒
-scripts/key.sh            # 更新之后还读不读得到密码、冒充的要不要得到，约十秒
+scripts/key.sh            # 更新之后还读不读得到密码、冒充的要不要得到，约二十秒
 scripts/build.sh debug && scripts/rehearse.py   # 真的把应用开起来演一遍，自带假的 Gmail 和通知中心
 scripts/measure.py        # 量占用，约一分钟，超出上限就报错；加 --long 30 看连开半小时
 scripts/icon.sh           # 重新生成应用图标

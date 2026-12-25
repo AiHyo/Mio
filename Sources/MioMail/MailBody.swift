@@ -76,7 +76,7 @@ public struct MailBody: Equatable, Sendable {
         }
         for piece in shape.pieces {
             var r = read(piece.html)
-            if r.count < 40 { let other = read(piece.plain); if other.count > r.count { r = other } }
+            if r.count < 40 { let other = read(piece.plain); if other.count > r.count { r = other } else { r.cut = r.cut || other.cut } }
             blocks += r.blocks; cut = cut || r.cut; room -= r.count
         }
         if blocks.count > Self.mostBlocks { blocks.removeLast(blocks.count - Self.mostBlocks); cut = true }
@@ -108,7 +108,7 @@ extension MailBody {
             var some = Array(runs[i..<end])
             let words = shown.split { $0.isWhitespace || !$0.isASCII }.map(String.init), alone = words == [bare]
             if some.count == 1, alone, host(bare, alone: true) != nil { some[0].text = shown.replacingOccurrences(of: bare, with: short(bare)) }
-            if let real = url.host(), words.contains(where: { w in host(w, alone: alone).map { !same($0, real) } == true }) { some[some.count - 1].text += " (\(real))" }
+            if let real = url.host(), words.contains(where: { w in host(w, alone: alone).map { !same($0, real) } == true }) { some[some.count - 1].text += " (\(real.count > 44 ? "…" + real.suffix(40) : real))" }  // 是谁家的看结尾
             out += some; i = end
         }
         return out

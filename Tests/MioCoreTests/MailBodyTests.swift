@@ -96,6 +96,10 @@ private func show(_ r: MailBody) -> String {
         #expect(much.cut && much.count == MailBody.most && many.cut && many.blocks.count == MailBody.mostBlocks)
         // 刚好卡在上限的一整段，不能因为多数了一个空格就整段不要
         shape.pieces = [.init(html: [part("1", true)])]; let edge = MailBody(shape) { _ in pack("<p>\(String(repeating: "字", count: MailBody.most - 1)) y</p>") }; #expect(edge.cut && edge.count == MailBody.most - 1)
+        // 前一段正好写满，后一段一个字都放不下，也要说一声没显示全
+        shape.pieces = [.init(html: [part("1", true)]), .init(plain: [part("2", false)])]; let full = MailBody(shape) { pack($0.html ? "<p>\(String(repeating: "字", count: MailBody.most))</p>" : "放不下的") }; #expect(full.cut && full.count == MailBody.most)
+        // 写着一个网址、实际去另一个的，后面补上真正的去处；太长的只留结尾，是谁家的看结尾
+        #expect(MailBody.html("<a href=\"https://\(String(repeating: "a", count: 60)).\(String(repeating: "b", count: 60)).evil.com/x\">paypal.com</a>").text == "paypal.com (…" + String(repeating: "b", count: 31) + ".evil.com)")
         #expect(MailBody(shape) { _ in nil } == MailBody(files: ["发票.pdf"])); #expect(MailBody(shape) { $0.html ? Array(repeating: 65, count: MailBody.room($0)) : nil }.cut)
     }
 

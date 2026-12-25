@@ -26,8 +26,8 @@ enum Desk {
         return "identifier \"\(mio)\" and " + text[leaf.lowerBound...]
     }()
 
-    /// 几条线还通着；什么时候开始的
-    static let lines = Mutex(0), born = DispatchTime.now()
+    /// 几条线还通着；办到第几件；什么时候开始的
+    static let lines = Mutex(0), turn = Mutex(0), born = DispatchTime.now()
 
     /// 不管从哪条线来，都在主队列上一件一件办：Mio 等不及挂断了的那件，不会插到后来的中间，把新密码又换成旧的
     static func meet(_ peer: xpc_connection_t) {
@@ -38,8 +38,10 @@ enum Desk {
         xpc_connection_set_event_handler(peer) { m in
             if xpc_get_type(m) == XPC_TYPE_DICTIONARY {
                 guard let back = xpc_dictionary_create_reply(m) else { return }
-                // 钥匙串半分钟都不回话，就整个退出，不卡在后台
-                let late = DispatchWorkItem { _exit(1) }; DispatchQueue.global().asyncAfter(deadline: .now() + limit(m), execute: late); defer { late.cancel() }
+                // 钥匙串半分钟都不回话，就整个退出，不卡在后台。办完了没有要锁着看，免得到点时正好办完，误伤下一件
+                let mine = turn.withLock { $0 }
+                DispatchQueue.global().asyncAfter(deadline: .now() + limit(m)) { turn.withLock { if $0 == mine { _exit(1) } } }
+                defer { turn.withLock { $0 += 1 } }
                 let (said, password) = answer(m)
                 xpc_dictionary_set_int64(back, "said", said.rawValue); if let password { xpc_dictionary_set_string(back, "password", password) }
                 xpc_connection_send_message(peer, back)
