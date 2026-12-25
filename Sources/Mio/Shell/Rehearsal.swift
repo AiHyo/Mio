@@ -75,6 +75,8 @@ enum Rehearsal {
             case "policy": print("程序坞 \(NSApp.activationPolicy() == .regular ? "在" : "不在")")
             case "backdrop": Backdrop.show(dark: arg == "dark")
             case "shot": Camera.shoot(arg)
+            // 完全被别的窗口盖住时，系统不真的画，量出来的占用会小很多
+            case "cover": print(NSApp.windows.contains { $0.title == "Mio" && $0.isVisible && $0.occlusionState.contains(.visible) } ? "窗口露着" : "窗口被盖住")
             case "group": let p = arg.split(separator: " ").map(String.init); if p.count > 1 { model.rename(group: p[0], to: p[1]) } else { model.dissolve(group: arg, in: model.window) }
             case "cardgroup": let p = arg.split(separator: " ").map(String.init); if p.count > 1 { model.rename(cardGroup: p[0], to: p[1]) } else { model.dissolve(cardGroup: arg, in: model.window) }
             case "export": try? model.exportData().write(to: URL(filePath: arg))
@@ -100,8 +102,20 @@ enum Rehearsal {
                 }
             case "paste": if !model.pasteImage(into: arg == "window" ? model.window : model.panel) { print("没当成图") }
             case "currency": model.panel.draft?.chosen = arg; model.panel.draft?.priced = true; model.panel.draft?.sub.currency = arg  // 和在菜单里选一样
+            // 这封信的图：露出来的写多大，没取到的、还在等的
+            case "pics":
+                if case .letter(let m) = model.panel.pages.last, let b = model.mail.ready(m) {
+                    let a = model.mail.album(m, b)
+                    print("图 " + b.pictures.map { p in let s = a[p]; return s.missing ? "没有" : s.image == nil ? "等" : "\(Int(s.size!.width))×\(Int(s.size!.height))" }.joined(separator: " "))
+                }
             case "read": if let i = Int(arg), model.mail.letters.indices.contains(i) { model.panel.show(model.mail.letters[i]) }
             case "eye": if let i = Int(arg), model.mail.letters.indices.contains(i) { model.mail.eye(model.mail.letters[i]) }
+            // 最上面那一页往下滚几个点
+            case "scroll":
+                func all(_ v: NSView) -> [NSScrollView] { (v as? NSScrollView).map { [$0] } ?? v.subviews.flatMap(all) }
+                if let v = NSApp.windows.first(where: { $0.title == "Mio" && $0.isVisible })?.contentView.map(all)?.last, let d = v.documentView {
+                    let y = min(Double(arg) ?? 0, max(0, d.frame.height - v.contentSize.height)); v.contentView.scroll(to: NSPoint(x: 0, y: y)); v.reflectScrolledClipView(v.contentView); print("滚到 \(Int(y))，一共 \(Int(d.frame.height))，露出 \(Int(v.contentSize.height))")
+                }
             case "back": model.panel.pop()
             // 真的弹菜单会闪在用户屏幕上，所以直接做菜单里那一项的事
             case "aside": if case .letter(let m) = model.panel.pages.last { model.setAside(m, in: model.panel) }

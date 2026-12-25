@@ -112,20 +112,20 @@ private func gb(_ s: String) -> [UInt8] { Array(s.data(using: String.Encoding(ra
         func file(_ type: String, _ kind: String, _ name: Token = .atom("NIL"), _ how: Token = .atom("NIL")) -> Token { .list([.bytes(b(type)), .bytes(b(kind)), name, .atom("NIL"), .atom("NIL"), .bytes(b("base64")), .atom("10"), .atom("NIL"), how]) }
         func all(_ parts: Token..., kind: String = "mixed") -> Token { .list(parts + [.bytes(b(kind))]) }
         let picture = file("image", "png", words("name", "logo.png"))
-        func numbers(_ s: Shape) -> String { s.pieces.map { $0.plain.map(\.number).joined(separator: ",") + "/" + $0.html.map(\.number).joined(separator: ",") }.joined(separator: " ") }
-        #expect(numbers(Shape(text("plain"))) == "1/"); #expect(Shape(picture) == Shape(.atom("NIL")))
+        func numbers(_ s: Shape) -> String { s.pieces.map { $0.picture.map { "图" + $0.number } ?? $0.plain.map(\.number).joined(separator: ",") + "/" + $0.html.map(\.number).joined(separator: ",") }.joined(separator: " ") }
+        #expect(numbers(Shape(text("plain"))) == "1/"); #expect(Shape(picture).pieces.map(\.picture) == [PicturePart(number: "1", id: "", encoding: "base64", size: 10, name: "logo.png")]); #expect(Shape(picture).files.isEmpty)
         let usual = Shape(all(all(text("plain"), all(text("html"), picture, kind: "related"), kind: "alternative"), file("application", "pdf", words("name", "=?utf-8?B?5Y+R56WoLnBkZg==?=")), file("application", "pkcs7-signature", words("name", "smime.p7s"))))
-        #expect(usual.pieces[0].plain == [TextPart(number: "1.1", html: false, charset: "gbk", encoding: "base64")]); #expect(numbers(usual) == "1.1/1.2.1"); #expect(usual.files == ["发票.pdf"])
+        #expect(usual.pieces[0].plain == [TextPart(number: "1.1", html: false, charset: "gbk", encoding: "base64")]); #expect(numbers(usual) == "1.1/1.2.1 图1.2.2" && usual.pictures.count == 1); #expect(usual.files == ["发票.pdf"])
         // 当附件发来的文字不是正文；名字切成几段、写成百分号的也要拼回来；当附件发的图算附件
         let odd = Shape(all(text("plain", [.atom("NIL"), .list([.bytes(b("attachment")), words("filename", "说明.txt")])]), text("html", [], [.bytes(b("format")), .bytes(b("Flowed"))]), file("application", "zip", .atom("NIL"), .list([.bytes(b("ATTACHMENT")), words("filename*0*", "utf-8''%E8%B4%A6", "filename*1*", "%E5%8D%95.zip")])), file("image", "jpeg", words("name", "照片.jpg"), .list([.bytes(b("attachment")), .atom("NIL")]))))
-        #expect(numbers(odd) == "/2" && odd.pieces[0].html[0].flowed); #expect(odd.files == ["说明.txt", "账单.zip", "照片.jpg"])
+        #expect(numbers(odd) == "/2" && odd.pieces[0].html[0].flowed); #expect(odd.files == ["说明.txt", "账单.zip", "照片.jpg"] && odd.pictures.map(\.attached) == [true])
         // 同一段话的两种写法只看一种；前后两段的都要看。几截名字的先后按编号，不按写的顺序
         #expect(numbers(Shape(all(all(text("plain"), all(text("html"), file("application", "pdf"), text("html")), kind: "alternative"), text("plain")))) == "1.1/1.2.1,1.2.3 2/")
         // 选中的那种写法里夹着纯文本，也要按顺序留着；两份都是网页的，看后面那份
         #expect(numbers(Shape(all(text("plain"), all(text("html"), text("plain")), kind: "alternative"))) == "1/2.1,2.2"); #expect(numbers(Shape(all(text("plain"), text("html"), text("html"), kind: "alternative"))) == "1/3")
         // 网页那种里面还包着两种写法的：外面没有纯文本，就用里面那份
         let nested = all(all(text("plain"), text("html"), kind: "alternative"), picture, kind: "related")
-        #expect(numbers(Shape(all(nested, kind: "alternative"))) == "1.1.1/1.1.2"); #expect(numbers(Shape(all(text("plain"), nested, kind: "alternative"))) == "1/2.1.2")
+        #expect(numbers(Shape(all(nested, kind: "alternative"))) == "1.1.1/1.1.2 图1.2"); #expect(numbers(Shape(all(text("plain"), nested, kind: "alternative"))) == "1/2.1.2 图2.2")
         // 直接夹在里面转发的信也看得到；当附件发的只列名字
         func forward(_ letter: Token, _ how: Token = .atom("NIL")) -> Token { .list([.bytes(b("message")), .bytes(b("rfc822")), .atom("NIL"), .atom("NIL"), .atom("NIL"), .bytes(b("7bit")), .atom("900"), .list([.bytes(b("Thu, 24 Dec 2026 09:00:00 +0800")), .bytes(b("原来的标题"))]), letter, .atom("20"), .atom("NIL"), how]) }
         #expect(numbers(Shape(all(text("plain"), forward(text("html")), forward(all(text("plain"), text("html"), kind: "alternative"))))) == "1/ /2.1 3.1/3.2"); #expect(numbers(Shape(forward(text("plain")))) == "1.1/")

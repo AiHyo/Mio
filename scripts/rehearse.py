@@ -5,12 +5,13 @@
     scripts/rehearse.py 准点 夜里                           只跑名字里有这些字的
     scripts/build.sh check && scripts/rehearse.py --check  演和正式版同样优化的那份
 """
-import calendar, json, os, plistlib, shutil, subprocess, sys, tempfile, time
+import calendar, json, os, plistlib, shutil, struct, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from gmail import Gmail
+from pictures import Pictures, blank, png
 
 ROOT = Path(__file__).resolve().parent.parent
 APP = ROOT / 'build/Mio-dev.app/Contents/MacOS/Mio'
@@ -27,13 +28,13 @@ def told(due, on): return {'told': {'due': due, 'on': on}}
 class Mio:
     """启动一份 Mio，now 是假装的当前时间"""
 
-    def __init__(self, subs=(), now=None, settings=None, home=None, zone='Asia/Shanghai', gmail=None, wait=0.5, mode='quiet', notes=False, locked=False, reader=None):
+    def __init__(self, subs=(), now=None, settings=None, home=None, zone='Asia/Shanghai', gmail=None, wait=0.5, mode='quiet', notes=False, locked=False, reader=None, site=None):
         self.home = home or tempfile.mkdtemp(prefix='mio-')
         if home is None:
             Path(self.home, 'mio.json').write_text(json.dumps({'subscriptions': list(subs), 'settings': {'theme': 'light', **(settings or {})}}))
         if reader is not None: Path(self.home, 'reader.json').write_text(json.dumps(reader))
         # 从终端直接开的，系统不会带上 Info.plist 里写的环境，这里补上，和平时双击打开的一样
-        env = {**os.environ, **plistlib.loads((Path(APP).parent.parent / 'Info.plist').read_bytes()).get('LSEnvironment', {}), **({'MIO_READER': str(ROOT / 'scripts/reader.py')} if reader is not None else {}), 'MIO_HOME': self.home, 'MIO_REHEARSE': mode, 'TZ': zone, **({'MIO_NOW': now} if now else {}), **({'MIO_MAIL': str(gmail.port), 'MIO_PASS': gmail.password} if gmail else {}), **({'MIO_LOCKED': str(locked)} if locked else {}), **({'MIO_NOTES': '1' if notes == 'slow' else '0.02'} if notes else {})}
+        env = {**os.environ, **plistlib.loads((Path(APP).parent.parent / 'Info.plist').read_bytes()).get('LSEnvironment', {}), **({'MIO_READER': str(ROOT / 'scripts/reader.py')} if reader is not None else {}), 'MIO_HOME': self.home, 'MIO_PICS': str(site.port if site else 9), 'MIO_REHEARSE': mode, 'TZ': zone, **({'MIO_NOW': now} if now else {}), **({'MIO_MAIL': str(gmail.port), 'MIO_PASS': gmail.password} if gmail else {}), **({'MIO_LOCKED': str(locked)} if locked else {}), **({'MIO_NOTES': '1' if notes == 'slow' else '0.02'} if notes else {})}
         self.p = subprocess.Popen([APP], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
         time.sleep(wait)
 
@@ -776,12 +777,12 @@ def 换语言马上生效():
 
 ME = 'me@example.com'
 def write(home, subs): f = Path(home, '临时备份.json'); f.write_text(json.dumps({'subscriptions': subs})); return f
-def linked(g, home=None, notes=False, subs=(), ahead=True, **settings):
+def linked(g, home=None, notes=False, subs=(), ahead=True, site=None, **settings):
     """已经连好、第一次列完的状态。ahead=False 是正文一封都没能提前取到，点开了才去取"""
     if home is None:
         home = tempfile.mkdtemp(prefix='mio-'); Path(home, 'mio.json').write_text(json.dumps({'subscriptions': list(subs), 'settings': {'theme': 'light', 'mailAccount': ME, **settings}}))
     if not ahead: g.shy = list(g.letters)
-    m = Mio(home=home, now=NOW, gmail=g, notes=notes); m.until('连上', lambda s: s['邮箱'] == 'live')
+    m = Mio(home=home, now=NOW, gmail=g, notes=notes, site=site); m.until('连上', lambda s: s['邮箱'] == 'live')
     if not ahead: g.settle(); same(m.state()['取好'], []); g.shy = []
     return m
 
@@ -1082,6 +1083,94 @@ def 哪些邮件不弹():
     m.do('open', 0.6, 'tab mail', 0.3); g.put(subject='正看着邮件页'); m.until('直接出现在列表里', lambda s: s['未读'] == 2); same(m.state()['卡片'], ''); m.do('close', 0.4, 'window mail', 0.8); m.press('只提醒主要分类'); m.until('全部分类', lambda s: s['未读'] == 3); same(m.state()['卡片'], '', '切换分类不弹'); m.quit()
     m = Mio(home=m.home, now='2026-12-24T23:40:00', gmail=g); m.until('连上', lambda s: s['邮箱'] == 'live'); g.put(subject='夜里来的'); m.until('夜里也收', lambda s: s['未读'] == 4); same(m.state()['卡片'], '', '夜里只亮小点'); m.quit()
 
+
+# ---- 信里的图，去本机的假网站取 ----
+
+def poster(w):
+    """整封都是图：商标、一张大图切成三条、页脚一行小字，最后是一张记“打开了”的"""
+    w.put('cdn.example.com/logo.png', 280, 80, clear=True); [w.put(f'cdn.example.com/{i}.png', 1200, 500, (200, 60 * i, 90)) for i in (1, 2, 3)]
+    rows = ''.join(f'<tr><td><a href="https://www.example.com/go{i}"><img src="https://cdn.example.com/{i}.png" width=600 alt="第{i}条"></a></td></tr>' for i in (1, 2, 3))
+    return f'<table width=600><tr><td><img src="https://cdn.example.com/logo.png" width=140 alt="Webshare"></td></tr>{rows}</table><p style="font-size:11px">点这里退订</p><img src="https://t.example.com/open?u=1" width=1 height=1>'
+WHOLE = ['140×40', *['356×148'] * 3]
+
+def shown(m): return next((l[2:].split() for l in m.do('pics') if l.startswith('图 ')), [])
+def art(m, *want, limit=6):
+    """等到这封信的图成了这样"""
+    end = time.time() + limit
+    while (got := shown(m)) != list(want): assert time.time() < end, f'图应该是 {want}，实际是 {got}'; time.sleep(0.05)
+def helpers(m): return [int(x) for x in subprocess.run(['pgrep', '-P', str(m.p.pid)], capture_output=True, text=True).stdout.split()]
+
+@scene
+def 点开信才去取图_追踪的不取():
+    w, g = Pictures(), Gmail(); a = g.put('Webshare <hello@example.com>', '新功能', '看网页版', poster(w)); g.put(subject='别的', html=poster(w)); m = linked(g, site=w); m.until('提前取好正文', lambda s: len(s['取好']) == 2); m.do('open mail', 0.8, 'eye 1', 0.6); same(w.log, [], '没点开就不去取')
+    m.do('read 1'); art(m, *WHOLE); same(sorted(w.log), [f'cdn.example.com/{n}.png' for n in ('1', '2', '3', 'logo')]); assert not any('Mio' in h or 'ookie' in h for h in w.heads), w.heads[0]
+    m.until('看过了', lambda s: a.seen); t = m.text(); at = [t.index(x) for x in ('Webshare\n', '第1条', '第2条', '第3条', '点这里退订')]; same(at, sorted(at), '按原来的顺序'); assert '张图片' not in t, t; m.press('第2条'); same(m.state()['去了'], 'https://www.example.com/go2')
+    # 退回去再点开，图还在；收起面板就放掉，再打开重新取
+    m.do('back', 0.5, 'read 1'); same((shown(m), len(w.log)), (WHOLE, 4)); m.do('close', 0.6, 'open', 0.8); art(m, *WHOLE); same(len(w.log), 8); same({p.suffix for p in Path(m.quit()).rglob('*') if p.is_file()}, {'.json'}, '图不写进硬盘')
+
+@scene
+def 关着图看信_点一下才取():
+    w, g = Pictures(), Gmail(); a = g.put(subject='甲', html=poster(w)); g.put(subject='乙', html=poster(w)); m = linked(g, site=w, pictures=False); m.do('open mail', 0.8, 'read 1', 0.6); t = m.text(); assert '4 张图片没显示' in t and '第2条' in t, t; m.until('有字就算看过', lambda s: a.seen); same(w.log, [])
+    m.press('显示图片'); art(m, *WHOLE); m.do(0.4); assert '没显示' not in m.text(); m.do('back', 0.5, 'read 0', 0.6); assert '4 张图片没显示' in m.text(); same(len(w.log), 4, '只管那一封')
+    m.do('close', 0.4, 'window mail', 0.9); m.press('显示图片'); m.do('shut', 0.4, 'open', 0.8); art(m, *WHOLE); home = m.quit(); same(json.loads(Path(home, 'mio.json').read_text())['settings']['pictures'], True)
+    # 整封只有几个小图、又没有说明的，也要说一声，不能是一片空白
+    g = Gmail(); a = g.put(subject='甲', text=None, html=''.join(f'<img src="https://cdn.example.com/{i}.png" width=40 height=40>' for i in (1, 2))); m = linked(g, site=w, pictures=False); m.do('open mail', 0.8, 'read 0', 1); assert '2 张图片没显示' in m.text(), m.text(); same(a.seen, False); m.press('显示图片'); art(m, '40×40', '40×40'); m.until('图出来了', lambda s: a.seen); m.quit()
+
+@scene
+def 图没取到_说一声_能再试():
+    w, g = Pictures(), Gmail(); g.put(subject='甲', html=poster(w)); whole = w.files; w.files = {n: d for n, d in whole.items() if '1.png' in n}; m = linked(g, site=w); m.do('open mail', 0.8, 'read 0'); art(m, '没有', '356×148', '没有', '没有'); m.do(0.4); t = m.text(); assert '3 张图片没取到' in t and '第3条' in t, t
+    w.files = whole; m.press('再试一次'); art(m, *WHOLE); m.do(0.4); assert '没取到' not in m.text(); same(w.log.count('cdn.example.com/1.png'), 1, '有了的不重复取'); m.quit()
+
+@scene
+def 断着网点开的_连上后图自己出来():
+    w, g = Pictures(), Gmail(); g.put(subject='甲', html=poster(w)); whole = w.files; m = linked(g, site=w); m.until('提前取好正文', lambda s: s['取好']); w.files = {}; g.down = True; g.drop(); m.until('断线', lambda s: s['邮箱'] == 'offline')
+    m.do('open mail', 0.8, 'read 0'); art(m, *['没有'] * 4); w.files = whole; m.do(0.5); same(shown(m), ['没有'] * 4); g.down = False; m.until('连上', lambda s: s['邮箱'] == 'live', 9); art(m, *WHOLE); m.do(0.4); assert '没取到' not in m.text(); m.quit()
+
+@scene
+def 连上得比图早_没取到的也自己补():
+    w, g = Pictures(), Gmail(); g.put(subject='甲', html=poster(w)); whole = w.files; m = linked(g, site=w); m.until('提前取好正文', lambda s: s['取好']); w.files = {}; w.slow = {'cdn.example.com/2.png': 11}; g.down = True; g.drop(); m.until('断线', lambda s: s['邮箱'] == 'offline')
+    m.do('open mail', 0.8, 'read 0', 0.6); g.down = False; m.until('连上', lambda s: s['邮箱'] == 'live', 9); same(shown(m).count('等'), 1, '还有一张在等'); w.files = whole; w.slow = {}; art(m, *WHOLE, limit=14); m.do(0.4); assert '没取到' not in m.text(); m.quit()
+
+@scene
+def 取着大照片_到点照样再找一次新邮件():
+    """Gmail 说来了信，头一次没搜到，5 秒后要再找。那时照片还没取完，不能等它"""
+    g = Gmail(); g.put('妈妈 <mom@example.com>', '照片', None, '<p>昨天拍的</p><img src="cid:a@x" width=600>', photos=(('a@x', png(1200, 900, (200, 90, 60), heavy=3_000_000)),)); m = linked(g); g.settle(); m.do('open mail', 0.7); g.far, g.polite = 1.2, True; m.do('read 0', 2.5); g.put(subject='晚到的', lag=6)
+    m.until('照片没取完，信先到', lambda s: s['信'][0][1] == '晚到的', 21); same(shown(m)[0], '等'); m.quit()
+
+@scene
+def 并排的图少了一张_说明和链接还在():
+    w, g = Pictures(), Gmail(); w.put('e.example.com/1.png', 600, 600); cell = lambda i, more='padding:0 8px': f'<td style="{more}"><a href="https://www.example.com/go{i}"><img src="https://e.example.com/{i}.png" width=280 height=280 alt="第{i}双鞋"></a></td>'
+    g.put(subject='甲', html=f'<p>新到的</p><table><tr>{cell(1)}{cell(2)}</tr></table><table><tr>{cell(3)}{cell(4)}</tr></table>'); m = linked(g, site=w); m.do('open mail', 0.8, 'read 0'); art(m, '160×160', '没有', '没有', '没有'); m.do(0.4); t = m.text(); assert '3 张图片没取到' in t and all(f'第{i}双鞋' in t for i in (1, 2, 3, 4)), t; m.press('第2双鞋'); same(m.state()['去了'], 'https://www.example.com/go2'); m.quit()
+
+@scene
+def 离开这封信_小进程马上关掉():
+    w, g = Pictures(), Gmail(); a = g.put(subject='甲', html=poster(w)); w.slow = {'cdn.example.com/2.png': 4}; m = linked(g, site=w); same(helpers(m), []); m.do('open mail', 0.8, 'read 0'); art(m, '140×40', '356×148', '等', '356×148'); same(len(helpers(m)), 1); m.do('back', 1); same(helpers(m), [], '走开了')
+    w.slow = {}; m.do('read 0'); art(m, *WHOLE); m.do(0.4); same(helpers(m), [], '取完了'); same(w.log.count('cdn.example.com/1.png'), 1)
+    # 取到一半，小进程自己没了
+    w.slow = {'cdn.example.com/2.png': 4}; m.do('close', 0.6, 'open', 0.5); art(m, '140×40', '356×148', '等', '356×148'); [os.kill(p, 9) for p in helpers(m)]; art(m, '140×40', '356×148', '没有', '356×148'); m.do(0.4); assert '1 张图片没取到' in m.text(); m.do('close', 0.6); same(helpers(m), []); m.quit()
+
+@scene
+def 整封都是图的_图出来了才算看过():
+    w, g = Pictures(), Gmail(); a = g.put(subject='甲', html=poster(w)); w.slow = dict.fromkeys(w.files, 1.5); m = linked(g, site=w); m.do('open mail', 0.8, 'read 0', 1.1); same((a.seen, m.state()['未读']), (False, 1), '图还没出来'); m.until('图出来了', lambda s: a.seen, 5)
+    b = g.put(subject='乙', html=poster(w)); w.files = {}; w.slow = {}; m.do('back', 0.4); m.until('收到', lambda s: s['未读'] == 1); m.do('read 0'); art(m, *['没有'] * 4); m.do(0.9); same((b.seen, m.state()['未读']), (False, 1), '一张都没取到'); m.quit()
+
+@scene
+def 信里自己带着的照片_慢慢取也不耽误收信():
+    g = Gmail(); photo = png(1200, 900, (200, 90, 60), (60, 130, 90), heavy=2_400_000); a = g.put('妈妈 <mom@example.com>', '照片', None, '<p>昨天拍的</p><p><img src="cid:a@x" width=600></p><p>还有一张在后面</p>', photos=(('a@x', photo), ('b@x', png(300, 300)))); m = linked(g); g.settle(); m.do('open mail', 0.7); g.far, g.polite, n = 0.4, True, len(g.log); m.do('read 0', 0.7); g.gossip = a; g.put(subject='新来的', html='<p>你好</p>'); assert '还有一张在后面' in m.text()
+    m.until('新邮件照样到', lambda s: s['信'][0][1] == '新来的'); same(shown(m)[0], '等'); art(m, '356×267', '300×300', limit=14); asked = [i for i, l in enumerate(g.log) if i >= n and 'PEEK[2]' in l]; assert len(asked) > 3 and next(i for i, l in enumerate(g.log) if 'FETCH 102 ' in l and 'HEADER' in l) < asked[-1], g.log[n:]
+    # 取到一半断线，连上接着看
+    m.do('close', 0.6); g.settle(); m.do('open', 0.3); k = g.count('PEEK[2]'); m.do(0.7); assert g.count('PEEK[2]') > k; g.drop(); g.far = 0; m.until('连上', lambda s: s['邮箱'] == 'live', 9); art(m, '356×267', '300×300', limit=9); same(g.count('AUTHENTICATE'), 2); m.quit()
+
+@scene
+def 照片放在最前面的信_摘要和图都在():
+    g = Gmail(); g.put('妈妈 <mom@example.com>', '照片', '昨天在海边拍的', None, photos=[('a@x', png(300, 200), 'QUOTED-PRINTABLE'), ('b@x', png(200, 100))], lead=True); m = linked(g); m.do('open mail', 0.8); assert '昨天在海边拍的' in m.text(), m.text(); m.do('read 0'); art(m, '300×200', '200×100'); assert '昨天在海边拍的' in m.text(); m.quit()
+
+@scene
+def 图片网站乱来也不怕():
+    w, g = Pictures(), Gmail(); files = {'bomb.png': blank(8000, 7000), 'page.png': b'<html>' + b'x' * 5000, 'loop.png': 'https://e.example.com/loop.png', 'home.png': 'https://192.168.1.1/a.png', 'huge.png': png(9, 9, heavy=13_000_000), 'cut.png': png(600, 300, heavy=4000)[:3000], 'dot.png': png(1, 1), 'tall.png': blank(300, 160_000), 'good.png': png(600, 300)}
+    for n, d in files.items(): w.put('e.example.com/' + n, d)
+    g.put(subject='甲', html='<p>正文在这里</p>' + ''.join(f'<p><img src="https://e.example.com/{n}" alt="{n[:4]}图"></p>' for n in files)); m = linked(g, site=w); m.do('open mail', 0.8, 'read 0'); art(m, *['没有'] * 7, '300×20000', '356×178', limit=9); m.do(0.4); t = m.text(); assert '正文在这里' in t and '6 张图片没取到' in t, t; assert not any('192.168' in x for x in w.log), w.log; m.quit()
+
 @scene
 def 面板开着时在面板里说():
     g = Gmail(); m = linked(g); m.do('open', 0.7); g.put('Chase <bank@example.com>', '账单'); m.until('收到', lambda s: s['未读'] == 1); m.do(0.4); assert 'Chase 发来新邮件' in m.text(), m.text(); same(m.state()['卡片'], '')
@@ -1116,7 +1205,7 @@ if __name__ == '__main__':
     if not AX.exists() or AX.stat().st_mtime < (ROOT / 'scripts/ax.swift').stat().st_mtime:
         subprocess.run(['swiftc', '-O', ROOT / 'scripts/ax.swift', '-o', AX], check=True)
     picked = sorted(((n, f) for n, f in SCENES.items() if len(sys.argv) < 2 or any(a in n for a in sys.argv[1:])), key=lambda x: x[1].__doc__ is None)  # 有说明的那几个最久，先跑
-    warm = Mio(wait=0); warm.do('state'); warm.quit()  # 刚编译完第一次打开，系统要先检查签名，慢
+    warm = Mio(wait=0); warm.do('state'); warm.quit(); subprocess.run([Path(APP).parent / 'MioPic'], stdin=subprocess.DEVNULL)  # 刚编译完第一次打开，系统要先检查签名，慢
     with ThreadPoolExecutor(10) as pool: results = list(pool.map(run, picked))
     for name, error, t in results: print(f'{"✘" if error else "✓"} {name}  {t:.1f}s' + (f'\n    {error}' if error else ''))
     bad = sum(1 for r in results if r[1])

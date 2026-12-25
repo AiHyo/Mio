@@ -63,12 +63,10 @@ import UniformTypeIdentifiers
         }
     }
 
-    func cancel() { turn += 1; if let job { Self.stop(job) }; job = nil; target = nil; if reading { Motion.run { reading = false } } }
+    func cancel() { turn += 1; job?.halt(); job = nil; target = nil; if reading { Motion.run { reading = false } } }
 
-    /// 直接关掉。卡住的时候，好好说它也听不见
-    nonisolated private static func stop(_ p: Process) { if p.isRunning { kill(p.processIdentifier, SIGKILL) } }
     /// 到点就关。在主线程外面跑，所以要写在这里
-    nonisolated private static func guardian(_ p: Process) -> DispatchWorkItem { DispatchWorkItem { stop(p) } }
+    nonisolated private static func guardian(_ p: Process) -> DispatchWorkItem { DispatchWorkItem { p.halt() } }
 
     /// 开一个小进程，等它做完。正常做完的才有 output；late 是到点还没做完，被关掉的
     private func run(_ arguments: [String], _ input: Data?, limit: Double?, turn mine: Int) async -> (output: Data?, code: Int32, late: Bool) {

@@ -533,6 +533,8 @@ private struct MailPane: View {
                 if s.muted.isEmpty { Text(T("还没有")).note12() } else { Flow { ForEach(s.muted, id: \.self) { m in Chip(title: m, glyph: .close) { model.set { $0.muted.removeAll { $0 == m } } }.accessibilityLabel(T("恢复提醒 %@", m)) } }.frame(maxWidth: 280) }
             }
         }
+        Title(T("看信"))
+        Rows { Line(T("显示图片"), note: T("点开信才去取。发信人可能因此知道你看过，专门用来追踪的小图不取")) { Switch(T("显示图片"), s.pictures) { v in model.set { $0.pictures = v } } } }
         Title(T("通知"))
         Rows {
             Line(T("显示内容"), note: T("发件人、标题和一行摘要")) { Segments(options: [(true, T("完整显示")), (false, T("只说有新邮件"))], value: s.mailDetails) { v in model.set { $0.mailDetails = v } } }

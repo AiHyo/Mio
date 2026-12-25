@@ -16,7 +16,9 @@ import Synchronization
     @ObservationIgnored private var man: Mailman?
     @ObservationIgnored private var shelf = Mailman.Shelf()
     /// 提前取好的正文，不写进硬盘
-    @ObservationIgnored private var bodies: [UInt32: MailBody] = [:]
+    @ObservationIgnored private var bodies: [UInt32: MailBody] = [:] { didSet { albums.removeAll { bodies[$0.id] == nil } } }
+    /// 这几封信里的图，最近看的在最后
+    @ObservationIgnored private var albums: [(id: UInt32, album: Album)] = []
     @ObservationIgnored private let file: URL
     @ObservationIgnored private var saveTimer: Timer?
     @ObservationIgnored private var lastCheck = Date.distantPast
@@ -216,6 +218,18 @@ import Synchronization
 
     /// 取正文。没连上，或者这封已经不在列表里，就是空
     func read(_ letter: Letter) async -> MailBody? { if let man, now(letter) != nil { await man.read(letter.id, in: shelf.validity) } else { nil } }
+    /// 取信里带着的一张图
+    func read(_ p: PicturePart, of letter: Letter) async -> [UInt8]? { if let man, now(letter) != nil { await man.read(p, of: letter.id, in: shelf.validity) } else { nil } }
+
+    /// 一封信里的图。退回去再点开还在
+    func album(_ letter: Letter, _ body: MailBody) -> Album {
+        if let i = albums.firstIndex(where: { $0.id == letter.id }) { let old = albums.remove(at: i); if old.album.shots.count == body.pictures.count { albums.append(old); return old.album } }
+        let new = Album(body); albums.append((letter.id, new)); return new
+    }
+    /// 要去取图了。以前看的攒多了，先放掉最早的
+    func makeRoom(for album: Album) { var room = 12_000_000; for old in albums.reversed() where old.album !== album { room -= old.album.weight; if room < 0 { old.album.rest() } } }
+    /// 面板收起了，图都放掉，只记得每张多大
+    func rest() { albums.forEach { $0.album.rest() } }
 
     /// 网页打开后 Gmail 自己会标成已读
     func openInGmail(_ letter: Letter) {

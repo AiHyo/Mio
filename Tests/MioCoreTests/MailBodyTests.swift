@@ -3,24 +3,29 @@ import Testing
 @testable import MioCore
 @testable import MioMail
 
-/// 写成一行一段，方便核对。空一行是和上一段空开；[ ] 是链接，** 是粗体
+/// 写成一行一段，方便核对。空一行是和上一段空开；[ ] 是链接，** 是粗体；{ } 是图：在哪、多大、自带的说明
 private func show(_ r: MailBody) -> String {
     r.blocks.enumerated().map { i, b in
-        let kind = switch b.kind { case .text: ""; case .title: "# "; case .item(let m): m + " "; case .row: "| "; case .button: "( ) "; case .code: "` " }
-        let text = b.cells.map { $0.map { r in (r.bold ? "**" : "") + (r.link == nil ? r.text : "[\(r.text)]") + (r.bold ? "**" : "") }.joined() }.joined(separator: " | ").replacingOccurrences(of: "\n", with: "⏎")
+        let kind = switch b.kind { case .text: ""; case .title: "# "; case .item(let m): m + " "; case .row: "| "; case .button: "( ) "; case .code: "` "; case .image: b.rank == .joined ? "接 " : b.rank == .spread ? "并 " : "" }
+        let text = b.pictures.map(show).joined(separator: " ") + (b.kind == .image || b.pictures.isEmpty ? "" : " ") + b.cells.map { $0.map { r in (r.bold ? "**" : "") + (r.link == nil ? r.text : "[\(r.text)]") + (r.bold ? "**" : "") }.joined() }.joined(separator: " | ").replacingOccurrences(of: "\n", with: "⏎")
         return (b.apart && i > 0 ? "\n" : "") + String(repeating: "  ", count: max(0, b.indent - 1)) + (b.quoted ? "> " : "") + (b.small ? "小 " : "") + kind + text
     }.joined(separator: "\n")
+}
+private func show(_ p: MailBody.Picture) -> String {
+    let from = switch p.source { case .web(let u): u.lastPathComponent; case .cid(let id): "cid:" + id; case .part(let one): "第" + one.number + "块" }
+    let size = p.width == nil && p.height == nil ? "" : " " + [p.width, p.height].map { $0.map { "\(Int($0))" } ?? "?" }.joined(separator: "×"), all = from + size + (p.alt.isEmpty ? "" : " " + p.alt)
+    return "{" + (p.link == nil ? all : "[\(all)]") + "}"
 }
 
 @Suite struct 邮件正文 {
     @Test func 扣款失败的通知() {
         let r = MailBody.html("""
-            <html><head><style>.preheader{display:none!important} @media (max-width:600px){.a{display:none}}</style></head><body><span class="x preheader">预览文字</span><p><a href="https://www.dmit.io"><img src="logo.png" alt="DMIT"></a></p>
+            <html><head><style>.preheader{display:none!important} @media (max-width:600px){.a{display:none}}</style></head><body><span class="x preheader">预览文字</span><p><a href="https://www.dmit.io"><img src="https://www.dmit.io/logo.png" alt="DMIT" height="40"></a></p>
             <p class="a">Dear Alex,</p><p>Invoice No: 482913<br />Amount: $10.90 USD</p><p>Pay here:<br><a href="https://www.dmit.io/viewinvoice.php?id=482913">https://www.dmit.io/viewinvoice.php?id=482913</a></p>
             <p><strong>Invoice Items</strong></p><p>AS3 Pro TINY $10.90 USD<br />------------------------------<br />Total: $10.90 USD<br />------------------------------</p></body></html>
             """)
-        #expect(show(r) == "Dear Alex,\n\nInvoice No: 482913⏎Amount: $10.90 USD\n\nPay here:⏎[dmit.io/viewinvoice.php?id=482913]\n\n**Invoice Items**\n\nAS3 Pro TINY $10.90 USD\n\nTotal: $10.90 USD")
-        #expect(r.blocks[2].hosts == ["www.dmit.io"]); #expect(r.text.hasPrefix("Dear Alex,\n\nInvoice No: 482913\nAmount")); #expect(!r.cut)
+        #expect(show(r) == "{[logo.png ?×40 DMIT]}\n\nDear Alex,\n\nInvoice No: 482913⏎Amount: $10.90 USD\n\nPay here:⏎[dmit.io/viewinvoice.php?id=482913]\n\n**Invoice Items**\n\nAS3 Pro TINY $10.90 USD\n\nTotal: $10.90 USD")
+        #expect(r.blocks[3].hosts == ["www.dmit.io"]); #expect(r.text.hasPrefix("DMIT\n\nDear Alex,\n\nInvoice No: 482913\nAmount")); #expect(!r.cut && !r.pictorial)
     }
 
     @Test func 标题_按钮_页脚() {
@@ -73,7 +78,95 @@ private func show(_ r: MailBody) -> String {
     }
 
     @Test func 整封都是图() {
-        #expect(show(.html("<center><a href='https://s.example.com/1'><img src=a.jpg alt='全场五折'></a><img alt='logo.png'><img src='t.gif' width=1></center>")) == "[全场五折]"); #expect(MailBody.html("<img src=a.jpg>").blocks.isEmpty)
+        let r = MailBody.html("<center><a href='https://s.example.com/1'><img src='https://e.com/a.jpg' alt='全场五折'></a><br><img src='https://e.com/b.jpg'><img src='https://e.com/t.gif' width=1></center><p style='font-size:11px'>不想再收到，点这里退订</p>")
+        #expect(show(r) == "{[a.jpg 全场五折]}\n{b.jpg}\n\n小 不想再收到，点这里退订"); #expect(r.pictorial && r.text == "全场五折\n\n不想再收到，点这里退订")
+        // 只有几个小图、又没说明的，它们就是要紧的
+        let tiny = MailBody.html("<img src='https://e.com/1.png' width=40 height=40><img src='https://e.com/2.png' width=40 height=40>"); #expect(tiny.telling.count == 2 && tiny.pictorial); #expect(MailBody.html("<p>你好</p><img src='https://e.com/1.png' width=40 height=40>").telling.isEmpty)
+        // 地址不能用的，和浏览器一样看它自带的说明；说明只是个文件名的不要
+        #expect(show(.html("<a href='https://s.example.com/1'><img src=a.jpg alt='全场五折'></a><img alt='logo.png'>")) == "[全场五折]"); #expect(MailBody.html("<img src=a.jpg>").blocks.isEmpty)
+    }
+
+    @Test func 图在原来的位置() {
+        #expect(show(.html("<p>你好</p><img src='http://e.com/a.png' width=600 height=200><p>看图</p><p>上面<img src='//e.com/b.png' style='width:300px;height:auto' width=900 height=100>下面</p>")) == "你好\n\n{a.png 600×200}\n\n看图\n\n上面\n{b.png 300×100}\n下面")
+        let p = MailBody.html("<img src='https://e.com/a.png' width='50%' style='max-width:200px;max-height:80px;height:auto'>").pictures[0]
+        #expect(p.width == 300 && p.most == 200 && p.tallest == 80 && p.free && p.source == .web(URL(string: "https://e.com/a.png")!))
+        #expect(MailBody.html("<img src='http://e.com/a b.png'>").pictures[0].source == .web(URL(string: "https://e.com/a%20b.png")!))
+        // 网页邮箱把表情换成了小图，换回来；图标夹在一句话中间的不要，别把话断开
+        #expect(show(.html("<p>生日快乐<img alt='🎂' src='https://e.com/1.png'>！点<img src='https://e.com/arrow.png' width=12 height=12>这里</p>")) == "生日快乐🎂！点这里")
+    }
+
+    /// 一封信分成几段写的，图也是加起来算。多的不要，字照样都在
+    @Test func 图太多的() {
+        var shape = Shape(.atom("NIL")); shape.pieces = ["1", "2"].map { .init(html: [TextPart(number: $0, html: true, charset: nil, encoding: "8bit")]) }
+        for each in [50, 300] { let r = MailBody(shape) { Array((String(repeating: "<p><img src='https://e.com/a.png'></p>", count: each) + "<p>第\($0.number)段说完</p>").utf8) }; #expect(r.pictures.map(\.id) == Array(0..<MailBody.mostPictures) && r.cut && r.text == "第1段说完\n\n第2段说完") }
+        // 夹着上千张照片，也挤不掉后面的话
+        let photos = (1...1000).map { PicturePart(number: "\($0 + 2)", id: "", encoding: "base64", size: 900) }; shape.pictures = photos; shape.pieces = photos.map { .init(picture: $0) } + shape.pieces.suffix(1)
+        let r = MailBody(shape) { _ in Array("<p>都看完了</p>".utf8) }; #expect(r.pictures.count == MailBody.mostPictures && r.cut && r.text == "都看完了")
+    }
+
+    /// 图前面的表情、五角星是要给人看的；只有一条竖线、一个点的，是用来隔开的
+    @Test func 图前面的符号() {
+        for s in ["🎂", "★★★★☆", "→"] { #expect(show(.html("<p>\(s)<img src='https://e.com/a.png' width=300></p>")) == "\(s)\n{a.png 300×?}") }
+        for s in ["|", "·", "———"] { #expect(show(.html("<p>\(s)<img src='https://e.com/a.png' width=300></p>")) == "{a.png 300×?}") }
+    }
+
+    @Test func 追踪用的小图和占位的图不要() {
+        for s in ["src='https://e.com/a.gif' width=1 height=1", "src='https://e.com/a.gif' style='width:1px;height:1px'", "src='https://e.com/a.gif' width=600 height=1", "src='https://e.com/wf/open?u=1'", "src='https://e.com/a.gif' style='max-width:1px;max-height:1px'", "src='https://e.com/a.gif' style='max-width:1px'", "src='https://e.com/pixel.gif?id=1'", "src='https://e.com/a.png' style='display:none'", "src='https://192.168.1.1/a.png'", "src='https://e.com/side.png' width=8 height=300", "src='data:image/png;base64,AAAA'", ""] { #expect(MailBody.html("<p>字</p><img \(s)>").pictures.isEmpty, "\(s)") }
+        // 写着大小、有说明，或者能点的，是真的图
+        #expect(MailBody.html("<img src='https://e.com/pixel-9.png' alt='Pixel 9'><img src='https://e.com/open.png' width=300><a href='https://e.com'><img src='https://e.com/track.png'></a>").pictures.count == 3)
+    }
+
+    /// 一张大图切成几条寄来的，要能接回去；隔着空的，记得隔多高
+    @Test func 切开的大图() {
+        func slice(_ n: Int, _ style: String = "padding:0") -> String { "<tr><td style='\(style)'><img src='https://e.com/\(n).png' width=600 style='display:block'></td></tr>" }
+        let r = MailBody.html("<table cellpadding=0>\(slice(1))\(slice(2))\(slice(3, "padding:20px 0 10px"))<tr><td height=30></td></tr>\(slice(4))</table>")
+        #expect(show(r) == "{1.png 600×?}\n\n{2.png 600×?}\n\n{3.png 600×?}\n\n{4.png 600×?}"); #expect(r.blocks.map(\.air) == [0, 0, 20, 40])
+        let cells = { (style: String) in "<table><tr>" + (1...3).map { "<td style='\(style)'><img src='https://e.com/\($0).png' width=200 height=80></td>" }.joined() + "</tr></table>" }
+        let joined = MailBody.html(cells("padding:0")).blocks[0], spread = MailBody.html(cells("padding:0 10px")).blocks[0]
+        #expect(joined.rank == .joined && spread.rank == .spread && joined.pictures.count == 3)
+        // 三格一共 600 宽：接上的占满卡片，隔着空的让出两条缝；每格都是整数，加起来不多不少
+        #expect(joined.rooms(356, 328).map(\.room) == [119, 118, 119]); #expect(spread.rooms(356, 328).map(\.room) == [104, 104, 104])
+        // 比字宽一点、又占不满卡片的，缩到和字对齐
+        #expect(MailBody.html(cells("padding:0").replacingOccurrences(of: "width=200", with: "width=115")).blocks[0].rooms(356, 328).map(\.room) == [109, 110, 109])
+        // 格子多得一行放不下的，换行
+        #expect(MailBody.html("<table><tr>" + String(repeating: "<td style='padding:4px'><img src='https://e.com/1.png' width=60 height=60></td>", count: 20) + "</tr></table>").blocks[0].rank == .flow)
+        // 没写多宽的平分；放得下的不放大；单独一张可以占满卡片，在引用里的只到字那么宽
+        #expect(MailBody.html("<table><tr><td><img src='https://e.com/1.png'></td><td><img src='https://e.com/2.png' width=50 height=80></td></tr></table>").blocks[0].rooms(356, 328).map(\.room) == [178, 178])
+        #expect(MailBody.html("<table><tr><td><img src='https://e.com/1.png' width=100></td><td><img src='https://e.com/2.png' width=60 height=90></td></tr></table>").blocks[0].rooms(356, 328).map(\.room) == [100, 60])
+        #expect(MailBody.html("<img src='https://e.com/1.png'>").blocks[0].rooms(356, 328)[0] == (356, 328)); #expect(MailBody.html("<blockquote><img src='https://e.com/1.png'></blockquote>").blocks[0].rooms(356, 328)[0] == (316, 316))
+    }
+
+    @Test func 图标跟着它的字() {
+        let icon = "<img src='https://e.com/i.png' width=24 height=24>"
+        #expect(show(.html("<table><tr><td>\(icon)</td><td>发货了，明天就能送到你手上</td></tr></table>")) == "{i.png 24×24} 发货了，明天就能送到你手上"); #expect(show(.html("<p>\(icon) 发货了</p>")) == "{i.png 24×24} 发货了")
+        // 一格商标、一格几个图标的，分成两行；一排社交图标并在一起；带图标的账单，还是账单明细
+        #expect(show(.html("<table><tr><td><img src='https://e.com/logo.png' width=140 height=40></td><td>\(icon)\(icon)</td></tr></table>")) == "{logo.png 140×40}\n\n{i.png 24×24} {i.png 24×24}")
+        #expect(show(.html("<a href='https://x.com/a'>\(icon)</a> | <a href='https://e.com/b'>\(icon)</a>")) == "{[i.png 24×24]} {[i.png 24×24]}")
+        #expect(show(.html("<table><tr><td>\(icon)</td><td>月费</td><td>$10.90</td></tr></table>")) == "| {i.png 24×24} 月费 | $10.90")
+        // 大图在字的左边，先图后字
+        #expect(show(.html("<table><tr><td><img src='https://e.com/shoe.jpg' width=200 height=200></td><td><p>跑鞋</p><p>还剩两双，颜色有蓝色和白色</p></td></tr></table>")) == "{shoe.jpg 200×200}\n\n跑鞋\n\n还剩两双，颜色有蓝色和白色")
+        #expect(show(.html("<a href='https://e.com/1' style='padding:8px;background:#000'>甲</a><a href='https://e.com/2' style='padding:8px;background:#000'>乙</a>")) == "( ) [甲] | [乙]")
+    }
+
+    @Test func 信里自己带着的图() {
+        func part(_ n: String, _ id: String, attached: Bool = false, name: String = "") -> PicturePart { PicturePart(number: n, id: id, encoding: "base64", size: 900, name: name, attached: attached) }
+        var shape = Shape(.atom("NIL")); shape.files = ["海报.png", "发票.pdf"]
+        let a = part("2", "a@x"), b = part("3", "b@x", attached: true, name: "海报.png"), c = part("4", "")
+        shape.pieces = [.init(html: [TextPart(number: "1", html: true, charset: nil, encoding: "8bit")]), .init(picture: a), .init(picture: c)]; shape.pictures = [a, b, c]
+        let r = MailBody(shape) { _ in Array("<p>图在下面，一共有两张，都是信里自己带着的</p><img src='cid:a@x' width=300><img src='CID:b%40x'><img src='cid:找不到'>".utf8) }
+        // 正文里用到的放在用它的地方；没用到的留在后面；当附件寄、正文里又用了的，不算附件
+        #expect(show(r) == "图在下面，一共有两张，都是信里自己带着的\n\n{第2块 300×?} {第3块}\n\n{第4块}"); #expect(r.files == ["发票.pdf"]); #expect(r.pictures.map(\.id) == [0, 1, 2])
+        // 只有一张照片的信
+        shape.pieces = [.init(picture: c)]; shape.pictures = [c]; let one = MailBody(shape) { _ in nil }; #expect(show(one) == "{第4块}" && one.pictorial)
+        // 网页那份只有一张找不到的图，就看纯文本那份
+        shape.pieces = [.init(html: [TextPart(number: "1", html: true, charset: nil, encoding: "8bit")], plain: [TextPart(number: "2", html: false, charset: nil, encoding: "8bit")])]
+        #expect(show(MailBody(shape) { Array(($0.html ? "<img src='cid:找不到'>" : "账单在这里").utf8) }) == "账单在这里")
+        // 太大、不会去取的，也一样
+        shape.pictures = [PicturePart(number: "3", id: "大@x", encoding: "base64", size: PicturePart.most + 1)]; #expect(show(MailBody(shape) { Array(($0.html ? "<img src='cid:大@x'>" : "账单在这里").utf8) }) == "账单在这里")
+        // 藏起来的、小得看不见的，不会又跑到信末；当附件寄的还是附件。没写名字的，谁也对不上
+        shape.files = ["海报.png"]; shape.pieces = [.init(html: [TextPart(number: "1", html: true, charset: nil, encoding: "8bit")]), .init(picture: a), .init(picture: c)]; shape.pictures = [a, b, c]
+        let hid = MailBody(shape) { _ in Array("<p>这封信里藏着两张不给人看的图，还有一张没写清楚是哪张</p><img src='cid:a@x' style='display:none'><img src='cid:b@x' width=1 height=1><img src='cid:' alt='标志'>".utf8) }
+        #expect(show(hid) == "这封信里藏着两张不给人看的图，还有一张没写清楚是哪张\n\n标志\n\n{第4块}" && hid.files == ["海报.png"])
     }
 
     @Test func 纯文本里被拆开的行() {
@@ -89,6 +182,8 @@ private func show(_ r: MailBody) -> String {
         var shape = Shape(.atom("NIL")); shape.pieces = [.init(html: [part("2", true)], plain: [part("1", false)])]; shape.files = ["发票.pdf"]
         let plain = pack("纯文本里写得很全，一共有四十来个字，这样才看得出来到底用的是哪一份，再凑几个字就够了。")
         #expect(show(MailBody(shape) { $0.html ? pack("<p>网页那份也写得很全，一共有四十来个字，这样才看得出来到底用的是哪一份，再凑几个字就够了。</p>") : plain }).hasPrefix("网页")); let r = MailBody(shape) { $0.html ? pack("<img src=a>") : plain }; #expect(show(r).hasPrefix("纯文本")); #expect(r.files == ["发票.pdf"])
+        // 整封都是图的，不拿纯文本顶替；只有一个小图标的不算
+        #expect(show(MailBody(shape) { $0.html ? pack("<img src='https://e.com/a.jpg'>") : plain }) == "{a.jpg}"); #expect(show(MailBody(shape) { $0.html ? pack("<img src='https://e.com/a.jpg' width=20 height=20>") : plain }).hasPrefix("纯文本"))
         // 不是两种写法，而是前后两段的，两段都要
         shape.pieces = [.init(html: [part("1", true)]), .init(plain: [part("2", false)])]; #expect(show(MailBody(shape) { $0.html ? pack("<p>账单在上面</p>") : pack("付款说明在下面") }) == "账单在上面\n\n付款说明在下面")
         // 每一段都没超，加起来超了，也只显示那么多
@@ -120,9 +215,15 @@ private func show(_ r: MailBody) -> String {
     }
 
     /// 存心写得很怪的，也不能把 Mio 拖住
-    @Test(.timeLimit(.minutes(1)), arguments: ["<svg>", "<div>", "</div>", "<b><table><td>", "<!--", "<a href=", "<li>", "<style>.a{", "&", "a.", "<p>----------", "<br>x", "[cid:", "https://a.com/", ")", "-", "<b></i>", "<ul></ol>", "<i><p>x</i>", "<table><tr><td>x", "a\u{FE0F}", "\u{200D}"]) func 很怪的邮件也很快(piece: String) {
+    @Test(.timeLimit(.minutes(1)), arguments: ["<svg>", "<div>", "</div>", "<b><table><td>", "<!--", "<a href=", "<li>", "<style>.a{", "&", "a.", "<p>----------", "<br>x", "[cid:", "https://a.com/", ")", "-", "<b></i>", "<ul></ol>", "<i><p>x</i>", "<table><tr><td>x", "a\u{FE0F}", "\u{200D}", "<img src='https://e.com/a.png' width=20>", "<table><tr><td><img src='https://e.com/a.png'>", "<img style='width:", "<img src='cid:a'>x"]) func 很怪的邮件也很快(piece: String) {
         let s = "https://example.com/x" + String(repeating: piece, count: 300_000 / piece.utf8.count) + "x)", t = ContinuousClock.now
         _ = MailBody.html(s); _ = MailBody.plain(s); #expect(ContinuousClock.now - t < .seconds(3))
+    }
+
+    /// 一长串标点后面跟着几千个小图标，不能每个图标都把标点从头看一遍
+    @Test(.timeLimit(.minutes(1))) func 标点后面一堆小图标() {
+        let s = String(repeating: ".", count: 29_000) + "字" + String(repeating: "<img src=cid:a width=9>", count: 11_000), t = ContinuousClock.now
+        #expect(MailBody.html(s).blocks.count == 1); #expect(ContinuousClock.now - t < .seconds(1))
     }
 
     /// 标签名和类名都很长很多时，也不能乘起来

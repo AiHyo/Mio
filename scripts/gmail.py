@@ -4,8 +4,8 @@ from email.header import Header
 
 
 class Letter:
-    def __init__(self, uid, who, subject, text, html, category, seen, age, lag, files):
-        self.uid, self.who, self.subject, self.text, self.html, self.category, self.seen = uid, who, subject, text, html, category, seen; self.files = files
+    def __init__(self, uid, who, subject, text, html, category, seen, age, lag, files, photos, lead):
+        self.uid, self.who, self.subject, self.text, self.html, self.category, self.seen = uid, who, subject, text, html, category, seen; self.files, self.photos, self.lead = files, [(*p, 'BASE64')[:3] for p in photos], lead
         self.date = time.strftime('%d-%b-%Y %H:%M:%S +0000', time.gmtime(time.time() - age)); self.stamp = time.time() - age; self.shown = time.time() + lag
         name, address = re.match(r'(.*?)\s*<(.*)>', who).groups()
         self.head = f'From: {Header(name, "utf-8").encode()} <{address}>\r\nSubject: {Header(subject, "utf-8", maxlinelen=60).encode()}\r\n\r\n'.replace('\n ', '\r\n ').replace('\r\r', '\r').encode()
@@ -15,13 +15,15 @@ class Letter:
     def shape(self):
         one = [f'("TEXT" "{k}" ("CHARSET" "UTF-8") NIL NIL "BASE64" {len(t)} 1 NIL NIL NIL)' for k, t in self.parts()]
         main = one[0] if len(one) == 1 else f'({"".join(one)} "ALTERNATIVE" ("BOUNDARY" "x") NIL NIL)'
+        photos = [f'("IMAGE" "PNG" NIL "<{c}>" NIL "{how}" {len(p) * 4 // 3} NIL ("INLINE" NIL) NIL)' for c, p, how in self.photos]; before, after = (photos, []) if self.lead else ([], photos)
         more = [f'("APPLICATION" "PDF" ("NAME" "{n}") NIL NIL "BASE64" 9000 NIL ("ATTACHMENT" ("FILENAME" "{n}")) NIL)' for n in (Header(f, 'utf-8').encode() for f in self.files)]
-        return f'({main}{"".join(more)} "MIXED" ("BOUNDARY" "y") NIL NIL)' if more else main
+        return f'({"".join([*before, main, *after, *more])} "MIXED" ("BOUNDARY" "y") NIL NIL)' if photos or more else main
 
     def body(self, n):
-        """n 是第几块，“1.2”是第一块里的第二块"""
-        parts = self.parts(); numbers = ['1'] if len(parts) == 1 else ['1.1', '1.2'] if self.files else ['1', '2']
-        return base64.encodebytes(parts[numbers.index(n)][1].encode()).replace(b'\n', b'\r\n')
+        """n 是第几块，“1.2”是第一块里的第二块。图排在文字后面，lead 是排在前面"""
+        parts, at = self.parts(), len(self.photos) + 1 if self.lead else 1; numbers = [f'{at}'] if len(parts) == 1 else [f'{at}.1', f'{at}.2'] if self.files or self.photos else ['1', '2']
+        if n in numbers: return base64.encodebytes(parts[numbers.index(n)][1].encode()).replace(b'\n', b'\r\n')
+        _, data, how = self.photos[int(n) - (1 if self.lead else 2)]; return base64.encodebytes(data).replace(b'\n', b'\r\n') if how == 'BASE64' else b'=\r\n'.join(b''.join(b'=%02X' % x for x in data[i:i + 25]) for i in range(0, len(data), 25))
 
 
 def about(cmd, letters):
@@ -35,6 +37,8 @@ class Gmail:
         self.refuse, self.validity, self.slow = None, 7, 0
         # 每次都顺口说一句没有编号的“有变化”，写成 EXISTS 就是每次都说又多了一封；取正文时插一句“这封在手机上读过了”；同时最多有过几条连接
         self.chatty, self.sneak, self.most, self.extra = False, False, 0, 0
+        # 正忙着答话时来的信，下次答话前先说一声。平时不说，等它自己来问
+        self.polite, self.owed = False, {}
         # 含有这几个字的命令，想几秒再回答；一来一回要多久，真的 Gmail 隔着大洋要 0.25 秒
         self.lazy, self.think, self.far = None, 1, 0
         # 这几封的正文先不给；这几封一来取正文就断线
@@ -46,10 +50,10 @@ class Gmail:
 
     # ---- 剧本里用的 ----
 
-    def put(self, who='GitHub <noreply@example.com>', subject='新邮件', text='正文的第一行', html=None, category='primary', seen=False, age=0, quiet=False, lag=0, files=()):
-        """lag 是说了来信之后，还要过几秒才搜得到。真的 Gmail 就会这样"""
+    def put(self, who='GitHub <noreply@example.com>', subject='新邮件', text='正文的第一行', html=None, category='primary', seen=False, age=0, quiet=False, lag=0, files=(), photos=(), lead=False):
+        """photos 是信里自己带着的图：名字、内容，编码不是 base64 的再写上编码。lag 是说了来信之后，还要过几秒才搜得到。真的 Gmail 就会这样"""
         with self.lock:
-            m = Letter(self.next, who, subject, text, html, category, seen, age, lag, files); self.next += 1; self.letters.append(m)
+            m = Letter(self.next, who, subject, text, html, category, seen, age, lag, files, photos, lead); self.next += 1; self.letters.append(m)
             if not quiet: self._tell(f'* {len(self.letters)} EXISTS')
             return m
 
@@ -83,6 +87,7 @@ class Gmail:
 
     def _tell(self, line):
         for c in list(self.idle): self._send(c, line)
+        if self.polite: [self.owed.setdefault(c, []).append(line) for c in self.live - self.idle]
 
     def _send(self, c, data):
         if self.dead: return
@@ -119,6 +124,7 @@ class Gmail:
                         answer = self._answer(tag, cmd)
                 if answer:
                     if self.lazy and self.lazy in cmd: time.sleep(self.think)
+                    for line in self.owed.pop(c, []): self._send(c, line)
                     self._send(c, answer)
         except OSError: pass
         finally: self.idle.discard(c); self.live.discard(c); c.close()
@@ -152,7 +158,7 @@ class Gmail:
                 if 'FLAGS' in want: item.append(b'FLAGS (\\Seen)' if m.seen else b'FLAGS ()')
                 if 'BODYSTRUCTURE' in want: item.append(b'BODYSTRUCTURE ' + m.shape().encode())
                 if 'HEADER.FIELDS' in want: item.append(b'BODY[HEADER.FIELDS (FROM SUBJECT)] {%d}\r\n%s' % (len(m.head), m.head))
-                for p in re.finditer(r'BODY\.PEEK\[([\d.]+)\]<0\.(\d+)>', want): b = m.body(p[1])[:int(p[2])]; item.append(b'BODY[%s]<0> {%d}\r\n%s' % (p[1].encode(), len(b), b))
+                for p in re.finditer(r'BODY\.PEEK\[([\d.]+)\]<(\d+)\.(\d+)>', want): b = m.body(p[1])[int(p[2]):][:int(p[3])]; item.append(b'BODY[%s]<%d> {%d}\r\n%s' % (p[1].encode(), int(p[2]), len(b), b))
                 out += b'* %d FETCH (%s)\r\n' % (n, b' '.join(item))
             return out + f'{tag} OK Success\r\n'.encode()
         return f'{tag} BAD Unknown command'

@@ -3,7 +3,8 @@ import SwiftUI
 
 /// 能接收键盘输入、但不会把前面的应用挤到后面去的面板
 final class KeyPanel: NSPanel {
-    override var canBecomeKey: Bool { true }
+    /// 演练时不拿键盘，不然用电脑的人正在打的字会落进来
+    override var canBecomeKey: Bool { !Shelf.quiet }
     override var canBecomeMain: Bool { false }
 }
 
@@ -37,7 +38,7 @@ final class PanelController: NSObject, NSWindowDelegate {
 
     /// 平常打开会接着上次没填完的；写了 first 就是专门来看某一页的，在亮出来之前先翻过去
     func open(_ first: (() -> Void)? = nil) {
-        guard !isOpen else { first?(); window?.makeKeyAndOrderFront(nil); return }
+        guard !isOpen else { first?(); if let window { Shelf.present(window) }; return }
         if window != nil { teardown() }
         if let first { first() } else { model.resume() }
         guard let screen = status.screen else { return }
@@ -75,7 +76,7 @@ final class PanelController: NSObject, NSWindowDelegate {
     private func teardown() {
         unwatch()
         window?.orderOut(nil); window?.contentView = nil; window?.delegate = nil; window?.close(); window = nil; stage = nil; closing = false
-        model.panel.rest(); model.cursor = nil; model.tab = .subs
+        model.panel.rest(); model.mail.rest(); model.cursor = nil; model.tab = .subs
         Memory.trim()
     }
 

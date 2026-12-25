@@ -191,12 +191,20 @@ public struct TextPart: Hashable, Sendable {
     public var number: String, html: Bool, charset: String?, encoding: String, flowed = false
 }
 
+/// 信里带着的一张图是第几块、多大。attached 是当附件寄的，正文里也可能用到
+public struct PicturePart: Equatable, Sendable {
+    public var number: String, id: String, encoding: String, size: Int, name = "", attached = false
+    /// 比这还大的不取
+    public static let most = 16_000_000
+}
+
 /// 一封信由哪几块组成，从 BODYSTRUCTURE 里看出来
 public struct Shape: Equatable, Sendable {
     /// 一段正文。html 和 plain 是同一段话的两种写法，看一种就够：有网页的那种（里面也可能夹着纯文本），和尽量用纯文本的那种
-    public struct Piece: Equatable, Sendable { public var html: [TextPart] = [], plain: [TextPart] = [] }
+    /// picture 是直接夹在信里的一张图，手机上发照片就是这样
+    public struct Piece: Equatable, Sendable { public var html: [TextPart] = [], plain: [TextPart] = [], picture: PicturePart? }
     /// 从前到后的几段，多半只有一段
-    public var pieces: [Piece] = [], files: [String] = []
+    public var pieces: [Piece] = [], files: [String] = [], pictures: [PicturePart] = []
 
     public init(_ t: Token) { walk(t, "", 0) }
     private init() {}
@@ -205,18 +213,19 @@ public struct Shape: Equatable, Sendable {
         guard let items = t.items, let first = items.first, depth < 20 else { return }
         if first.items != nil {
             let children = items.prefix { $0.items != nil }, choice = items.dropFirst(children.count).first?.string?.uppercased() == "ALTERNATIVE"
-            var piece = Piece(), inner: [TextPart] = []
+            var piece = Piece(), inner: [TextPart] = [], loose: [Piece] = []
             for (i, child) in children.enumerated() {
                 let n = number.isEmpty ? "\(i + 1)" : "\(number).\(i + 1)"
                 guard choice else { walk(child, n, depth + 1); continue }
                 // 几种写法里，越靠后的越完整
-                var one = Shape(); one.walk(child, n, depth + 1); files += one.files
+                var one = Shape(); one.walk(child, n, depth + 1); files += one.files; pictures += one.pictures; loose += one.pieces.filter { $0.picture != nil }
                 let parts = one.pieces.flatMap { $0.html.isEmpty ? $0.plain : $0.html }
                 if parts.contains(where: \.html) { piece.html = parts; inner = one.pieces.contains { !$0.html.isEmpty && !$0.plain.isEmpty } ? one.pieces.flatMap { $0.plain.isEmpty ? $0.html : $0.plain } : [] } else if !parts.isEmpty { piece.plain = parts }
             }
             // 这一层没有纯文本的，网页那种里面可能还包着一份
             if piece.plain.isEmpty { piece.plain = inner }
             if piece != Piece() { pieces.append(piece) }
+            pieces += loose
             return
         }
         guard items.count >= 6, let type = first.string?.uppercased(), let kind = items[1].string?.uppercased() else { return }
@@ -232,9 +241,13 @@ public struct Shape: Equatable, Sendable {
             walk(items[8], inner.first?.items == nil ? n + ".1" : n, depth + 1)
             return
         }
-        // 正文里用的图、电子签名，不算附件
-        guard attached || type != "IMAGE", !kind.contains("SIGNATURE"), let name = how?.dropFirst().first.flatMap({ Self.param("FILENAME", $0) }) ?? Self.param("NAME", items[2]), !name.isEmpty else { return }
-        files.append(name)
+        let name = how?.dropFirst().first.flatMap { Self.param("FILENAME", $0) } ?? Self.param("NAME", items[2]) ?? ""
+        if type == "IMAGE", ["PNG", "JPEG", "JPG", "PJPEG", "GIF", "WEBP", "HEIC"].contains(kind) {
+            let p = PicturePart(number: number.isEmpty ? "1" : number, id: items[3].string?.trimmingCharacters(in: CharacterSet(charactersIn: "<> ")) ?? "", encoding: items[5].string ?? "base64", size: items.count > 6 ? max(0, items[6].string.flatMap(Int.init) ?? 0) : 0, name: name, attached: attached)
+            pictures.append(p); if !attached { pieces.append(Piece(picture: p)); return }
+        }
+        // 电子签名不算附件
+        if !name.isEmpty, !kind.contains("SIGNATURE") { files.append(name) }
     }
 
     /// 名字里有中文的，会写成 NAME*，或者切成几段 NAME*0、NAME*1

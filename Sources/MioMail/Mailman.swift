@@ -21,6 +21,7 @@ public actor Mailman {
 
     private enum Signal: Sendable { case opened(Int), blocked(Int), closed(Int), reply(Reply), broken, timeout(Int), nudge, work }
     private enum Job: Sendable { case mark([UInt32], read: Bool), read(UInt32, Int) }
+    private enum Catch: Sendable { case body(MailBody), picture([UInt8]) }
 
     /// 隔这么久续一次。协议要求不超过 29 分钟。
     private static let renew = Duration.seconds(24 * 60)
@@ -34,6 +35,8 @@ public actor Mailman {
     private static let mostRounds = 20
     /// 面板里不用滚动就能看到的这几封，正文提前取好，点开不用等。连同刚看过的，最多留这么多封
     private static let front = 10, mostBodies = 14
+    /// 信里带的图一口一口取，中间让得开新邮件和刚点开的信。一口多少字节，看上一口取得快不快
+    private var bite = 200_000
 
     private let server: Server, account: String, password: String
     private let onState: @Sendable (State) -> Void
@@ -46,7 +49,9 @@ public actor Mailman {
     private var waiter: CheckedContinuation<Signal, Never>?
     private var jobs: [Job] = []
     /// 等着看正文的；已经知道由哪几块组成的邮件，再取正文就少问一次
-    private var readers: [Int: CheckedContinuation<MailBody?, Never>] = [:], lastReader = 0, shapes: [UInt32: Shape] = [:]
+    private var readers: [Int: CheckedContinuation<Catch?, Never>] = [:], lastReader = 0, shapes: [UInt32: Shape] = [:]
+    /// 等着看的图，和取到一半的
+    private var photos: [(id: UInt32, part: PicturePart, reader: Int)] = [], halves: [Int: [UInt8]] = [:]
     /// 取好的正文，只在内存里；最近取的排在后面
     private var bodies: [UInt32: MailBody] = [:], order: [UInt32] = []
     /// 鼠标停着的那封，多半马上要点。提前取不到的不反复取
@@ -117,11 +122,23 @@ public actor Mailman {
     public func read(_ id: UInt32, in validity: UInt32) async -> MailBody? {
         guard validity == shelf.validity else { return nil }
         if let b = bodies[id] { return b }
+        return if case .body(let b) = await wait(id, nil) { b } else { nil }
+    }
+
+    /// 取信里带着的一张图，交出来的是 base64
+    public func read(_ p: PicturePart, of id: UInt32, in validity: UInt32) async -> [UInt8]? {
+        guard validity == shelf.validity else { return nil }
+        return if case .picture(let b) = await wait(id, p) { b } else { nil }
+    }
+
+    private func wait(_ id: UInt32, _ part: PicturePart?) async -> Catch? {
         lastReader += 1
         let me = lastReader
         return await withTaskCancellationHandler {
             await withCheckedContinuation { c in
-                if over || Task.isCancelled { c.resume(returning: nil) } else { readers[me] = c; jobs.append(.read(id, me)); post(.work) }
+                if over || Task.isCancelled { c.resume(returning: nil); return }
+                readers[me] = c; if let part { photos.append((id, part, me)) } else { jobs.append(.read(id, me)) }
+                post(.work)
             }
         } onCancel: { Task { await self.hand(nil, to: me) } }
     }
@@ -129,9 +146,9 @@ public actor Mailman {
     /// 鼠标停在这封上，先取起来
     public func eye(_ id: UInt32) { if bodies[id] == nil, !missing.contains(id), slips < 3 { eyed = id; post(.work) } }
 
-    private func hand(_ r: MailBody?, to reader: Int) {
+    private func hand(_ r: Catch?, to reader: Int) {
         jobs.removeAll { if case .read(_, reader) = $0 { true } else { false } }
-        readers.removeValue(forKey: reader)?.resume(returning: r)
+        photos.removeAll { $0.reader == reader }; halves[reader] = nil; readers.removeValue(forKey: reader)?.resume(returning: r)
     }
     private func dismissReaders() { for r in Array(readers.keys) { hand(nil, to: r) } }
 
@@ -182,6 +199,7 @@ public actor Mailman {
                     if arrived, shelf.next > 0 { try await look(); try await work() }
                     if stale || changed { try await sync() }
                     report(.live); if since == nil { since = .now }
+                    try await photograph()
                     try await prepare()
                     try await idle()
                 }
@@ -353,14 +371,40 @@ public actor Mailman {
     private func serve() async throws {
         guard inside, !serving, let i = jobs.firstIndex(where: { if case .read = $0 { true } else { false } }), case .read(let id, let reader) = jobs.remove(at: i) else { return }
         serving = true; defer { serving = false }
-        if let b = bodies[id] { hand(b, to: reader); return }
-        do { let b = try await body(id); if let b { store(b, id) }; hand(b, to: reader) } catch MailError.failed { hand(nil, to: reader) }
+        if let b = bodies[id] { hand(.body(b), to: reader); return }
+        do { let b = try await body(id); if let b { store(b, id) }; hand(b.map(Catch.body), to: reader) } catch MailError.failed { hand(nil, to: reader) }
+    }
+
+    /// 信里带着的图不急，别的事都做完了才取。取完一口，有新的事就先去做，回头接着取
+    private func photograph() async throws {
+        while !photos.isEmpty, !due {
+            let p = photos.removeFirst(), section = "BODY[\(p.part.number)]", asked = bite, start = ContinuousClock.now
+            do {
+                let answer = try await command("UID FETCH \(p.id) (UID BODY.PEEK[\(p.part.number)]<\(halves[p.reader]?.count ?? 0).\(asked)>)", limit: .seconds(25)), took = ContinuousClock.now - start
+                bite = took < .seconds(1) ? min(asked * 2, 1_600_000) : took > .seconds(3) ? max(asked / 2, 100_000) : asked
+                // 服务器会顺口说这封刚被读过，那句里没有图。等的工夫人走了，就不接着取
+                if let more = answer.lazy.compactMap(\.fetched).filter({ Self.uid($0) == p.id }).compactMap({ $0.first { $0.key.hasPrefix(section) }?.value.data }).first, readers[p.reader] != nil {
+                    halves[p.reader, default: []] += more
+                    let all = halves[p.reader]!
+                    if all.count >= Self.flood { hand(nil, to: p.reader) } else if more.count < asked { hand(.picture(p.part.encoding.lowercased() == "base64" ? all : Array(Data(MIME.decode(all, p.part.encoding)).base64EncodedString().utf8)), to: p.reader) } else { photos.insert(p, at: 0) }
+                } else { hand(nil, to: p.reader) }
+            } catch MailError.failed { hand(nil, to: p.reader) } catch { bite = 100_000; throw error }
+            if arrived || stale || changed || !jobs.isEmpty { return }
+        }
+    }
+
+    /// 到了该再找一次新邮件的时候。平时由 idle 定着闹钟，取图的时候自己看表
+    private var due: Bool {
+        guard let next = looks.first else { return false }
+        let from = waited ?? .now; waited = from
+        guard .now - from >= next else { return false }
+        looks.removeFirst(); arrived = true; return true
     }
 
     /// 没别的事了，把前面几封的正文先取好。一封一封来，有要紧的事马上让开；网慢时一回最多取十秒，剩下的等下次核对完再接着
     private func prepare() async throws {
         let start = ContinuousClock.now
-        while jobs.isEmpty, !arrived, !stale, !changed, slips < 3, .now - start < .seconds(10) {
+        while jobs.isEmpty, photos.isEmpty, !arrived, !stale, !changed, slips < 3, .now - start < .seconds(10) {
             guard let id = ([eyed].compactMap(\.self) + front).first(where: { bodies[$0] == nil && !missing.contains($0) }) else { eyed = nil; return }
             let before = slips; slips += 1; missing.insert(id)
             do { if let b = try await body(id, within: .seconds(10)) { store(b, id) } } catch MailError.failed {}
@@ -394,7 +438,7 @@ public actor Mailman {
         // 最多取六段
         var parts: [TextPart] = [], more = false
         for p in shape.pieces.lazy.flatMap({ $0.html + $0.plain }) where !parts.contains(p) { if parts.count == 6 { more = true; break }; parts.append(p) }
-        guard !parts.isEmpty else { return MailBody(files: shape.files) }
+        guard !parts.isEmpty else { return MailBody(shape) { _ in nil } }
         guard let f = try await ask(parts.map { "BODY.PEEK[\($0.number)]<0.\(MailBody.room($0))>" }.joined(separator: " "), "BODY[") else { return nil }
         var got = MailBody(shape) { p in f.first { $0.key.hasPrefix("BODY[\(p.number)]") }?.value.data }
         if more { got.cut = true }
@@ -476,7 +520,7 @@ public actor Mailman {
             guard let shape = f["BODYSTRUCTURE"].map(Shape.init) else { continue }
             shapes[id] = shape
             // 摘要用纯文本那份就够，小得多
-            if brief.contains(id), let one = shape.pieces.first, let p = one.plain.first ?? one.html.first { parts[p, default: []].append(id) }
+            if brief.contains(id), let one = shape.pieces.first(where: { $0.picture == nil }), let p = one.plain.first ?? one.html.first { parts[p, default: []].append(id) }
         }
         // 正文位置和编码相同的一起取，少跑几趟。取不到就不显示摘要
         for (part, group) in parts {
@@ -498,7 +542,7 @@ public actor Mailman {
         // 歇着的时候，服务器再说有变化也先记着，本来要再找的也先不找
         let now = ContinuousClock.now; rounds.removeAll { now - $0 > .seconds(60) }
         var tired = rounds.count >= Self.mostRounds
-        guard jobs.isEmpty, !stale, tired || (!arrived && !changed) else { return }
+        guard jobs.isEmpty, photos.isEmpty, !stale, tired || (!arrived && !changed) else { return }
         tag += 1; intake = 0
         let mine = "M\(tag)", e = epoch
         try write("\(mine) IDLE\r\n")

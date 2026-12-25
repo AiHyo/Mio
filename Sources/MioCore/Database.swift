@@ -18,6 +18,8 @@ public struct Settings: Hashable, Sendable {
     /// 新邮件通知里写发件人、标题和摘要；关掉只说有新邮件
     public var mailDetails = true
     public var primaryOnly = true
+    /// 看信时显示图片。去取图，发信人的网站就可能知道这封信被看过了
+    public var pictures = true
     public var muted: [String] = []
     /// Gmail 地址。密码只在钥匙串里。
     public var mailAccount: String?
@@ -40,7 +42,7 @@ public struct Settings: Hashable, Sendable {
 }
 
 extension Settings: Codable {
-    private enum Key: String, CodingKey { case leads, remindAt, quiet, noteStyle, coat, showCat, theme, showCount, mailDetails, primaryOnly, muted, mailAccount, language, hotkey, scanKey, setupSeen }
+    private enum Key: String, CodingKey { case leads, remindAt, quiet, noteStyle, coat, showCat, theme, showCount, mailDetails, primaryOnly, pictures, muted, mailAccount, language, hotkey, scanKey, setupSeen }
 
     /// 每一项都可以缺，缺了用默认值
     public init(from decoder: Decoder) throws {
@@ -49,7 +51,7 @@ extension Settings: Codable {
         leads = leads.merging(read(.leads, [:])) { $1 }
         remindAt = min(max(read(.remindAt, remindAt), 0), 24 * 60 - 1); quiet = read(.quiet, quiet); noteStyle = read(.noteStyle, noteStyle)
         coat = read(.coat, coat); showCat = read(.showCat, showCat); theme = read(.theme, theme); showCount = read(.showCount, showCount)
-        mailDetails = read(.mailDetails, mailDetails); primaryOnly = read(.primaryOnly, primaryOnly); muted = read(.muted, muted)
+        mailDetails = read(.mailDetails, mailDetails); primaryOnly = read(.primaryOnly, primaryOnly); pictures = read(.pictures, pictures); muted = read(.muted, muted)
         mailAccount = try? c.decodeIfPresent(String.self, forKey: .mailAccount); hotkey = try? c.decodeIfPresent(String.self, forKey: .hotkey)
         scanKey = read(.scanKey, scanKey); setupSeen = read(.setupSeen, setupSeen); language = read(.language, language)
     }

@@ -1,7 +1,7 @@
 import Foundation
 import MioCore
 
-/// 一封信的正文，只有文字、粗体和链接。图片不显示也不去下载，否则发信人就知道你什么时候看过
+/// 一封信的正文：文字、粗体、链接和图。图在这里只记下在哪、多大，点开信才去取
 public struct MailBody: Equatable, Sendable {
     public struct Run: Equatable, Sendable {
         public var text: String, bold = false, code = false, link: URL?
@@ -9,38 +9,53 @@ public struct MailBody: Equatable, Sendable {
     }
 
     public struct Block: Equatable, Sendable {
-        public enum Kind: Equatable, Sendable { case text, title, item(String), row, button, code }
+        public enum Kind: Equatable, Sendable { case text, title, item(String), row, button, code, image }
         public var kind = Kind.text
-        /// 除了表格的一行，都只有一格
+        /// 表格的一行有几格，挨着的几个按钮各占一格，图没有，其余都是一格
         public var cells: [[Run]]
+        /// 几张图。写在文字上的只有一张，是放在前面的小图标
+        public var pictures: [Picture] = []
+        /// 几张图怎么排：放不下就换行；同一行的几格，隔着空；同一行的几格，原本就是一张图切开的，要接上
+        public enum Rank: Equatable, Sendable { case flow, spread, joined }
+        public var rank = Rank.flow
         /// 和上一段之间要空开。地址那样连着的几行不空
         public var apart = true
         public var indent = 0, quoted = false
         /// 比正文小的字，多半是页脚
         public var small = false
+        /// 原本和上面隔着多高。切成几条的大图之间是零，要严丝合缝接上
+        public var air = 0.0
         var size = 16.0
 
-        public var text: String { cells.map { $0.map(\.text).joined() }.joined(separator: "  ") }
+        public var text: String { kind == .image ? pictures.map(\.alt).filter { !$0.isEmpty }.joined(separator: "  ") : cells.map { $0.map(\.text).joined() }.joined(separator: "  ") }
         /// 这一段里的链接实际去哪些网站
-        public var hosts: [String] { var seen: [String] = []; for case let h? in cells.joined().map({ $0.link?.host() }) where !seen.contains(h) { seen.append(h) }; return seen }
+        public var hosts: [String] { var seen: [String] = []; for case let h? in cells.joined().map({ $0.link?.host() }) + pictures.map({ $0.link?.host() }) where !seen.contains(h) { seen.append(h) }; return seen }
     }
 
     public var blocks: [Block] = [], files: [String] = []
     /// 太长，后面的没拿
     public var cut = false
+    /// 网页里提到过的、信里自己带着的图，藏起来不显示的也算
+    var named: Set<String> = []
 
     public init(_ blocks: [Block] = [], files: [String] = [], cut: Bool = false) { self.blocks = blocks; self.files = files; self.cut = cut }
 
-    /// 最多显示这么多字、这么多段
+    /// 最多显示这么多字、这么多段、这么多张图
     public static let most = 30_000
-    static let mostBlocks = 800
+    static let mostBlocks = 800, mostPictures = 80
 
     public var text: String {
-        blocks.enumerated().map { i, b in
+        blocks.lazy.filter { !$0.text.isEmpty }.enumerated().map { i, b in
             let mark = if case .item(let m) = b.kind { m + " " } else { "" }
             return (i == 0 ? "" : b.apart ? "\n\n" : "\n") + mark + b.text
         }.joined()
     }
+
+    public var pictures: [Picture] { blocks.flatMap(\.pictures) }
+    /// 要紧的图。跟着字走的小图标不算，除非整封信只有它们
+    public var telling: [Picture] { let all = pictures, big = all.filter { !$0.small }; return big.isEmpty && !blocks.contains { !$0.text.isEmpty } ? all : big }
+    /// 要说的话主要在图里：除了页脚和按钮，没写什么字
+    public var pictorial: Bool { !telling.isEmpty && !blocks.contains { !$0.small && $0.kind != .image && $0.kind != .button } }
 
     /// 拿一长排横线、等号当分隔的，去掉。夹在网址和单词中间的不动
     static func unruled(_ s: String) -> String {
@@ -60,38 +75,96 @@ public struct MailBody: Equatable, Sendable {
     /// 从中间断开时，最后可能是半个单词、半截网址，不要了
     static func whole(_ s: String) -> String { s.suffix(300).lastIndex(where: \.isWhitespace).map { String(s[..<$0]) } ?? s }
 
-    var count: Int { blocks.reduce(0) { $0 + $1.text.unicodeScalars.count } }
+    var count: Int { blocks.reduce(0) { $0 + ($1.kind == .image ? 0 : $1.text.unicodeScalars.count) } }
 
     /// 同一段话有网页写的就用它，那才是发信人想让人看到的样子；里面几乎没有字的，才用纯文本那份
     public init(_ shape: Shape, _ body: (TextPart) -> [UInt8]?) {
         var room = Self.most
+        let mine = Set(shape.pictures.filter { $0.size <= PicturePart.most }.map(\.id))
+        func real(_ p: Picture) -> Bool { if p.small { false } else if case .cid(let id) = p.source { mine.contains(id) } else { true } }
         func read(_ parts: [TextPart]) -> MailBody {
             var all = MailBody()
             for p in parts {
                 guard let bytes = body(p) else { continue }
                 let s = MIME.text(MIME.decode(bytes, p.encoding), charset: p.charset), left = room - all.count, r = p.html ? Self.html(s, left) : Self.plain(s, flowed: p.flowed, left)
-                all.blocks += r.blocks; all.cut = all.cut || r.cut || bytes.count >= Self.room(p)
+                all.blocks += r.blocks; all.named.formUnion(r.named); all.cut = all.cut || r.cut || bytes.count >= Self.room(p)
             }
             return all
         }
         for piece in shape.pieces {
-            var r = read(piece.html)
-            if r.count < 40 { let other = read(piece.plain); if other.count > r.count { r = other } else { r.cut = r.cut || other.cut } }
+            if let p = piece.picture { blocks.append(Block(kind: .image, cells: [], pictures: [Picture(.part(p))], air: 12)); continue }
+            var r = read(piece.html); named.formUnion(r.named)
+            if r.count < 40, !r.pictures.contains(where: real) { let other = read(piece.plain); if other.count > r.count { r = other } else { r.cut = r.cut || other.cut } }
             blocks += r.blocks; cut = cut || r.cut; room -= r.count
         }
-        if blocks.count > Self.mostBlocks { blocks.removeLast(blocks.count - Self.mostBlocks); cut = true }
         files = shape.files
+        place(shape.pictures)
+        if blocks.count > Self.mostBlocks { blocks.removeLast(blocks.count - Self.mostBlocks); cut = true }
+    }
+
+    /// 网页里写着“用信里带的哪一张”，对上号。没提到过的，留在它自己的位置；当附件寄又用在正文里的，不再算附件。最后排好号，太多的不要
+    private mutating func place(_ parts: [PicturePart]) {
+        var used: Set<String> = []
+        for i in blocks.indices {
+            blocks[i].pictures = blocks[i].pictures.compactMap { p in
+                switch p.source {
+                case .web: return p
+                case .part(let mine): return named.contains(mine.id) ? nil : p
+                case .cid(let id): guard let part = parts.first(where: { $0.id == id }) else { return nil }; used.insert(part.number); var p = p; p.source = .part(part); return p
+                }
+            }
+        }
+        named = []
+        for p in parts where p.attached && used.contains(p.number) { if let i = files.firstIndex(of: p.name) { files.remove(at: i) } }
+        var n = 0
+        for i in blocks.indices {
+            let more = n + blocks[i].pictures.count - Self.mostPictures; if more > 0 { blocks[i].pictures.removeLast(more); cut = true }
+            for k in blocks[i].pictures.indices { blocks[i].pictures[k].id = n; n += 1 }
+        }
+        blocks.removeAll { $0.kind == .image && $0.pictures.isEmpty }
     }
 
     /// 一段正文最多取这么多字节，再长的去 Gmail 里看
     static func room(_ p: TextPart) -> Int { p.html ? 300_000 : 100_000 }
 
     /// 只要前面这么多字
-    public static func html(_ s: String, _ most: Int = most) -> MailBody {
-        var r = HTMLText.read(s, alts: false, most)
-        // 整封都是图的，只能看图片自带的说明
-        if r.count < 40 { let more = HTMLText.read(s, alts: true, most); if more.count > r.count { r = more } }
-        return r
+    public static func html(_ s: String, _ most: Int = most) -> MailBody { HTMLText.read(s, most) }
+}
+
+extension MailBody {
+    /// 信里的一张图
+    public struct Picture: Equatable, Sendable {
+        /// 在网上的；信里自己带着的，先只有名字，对上号才知道是哪一块
+        public enum Source: Equatable, Sendable { case web(URL), cid(String), part(PicturePart) }
+        public var source: Source, alt = "", link: URL?
+        /// 在这封信里排第几
+        public var id = 0
+        /// 信里写的宽高和上限，没写就是空。free 是高度不照写的，按图本来的比例
+        public var width: Double?, height: Double?, most: Double?, tallest: Double?, free = false
+        /// 图后面原本垫着什么颜色。透明的图少了它可能看不见
+        public var backdrop: UInt32?
+
+        public init(_ source: Source, alt: String = "", link: URL? = nil) { self.source = source; self.alt = alt; self.link = link }
+
+        /// 小图标，跟着字走，不单独占一行
+        public var small: Bool { width.map { $0 <= 48 && height ?? 0 <= 64 } ?? height.map { $0 <= 24 } ?? false }
+    }
+}
+
+extension MailBody.Block {
+    /// 并排的图之间隔这么多
+    public static let gap = 8.0
+
+    /// 这几张图各能放多宽。card 是整张卡片，inner 是和字对齐的宽度：单独一张大图占满卡片，一行好几格的一起按比例缩
+    public func rooms(_ card: Double, _ inner: Double) -> [(room: Double, inner: Double)] {
+        guard kind == .image else { return pictures.map { _ in (40, 40) } }
+        let aside = Double(max(0, min(indent, 5))) * 17 + (quoted ? 12 : 0), inner = inner - aside, card = aside > 0 ? inner : card, n = Double(pictures.count)
+        if rank == .flow || n == 1 { return pictures.map { _ in (n == 1 ? card : inner, inner) } }
+        let known = pictures.compactMap { p in p.width.map { max(1, min($0, p.most ?? $0)) } }, widths = known.count == pictures.count ? known : pictures.map { _ in 600 }, total = widths.reduce(0, +)
+        let room = rank == .spread ? inner - Self.gap * (n - 1) : total < card ? inner : card, k = min(1, room / total)
+        // 每一条边都落在整数上，加起来才不多不少，接缝处也不会糊
+        var edge = 0.0
+        return widths.map { let from = edge.rounded(); edge += $0 * k; let w = edge.rounded() - from; return (w, w) }
     }
 }
 
