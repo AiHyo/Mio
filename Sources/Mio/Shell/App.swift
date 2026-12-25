@@ -87,7 +87,7 @@ final class App: NSObject, NSApplicationDelegate {
         return .terminateLater
     }
 
-    func applicationWillTerminate(_ notification: Notification) { model?.scanner.cancel(); model?.save(); model?.mail.save(); Secrets.shared.finish() }
+    func applicationWillTerminate(_ notification: Notification) { model?.scanner.cancel(); model?.save(); model?.mail.close(); Secrets.shared.finish() }
 
     /// 已经有一份 Mio 开着（比如旧版本），让它先存好退出，免得两份抢同一个数据文件。同时打开的，后开的留下。
     /// 返回假表示旧的没退出，这一份就不开了

@@ -11,7 +11,8 @@ actor Secrets {
     private let line = DispatchSerialQueue(label: "Secrets")
     nonisolated var unownedExecutor: UnownedSerialExecutor { line.asUnownedSerialExecutor() }
 
-    /// Mio 自己存的，和 MioKey 存的。平时只有一份；两份都在的，晚存的那份才对
+    /// Mio 自己存的，和 MioKey 存的，平时只有一份。每条旁边写着一个号，一次比一次大：两份都在的，号大的才对。
+    /// 不看日期：小程序卡住时没办完的那次，可能过后才写进去，日期反而更晚
     private let own = "Mio Gmail", kept = "Mio · Gmail"
 
     /// 允许一次就够，以后更新不再问
@@ -26,13 +27,13 @@ actor Secrets {
             if env["MIO_LOCKED"] != nil, !ask { return .locked }
             return (Self.fake.withLock { $0[account] } ?? env["MIO_PASS"]).map(Found.password) ?? .none
         }
-        for name in stored(account) {
+        for (name, number) in stored(account) {
             if name == kept, let p = Keeper.call("read", kept, account)?.password { return .password(p) }
             // 不在 MioKey 那里，或者它读不出来：自己去读，要弹窗也由 Mio 来弹。读到了就交给它，用户以后不会再被问
             switch find(name, account, ask: ask) {
             case .none: continue
             case .locked: return .locked
-            case .password(let p): if keep(p, account), name == own { _ = drop(own, account, ask: false) }; return .password(p)
+            case .password(let p): if keep(p, account, number), name == own { _ = drop(own, account, ask: false) }; return .password(p)
             }
         }
         return .none
@@ -40,9 +41,10 @@ actor Secrets {
 
     func save(_ password: String, for account: String) -> Bool {
         if Self.rehearsing { return Self.pretend { $0[account] = password } }
-        if keep(password, account) { _ = drop(own, account, ask: false); return true }
-        // 没有 MioKey，或者叫不动它：自己存着，下次再交
-        let value = [kSecValueData: Data(password.utf8)], status = SecItemUpdate(query(own, account) as CFDictionary, value as CFDictionary)
+        let number = (stored(account).first?.number ?? 0) + 1
+        if keep(password, account, number) { _ = drop(own, account, ask: false); return true }
+        // 没有 MioKey，或者叫不动它：自己存着，下次再交。用户刚点过“连接”，这时 macOS 要问就让它问
+        let value = [kSecValueData: Data(password.utf8), kSecAttrGeneric: Data(String(number).utf8)], status = SecItemUpdate(query(own, account) as CFDictionary, value as CFDictionary)
         guard status == errSecItemNotFound else { return status == errSecSuccess }
         var new = query(own, account).merging(value) { $1 }; new[kSecAttrLabel] = "Mio"; new[kSecAttrAccessible] = kSecAttrAccessibleAfterFirstUnlock
         #if TRYOUT
@@ -58,20 +60,24 @@ actor Secrets {
         return drop(own, account, ask: ask) && gone
     }
 
+    /// 没人要的密码，悄悄删掉。排在手上的事后面，不等结果
+    nonisolated func forget(_ account: String) { line.async { self.assumeIsolated { _ = $0.delete(account, ask: false) } } }
+
     /// 退出前等手上的事办完，最多三秒
     nonisolated func finish() { let done = DispatchSemaphore(value: 0); line.async { done.signal() }; _ = done.wait(timeout: .now() + 3) }
 
-    /// 存着哪几份，晚存的在前。只看日期，不用问用户
-    private func stored(_ account: String) -> [String] {
-        [own, kept].compactMap { name -> (String, Date)? in
+    /// 存着哪几份，该用的在前。号一样大的用 MioKey 那份；以前的 Mio 存的没有号，算最早。看号不用问用户
+    private func stored(_ account: String) -> [(name: String, number: Int)] {
+        let list = [kept, own].compactMap { name -> (name: String, number: Int)? in
             var q = query(name, account), out: CFTypeRef?; q[kSecReturnAttributes] = true
             popups(false); defer { popups(true) }
             guard SecItemCopyMatching(q as CFDictionary, &out) != errSecItemNotFound else { return nil }
-            return (name, (out as? [CFString: Any])?[kSecAttrModificationDate] as? Date ?? .distantPast)
-        }.sorted { $0.1 > $1.1 }.map(\.0)
+            return (name, ((out as? [CFString: Any])?[kSecAttrGeneric] as? Data).flatMap { Int(String(decoding: $0, as: UTF8.self)) } ?? 0)
+        }
+        return list.count == 2 && list[1].number > list[0].number ? list.reversed() : list
     }
 
-    private func keep(_ password: String, _ account: String) -> Bool { Keeper.call("save", kept, account, password: password)?.said == .done }
+    private func keep(_ password: String, _ account: String, _ number: Int) -> Bool { Keeper.call("save", kept, account, ["password": password, "mark": String(number)])?.said == .done }
 
     private func query(_ name: String, _ account: String) -> [CFString: Any] {
         var q: [CFString: Any] = [kSecClass: kSecClassGenericPassword, kSecAttrService: name, kSecAttrAccount: account]
@@ -124,7 +130,11 @@ actor Secrets {
     static let mood = Mutex((wait: 0.0, full: false))
     private static func pretend(_ edit: (inout [String: String]) -> Void) -> Bool {
         let m = mood.withLock { $0 }
-        Thread.sleep(forTimeInterval: m.wait); if !m.full { fake.withLock { edit(&$0) } }
-        return !m.full
+        Thread.sleep(forTimeInterval: m.wait); guard !m.full else { return false }
+        fake.withLock { edit(&$0) }
+        #if DEBUG || REHEARSAL
+        if let home = ProcessInfo.processInfo.environment["MIO_HOME"] { try? JSONEncoder().encode(fakes).write(to: URL(filePath: home + "/钥匙串.json")) }  // 退出以后还看得到
+        #endif
+        return true
     }
 }

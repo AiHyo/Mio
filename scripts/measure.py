@@ -21,7 +21,7 @@ from gmail import Gmail
 # 项目：(预算, 单位, 说明)
 BUDGET = {
     '安装大小': (5, 'MB'), '启动到能用': (600, '毫秒'), '启动后内存': (14, 'MB'), '用过之后的内存': (25, 'MB'), '再开关 20 次多占': (2, 'MB'), '面板开着时内存': (36, 'MB'), '管理窗口关掉后内存': (34, 'MB'),
-    '第一次点开': (200, '毫秒'), '之后点开': (100, '毫秒'), '看 20 封信多占': (2, 'MB'), '空闲处理器': (0.01, '%'), '空闲唤醒': (0.2, '次/秒'), '面板开着不动时处理器': (1, '%'), '收一封邮件并弹卡片': (1000, '百万条指令'), '看一张账单截图': (1500, '毫秒'), '看完截图多占': (3, 'MB'),
+    '第一次点开': (200, '毫秒'), '之后点开': (100, '毫秒'), '看 20 封信多占': (2, 'MB'), '看一封长信': (5000, '百万条指令'), '空闲处理器': (0.01, '%'), '空闲唤醒': (0.2, '次/秒'), '面板开着不动时处理器': (1, '%'), '收一封邮件并弹卡片': (1000, '百万条指令'), '看一张账单截图': (1500, '毫秒'), '看完截图多占': (3, 'MB'),
 }
 
 
@@ -61,6 +61,12 @@ def over(pid, seconds):
 def idle():
     """等连接后的补查都做完，再看平时挂着的样子。看两段，取小的：有人在用电脑时，别的应用偶尔会来敲一下门"""
     m, _, _ = start(); time.sleep(36); two = [over(m.p.pid, 12) for _ in range(2)]; m.quit(); return [min(x) for x in zip(*two)]
+
+
+def letter():
+    """点开一封很长的信。列表里只有这一封，面板要从矮长到高，这样最费"""
+    g = Gmail(); g.put(subject='条款有变', html='<h2>条款</h2>' + ''.join(f'<h3>{i}. Section</h3><p>' + 'We may change this service from time to time and will tell you before we do. ' * 5 + f'<a href="https://example.com/{i}">more</a></p><ul><li>one</li><li>two</li></ul><table><tr><td>项目</td><td>$ {i}.00</td></tr></table>' for i in range(120)))
+    m = rehearse.linked(g); m.do('open mail', 1, 'read 0', 1.2, 'back', 0.6); a = usage(m.p.pid); m.do('read 0', 1.2); b = usage(m.p.pid); m.quit(); return b['work'] - a['work']
 
 
 def long(minutes):
@@ -107,7 +113,7 @@ def main():
 
         a = usage(pid); g.put('Chase <bank@example.com>', '账单', '1 月 18 日还款'); m.do(2.6, 'fold', 1.2); b = usage(pid); got['收一封邮件并弹卡片'] = b['work'] - a['work']  # 不用处理器时间：跑在快核还是慢核上能差一倍，指令数不变
         m.do('window subs', 1.2, 'window mail', 0.5, 'window look', 0.5, 'shut', 2); got['管理窗口关掉后内存'] = usage(pid)['mem']; m.quit()
-        got['空闲处理器'], got['空闲唤醒'] = calm.result()
+        got['空闲处理器'], got['空闲唤醒'] = calm.result(); got['看一封长信'] = letter()
 
     bad = 0
     for name, (limit, unit) in BUDGET.items():

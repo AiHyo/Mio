@@ -193,7 +193,7 @@ public struct TextPart: Hashable, Sendable {
 
 /// 一封信由哪几块组成，从 BODYSTRUCTURE 里看出来
 public struct Shape: Equatable, Sendable {
-    /// 一段正文。html 和 plain 是同一段话的两种写法，看一种就够：有网页的那种（里面也可能夹着纯文本），和只有纯文本的那种
+    /// 一段正文。html 和 plain 是同一段话的两种写法，看一种就够：有网页的那种（里面也可能夹着纯文本），和尽量用纯文本的那种
     public struct Piece: Equatable, Sendable { public var html: [TextPart] = [], plain: [TextPart] = [] }
     /// 从前到后的几段，多半只有一段
     public var pieces: [Piece] = [], files: [String] = []
@@ -205,15 +205,17 @@ public struct Shape: Equatable, Sendable {
         guard let items = t.items, let first = items.first, depth < 20 else { return }
         if first.items != nil {
             let children = items.prefix { $0.items != nil }, choice = items.dropFirst(children.count).first?.string?.uppercased() == "ALTERNATIVE"
-            var piece = Piece()
+            var piece = Piece(), inner: [TextPart] = []
             for (i, child) in children.enumerated() {
                 let n = number.isEmpty ? "\(i + 1)" : "\(number).\(i + 1)"
                 guard choice else { walk(child, n, depth + 1); continue }
                 // 几种写法里，越靠后的越完整
                 var one = Shape(); one.walk(child, n, depth + 1); files += one.files
                 let parts = one.pieces.flatMap { $0.html.isEmpty ? $0.plain : $0.html }
-                if parts.contains(where: \.html) { piece.html = parts } else if !parts.isEmpty { piece.plain = parts }
+                if parts.contains(where: \.html) { piece.html = parts; inner = one.pieces.contains { !$0.html.isEmpty && !$0.plain.isEmpty } ? one.pieces.flatMap { $0.plain.isEmpty ? $0.html : $0.plain } : [] } else if !parts.isEmpty { piece.plain = parts }
             }
+            // 这一层没有纯文本的，网页那种里面可能还包着一份
+            if piece.plain.isEmpty { piece.plain = inner }
             if piece != Piece() { pieces.append(piece) }
             return
         }

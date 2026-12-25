@@ -93,7 +93,9 @@ private func show(_ r: MailBody) -> String {
         shape.pieces = [.init(html: [part("1", true)]), .init(plain: [part("2", false)])]; #expect(show(MailBody(shape) { $0.html ? pack("<p>账单在上面</p>") : pack("付款说明在下面") }) == "账单在上面\n\n付款说明在下面")
         // 每一段都没超，加起来超了，也只显示那么多
         shape.pieces = [.init(html: [part("1", true)]), .init(html: [part("2", true)])]; let much = MailBody(shape) { _ in pack("<p>\(String(repeating: "字", count: 20_000))</p>") }, many = MailBody(shape) { _ in pack(String(repeating: "<p>字</p>", count: 600)) }
-        #expect(much.cut && much.count == 20_000 && many.cut && many.blocks.count == MailBody.mostBlocks)
+        #expect(much.cut && much.count == MailBody.most && many.cut && many.blocks.count == MailBody.mostBlocks)
+        // 刚好卡在上限的一整段，不能因为多数了一个空格就整段不要
+        shape.pieces = [.init(html: [part("1", true)])]; let edge = MailBody(shape) { _ in pack("<p>\(String(repeating: "字", count: MailBody.most - 1)) y</p>") }; #expect(edge.cut && edge.count == MailBody.most - 1)
         #expect(MailBody(shape) { _ in nil } == MailBody(files: ["发票.pdf"])); #expect(MailBody(shape) { $0.html ? Array(repeating: 65, count: MailBody.room($0)) : nil }.cut)
     }
 
@@ -120,8 +122,8 @@ private func show(_ r: MailBody) -> String {
     }
 
     /// 标签名和类名都很长很多时，也不能乘起来
-    @Test(.timeLimit(.minutes(1))) func 很长的标签名() {
-        let s = "<style>b.a{display:none}</style><" + String(repeating: "x", count: 150_000) + " class=\"" + String(repeating: "a ", count: 75_000) + "\">字", t = ContinuousClock.now
+    @Test(.timeLimit(.minutes(1)), arguments: ["x", "\u{0301}"]) func 很长的标签名(piece: String) {
+        let s = "<style>b.a{display:none}</style><x" + String(repeating: piece, count: 150_000 / piece.utf8.count) + " class=\"" + String(repeating: "a ", count: 75_000) + "\">字", t = ContinuousClock.now
         #expect(show(.html(s)) == "字"); #expect(ContinuousClock.now - t < .seconds(1))
     }
 

@@ -59,9 +59,9 @@ import Synchronization
     /// 连接成功返回空，失败返回给用户看的原因。成功了才把密码存进钥匙串。
     /// 还没连完又点了一次的，前一次作废，任何时候都只有一条连接。
     func connect(_ address: String, password: String, primaryOnly: Bool) async -> String? {
-        let old = account, (states, feed) = AsyncStream.makeStream(of: Mailman.State.self)
+        let (states, feed) = AsyncStream.makeStream(of: Mailman.State.self)
         self.primaryOnly = primaryOnly
-        if old != address { shelf = .init(); letters = [] }
+        clear(except: address)
         let mine = hire(address, password, trusted: false) { feed.yield($0) }
         manual = (mine, address)
         var problem: String? = T("连不上 Google，检查一下网络再试")
@@ -75,17 +75,12 @@ import Synchronization
             }
         }
         limit.cancel()
-        guard mine == term else { return problem ?? "" }
-        if problem == nil, await !Secrets.shared.save(password, for: address) { problem = T("密码没能存进钥匙串") }
-        guard mine == term else {
-            // 存的工夫又去连别的邮箱了，刚存下的这个没人要
-            if address != account, address != manual?.address { _ = await Secrets.shared.delete(address, ask: false) }
-            return problem ?? ""
-        }
-        manual = nil
+        if mine == term, problem == nil, await !Secrets.shared.save(password, for: address) { problem = T("密码没能存进钥匙串") }
+        if manual?.term == mine { manual = nil }
+        guard mine == term else { forget(address); return problem ?? "" }
         if let problem {
-            dismiss(); if old != address { shelf = .init(); letters = [] }
-            if state != .off, old != nil { state = .broken }
+            dismiss(); clear(except: account); forget(address)
+            if state != .off, account != nil { state = .broken }
             onChange(); return problem
         }
         account = address; state = .live
@@ -94,6 +89,15 @@ import Synchronization
         onChange()
         return nil
     }
+
+    /// 别的邮箱的信不留着
+    private func clear(except address: String?) { if shelf.account != address { shelf = .init(); letters = [] } }
+
+    /// 没连成的，存下的密码不留。正在用的、正在连的除外
+    private func forget(_ address: String) { if address != account, address != manual?.address { Secrets.shared.forget(address) } }
+
+    /// 要退出了：攒着的写掉，连到一半的不留密码
+    func close() { save(); if let a = manual?.address { manual = nil; forget(a) } }
 
     func disconnect() {
         dismiss()

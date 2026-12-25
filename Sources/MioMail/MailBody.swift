@@ -32,7 +32,8 @@ public struct MailBody: Equatable, Sendable {
     public init(_ blocks: [Block] = [], files: [String] = [], cut: Bool = false) { self.blocks = blocks; self.files = files; self.cut = cut }
 
     /// 最多显示这么多字、这么多段
-    static let most = 30_000, mostBlocks = 800
+    public static let most = 30_000
+    static let mostBlocks = 800
 
     public var text: String {
         blocks.enumerated().map { i, b in
@@ -59,15 +60,16 @@ public struct MailBody: Equatable, Sendable {
     /// 从中间断开时，最后可能是半个单词、半截网址，不要了
     static func whole(_ s: String) -> String { s.suffix(300).lastIndex(where: \.isWhitespace).map { String(s[..<$0]) } ?? s }
 
-    var count: Int { blocks.reduce(0) { $0 + $1.text.count } }
+    var count: Int { blocks.reduce(0) { $0 + $1.text.unicodeScalars.count } }
 
     /// 同一段话有网页写的就用它，那才是发信人想让人看到的样子；里面几乎没有字的，才用纯文本那份
     public init(_ shape: Shape, _ body: (TextPart) -> [UInt8]?) {
+        var room = Self.most
         func read(_ parts: [TextPart]) -> MailBody {
             var all = MailBody()
             for p in parts {
                 guard let bytes = body(p) else { continue }
-                let s = MIME.text(MIME.decode(bytes, p.encoding), charset: p.charset), r = p.html ? Self.html(s) : Self.plain(s, flowed: p.flowed)
+                let s = MIME.text(MIME.decode(bytes, p.encoding), charset: p.charset), left = room - all.count, r = p.html ? Self.html(s, left) : Self.plain(s, flowed: p.flowed, left)
                 all.blocks += r.blocks; all.cut = all.cut || r.cut || bytes.count >= Self.room(p)
             }
             return all
@@ -75,22 +77,20 @@ public struct MailBody: Equatable, Sendable {
         for piece in shape.pieces {
             var r = read(piece.html)
             if r.count < 40 { let other = read(piece.plain); if other.count > r.count { r = other } }
-            blocks += r.blocks; cut = cut || r.cut
+            blocks += r.blocks; cut = cut || r.cut; room -= r.count
         }
-        // 每一段都没超，加起来也可能超
-        var room = Self.most, n = 0
-        while n < min(blocks.count, Self.mostBlocks), blocks[n].text.count <= room { room -= blocks[n].text.count; n += 1 }
-        if n < blocks.count { blocks.removeLast(blocks.count - n); cut = true }
+        if blocks.count > Self.mostBlocks { blocks.removeLast(blocks.count - Self.mostBlocks); cut = true }
         files = shape.files
     }
 
     /// 一段正文最多取这么多字节，再长的去 Gmail 里看
     static func room(_ p: TextPart) -> Int { p.html ? 300_000 : 100_000 }
 
-    public static func html(_ s: String) -> MailBody {
-        var r = HTMLText.read(s, alts: false)
+    /// 只要前面这么多字
+    public static func html(_ s: String, _ most: Int = most) -> MailBody {
+        var r = HTMLText.read(s, alts: false, most)
         // 整封都是图的，只能看图片自带的说明
-        if r.count < 40 { let more = HTMLText.read(s, alts: true); if more.count > r.count { r = more } }
+        if r.count < 40 { let more = HTMLText.read(s, alts: true, most); if more.count > r.count { r = more } }
         return r
     }
 }
@@ -165,9 +165,9 @@ extension MailBody {
 // MARK: 纯文本
 
 extension MailBody {
-    public static func plain(_ s: String, flowed: Bool = false) -> MailBody {
-        let s = s.replacingOccurrences(of: "\r\n", with: "\n"), cut = s.count > most
-        let lines = (cut ? whole(String(s.prefix(most))) : s).replacingOccurrences(of: #"\[(image|cid):[^\]\n]{0,300}\]"#, with: "", options: .regularExpression).split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+    public static func plain(_ s: String, flowed: Bool = false, _ most: Int = most) -> MailBody {
+        let s = s.replacingOccurrences(of: "\r\n", with: "\n"), cut = s.unicodeScalars.count > most
+        let lines = (cut ? whole(String(s.unicodeScalars.prefix(max(0, most)))) : s).replacingOccurrences(of: #"\[(image|cid):[^\]\n]{0,300}\]"#, with: "", options: .regularExpression).split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         // 很多软件把一段话按七十多格硬拆成几行，面板比那还窄，要先接回去
         let widest = lines.lazy.filter { !$0.contains("://") }.map(width).max() ?? 0, wrapped = (60...80).contains(widest)
         var out: [Block] = [], now: [String] = [], quoted = false, apart = true, before = "", mark = ""

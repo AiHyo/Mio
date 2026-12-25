@@ -807,6 +807,24 @@ def 连到一半又去连别的邮箱_只留后一个的密码():
     m.until('连上后一个', lambda s: s['邮箱'] == 'live', 12); m.do(4.5); same((m.state()['钥匙串'], m.saved()['settings']['mailAccount']), (['second@example.com'], 'second@example.com')); m.quit()
 
 @scene
+def 同一个地址又连一次没连成_头一次的密码也不留():
+    # 第二次慢慢登录的时候，头一次的密码正好存完
+    g = Gmail(); m = Mio(now=NOW, gmail=g); m.do('key 3')
+    def go(word): m.do('window mail', 0.9); m.fill('Gmail 地址', ME); m.fill('应用专用密码', word); m.press('连接')
+    go(g.password); g.lazy, g.think = 'AUTHENTICATE', 2; m.do('shut', 0.4); go('wrongwrongwrong1'); m.do(3); assert '地址或密码不对' in m.text(), m.text(); m.do(3.5); same((m.state()['钥匙串'], m.saved()['settings'].get('mailAccount')), ([], None)); m.quit()
+
+@scene
+def 连别的连到一半又回头连原来的_别的邮箱的信不留():
+    g = Gmail(); g.put(subject='旧邮箱的信'); m = linked(g); g.password = 'changedchangedch'; g.drop(); m.until('失效', lambda s: s['邮箱'] == 'broken', 8); g.letters.clear(); g.put(subject='新邮箱的信'); m.do('key 3')
+    for who, word in ('other@example.com', g.password), (ME, 'wrongwrongwrong1'): m.do('window mail', 0.9); m.fill('Gmail 地址', who); m.fill('应用专用密码', word); m.press('连接'); m.do('shut', 0.4)
+    m.do(1.5); s = m.state(); same((s['邮箱'], s['信'], m.saved()['settings']['mailAccount']), ('broken', [], ME)); m.quit()
+
+@scene
+def 正在存密码时退出_不留下没人要的密码():
+    g = Gmail(); m = Mio(now=NOW, gmail=g); m.do('key 1', 'window mail', 0.9); m.fill('Gmail 地址', ME); m.fill('应用专用密码', g.password); m.press('连接'); same(m.state()['钥匙串'], []); home = m.quit()
+    same((json.loads(Path(home, '钥匙串.json').read_text()), m.saved()['settings'].get('mailAccount')), ([], None))
+
+@scene
 def 断开后马上退出_等密码删完():
     g = Gmail(); m = linked(g); m.do('key 1.5', 'window mail', 0.9); m.press('断开', '断开'); t = time.time(); m.quit(); assert 0.6 < time.time() - t < 3, time.time() - t
 

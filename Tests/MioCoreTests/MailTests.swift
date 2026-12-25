@@ -123,6 +123,9 @@ private func gb(_ s: String) -> [UInt8] { Array(s.data(using: String.Encoding(ra
         #expect(numbers(Shape(all(all(text("plain"), all(text("html"), file("application", "pdf"), text("html")), kind: "alternative"), text("plain")))) == "1.1/1.2.1,1.2.3 2/")
         // 选中的那种写法里夹着纯文本，也要按顺序留着；两份都是网页的，看后面那份
         #expect(numbers(Shape(all(text("plain"), all(text("html"), text("plain")), kind: "alternative"))) == "1/2.1,2.2"); #expect(numbers(Shape(all(text("plain"), text("html"), text("html"), kind: "alternative"))) == "1/3")
+        // 网页那种里面还包着两种写法的：外面没有纯文本，就用里面那份
+        let nested = all(all(text("plain"), text("html"), kind: "alternative"), picture, kind: "related")
+        #expect(numbers(Shape(all(nested, kind: "alternative"))) == "1.1.1/1.1.2"); #expect(numbers(Shape(all(text("plain"), nested, kind: "alternative"))) == "1/2.1.2")
         // 直接夹在里面转发的信也看得到；当附件发的只列名字
         func forward(_ letter: Token, _ how: Token = .atom("NIL")) -> Token { .list([.bytes(b("message")), .bytes(b("rfc822")), .atom("NIL"), .atom("NIL"), .atom("NIL"), .bytes(b("7bit")), .atom("900"), .list([.bytes(b("Thu, 24 Dec 2026 09:00:00 +0800")), .bytes(b("原来的标题"))]), letter, .atom("20"), .atom("NIL"), how]) }
         #expect(numbers(Shape(all(text("plain"), forward(text("html")), forward(all(text("plain"), text("html"), kind: "alternative"))))) == "1/ /2.1 3.1/3.2"); #expect(numbers(Shape(forward(text("plain")))) == "1.1/")

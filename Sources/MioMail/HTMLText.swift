@@ -8,7 +8,7 @@ struct HTMLText {
     private struct Style { var hidden = false, bold = false, code = false, pre = false, quoted = false, link: URL?, lists = 0, size = 16.0 }
     private struct Open { let name: String, style: Style; var count = 0, own = false, button = false }
 
-    private let s: [UInt8], alts: Bool
+    private let s: [UInt8], alts: Bool, most: Int
     private var i = 0, open: [Open] = [], total = 0, made = 0, cut = false
     private var runs: [Run] = [], first = Style(), space = false, mark: String?, apart = true
     /// 每进一个格子就另起一叠，出来时交给它所在的那一行
@@ -16,10 +16,10 @@ struct HTMLText {
     /// 样式表里写着不显示的类，写成 .a 或 span.a；已经知道后面再也找不到结尾的标签，免得每次都从头找到尾
     private var gone: Set<String> = [], endless: Set<String> = []
 
-    private init(_ html: String, _ alts: Bool) { s = Array(html.utf8); self.alts = alts }
+    private init(_ html: String, _ alts: Bool, _ most: Int) { s = Array(html.utf8); self.alts = alts; self.most = most }
 
-    static func read(_ html: String, alts: Bool) -> MailBody {
-        var t = HTMLText(html, alts)
+    static func read(_ html: String, alts: Bool, _ most: Int) -> MailBody {
+        var t = HTMLText(html, alts, most)
         t.walk()
         return MailBody(rank(t.pile[0]), cut: t.cut)
     }
@@ -69,10 +69,10 @@ struct HTMLText {
     /// 读一个标签，停在它后面。没写完就断了的，返回空
     private mutating func tag() -> (String, [String: String])? {
         func gap(_ b: UInt8) -> Bool { b <= 32 }
-        func word(_ stop: (UInt8) -> Bool) -> String { let from = i; while i < s.count, !stop(s[i]) { i += 1 }; return String(decoding: s[from..<i], as: UTF8.self) }
+        func word(_ most: Int = .max, _ stop: (UInt8) -> Bool) -> String { let from = i; while i < s.count, !stop(s[i]) { i += 1 }; return String(decoding: s[from..<i].prefix(most), as: UTF8.self) }
         i += s[i + 1] == 47 ? 2 : 1
         // 没有这么长的标签；不截短，后面拿它和一堆名字比来比去会很慢
-        let name = String(word { gap($0) || $0 == 47 || $0 == 62 }.prefix(20)).lowercased()
+        let name = word(20) { gap($0) || $0 == 47 || $0 == 62 }.lowercased()
         var a: [String: String] = [:]
         while true {
             while i < s.count, gap(s[i]) || s[i] == 47 { i += 1 }
@@ -228,7 +228,7 @@ struct HTMLText {
         var out = ""
         func ready() -> Bool { !out.isEmpty || !runs.isEmpty }
         for u in text.unicodeScalars {
-            if total >= MailBody.most { cut = true; out = MailBody.whole(out); break }
+            if total + (space ? 1 : 0) >= most { cut = true; out = MailBody.whole(out); break }
             if st.pre, u == "\n" || u == " " || u == "\t" { if ready() { out.unicodeScalars.append(u); total += 1 }; continue }
             if u.properties.isWhitespace || u.properties.generalCategory == .control { space = true; continue }
             // 广告邮件用一串看不见的字符占位。表情里连接几个图形的那几个字符要留着
