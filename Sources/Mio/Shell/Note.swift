@@ -45,6 +45,8 @@ struct Note: Identifiable {
 
     var charges: [Reminder] { if case .charges(let l) = kind { l } else { [] } }
     var letters: [Letter] { if case .letters(let l) = kind { l } else { [] } }
+    /// 只说了一封信的，点了直接看那封
+    var letter: Letter? { letters.count == 1 && !demo ? letters[0] : nil }
     var isMail: Bool { if case .letters = kind { true } else { false } }
 }
 

@@ -11,7 +11,7 @@ final class SystemNotes: NSObject, UNUserNotificationCenterDelegate {
     /// 系统让不让弹。空着是还没问清楚
     private(set) var access: Access?
     var allowed: Bool { access == .allowed }
-    var onOpen: (_ mail: Bool) -> Void = { _ in }
+    var onOpen: (_ mail: Bool, Letter?) -> Void = { _, _ in }
     /// 允许或关闭了通知
     var onChange: () -> Void = {}
 
@@ -133,12 +133,11 @@ final class SystemNotes: NSObject, UNUserNotificationCenterDelegate {
                 guard let s = model.sub(id) else { continue }
                 let want: Later = action == "two" ? .twoHours : .tomorrow
                 // 隔了很久才点，已经来不及推迟的，打开面板让人看见
-                if let date = model.plan.laterOptions(s.next(from: model.today), now: Now.date).first(where: { $0.0 == want })?.1 { model.snooze(id, due: day, until: date, in: nil) } else { onOpen(false) }
+                if let date = model.plan.laterOptions(s.next(from: model.today), now: Now.date).first(where: { $0.0 == want })?.1 { model.snooze(id, due: day, until: date, in: nil) } else { onOpen(false, nil) }
             }
         case "read": model.mail.mark(letters.map(\.id), unread: false); model.onChange()
-        case "open": if letters.count == 1 { model.open(letters[0]) } else { onOpen(true) }
         case UNNotificationDismissActionIdentifier: break
-        default: onOpen(mail)
+        default: onOpen(mail, letters.count == 1 ? letters[0] : nil)
         }
     }
 }

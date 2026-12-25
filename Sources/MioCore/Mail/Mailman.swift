@@ -19,7 +19,7 @@ public actor Mailman {
     }
 
     private enum Signal: Sendable { case opened(Int), blocked(Int), closed(Int), reply(Reply), broken, timeout(Int), nudge, work }
-    private enum Job: Sendable { case mark([UInt32], read: Bool) }
+    private enum Job: Sendable { case mark([UInt32], read: Bool), read(UInt32, Int) }
 
     /// 隔这么久续一次。协议要求不超过 29 分钟。
     private static let renew = Duration.seconds(24 * 60)
@@ -41,6 +41,8 @@ public actor Mailman {
     private var queue: [Signal] = []
     private var waiter: CheckedContinuation<Signal, Never>?
     private var jobs: [Job] = []
+    /// 等着看正文的；已经知道由哪几块组成的邮件，再取正文就少问一次
+    private var readers: [Int: CheckedContinuation<MailBody?, Never>] = [:], lastReader = 0, shapes: [UInt32: Shape] = [:]
     private var link: NWConnection?
     private var reader = ReplyReader()
     private var epoch = 0, tag = 0, timer = 0, intake = 0
@@ -79,7 +81,7 @@ public actor Mailman {
     }
 
     /// 停下来就不能再开始。返回时连接已经挂断
-    public func stop() { task?.cancel(); task = nil; hangUp(); post(.broken); over = true }
+    public func stop() { task?.cancel(); task = nil; hangUp(); post(.broken); over = true; dismissReaders() }
 
     /// 刚唤醒、打开了面板：看看连接还通不通，顺便核对一遍。人要看，就算正歇着也马上去
     public func check() { stale = true; rounds = []; post(.nudge) }
@@ -88,6 +90,23 @@ public actor Mailman {
         for i in shelf.letters.indices where ids.contains(shelf.letters[i].id) { shelf.letters[i].unread = !read }
         jobs.append(.mark(ids, read: read)); onUpdate(shelf, []); post(.work)
     }
+
+    /// 取一封信的正文。不改变已读状态，也不存下来。没取到就是空；不想等了就取消
+    public func read(_ id: UInt32) async -> MailBody? {
+        lastReader += 1
+        let me = lastReader
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { c in
+                if over || Task.isCancelled { c.resume(returning: nil) } else { readers[me] = c; jobs.append(.read(id, me)); post(.work) }
+            }
+        } onCancel: { Task { await self.hand(nil, to: me) } }
+    }
+
+    private func hand(_ r: MailBody?, to reader: Int) {
+        jobs.removeAll { if case .read(_, reader) = $0 { true } else { false } }
+        readers.removeValue(forKey: reader)?.resume(returning: r)
+    }
+    private func dismissReaders() { for r in Array(readers.keys) { hand(nil, to: r) } }
 
     public func show(primaryOnly on: Bool) { guard on != primaryOnly else { return }; primaryOnly = on; era += 1; shelf.letters = []; shelf.next = 0; looks = []; check() }
 
@@ -133,7 +152,7 @@ public actor Mailman {
                 while !Task.isCancelled {
                     try await work()
                     if arrived || stale || changed { tick() }
-                    if arrived, shelf.next > 0 { try await look() }
+                    if arrived, shelf.next > 0 { try await look(); try await work() }
                     if stale || changed { try await sync() }
                     report(.live); if since == nil { since = .now }
                     try await idle()
@@ -141,7 +160,7 @@ public actor Mailman {
             } catch MailError.refused(let why) {
                 hangUp(); refusals += 1
                 // 以前登录成功过的，Google 偶尔也会误说密码不对，隔几秒再试一次才算数
-                if refusals > 1 || !trusted { over = true; queue = []; report(.refused(why)); return }
+                if refusals > 1 || !trusted { over = true; queue = []; dismissReaders(); report(.refused(why)); return }
             } catch { hangUp() }
             guard !Task.isCancelled else { return }
             // 连上没多久就断的，越等越久，免得反复登录惹恼 Google
@@ -276,7 +295,7 @@ public actor Mailman {
         let r = try await command("SELECT INBOX")
         let validity = r.lazy.compactMap { $0.code("UIDVALIDITY") }.first ?? 0
         // 邮件编号全部作废了，排着队的标记也不能再用，否则会标到别的邮件上
-        if shelf.validity != validity { shelf.validity = validity; shelf.next = 0; shelf.letters = []; jobs = [] }
+        if shelf.validity != validity { shelf.validity = validity; shelf.next = 0; shelf.letters = []; jobs = []; shapes = [:]; dismissReaders() }
         upcoming = r.lazy.compactMap { $0.code("UIDNEXT") }.first ?? 0
         // 断开期间可能来过新邮件，先找一遍
         changed = false; stale = true; arrived = shelf.next > 0; looks = Self.again
@@ -291,13 +310,28 @@ public actor Mailman {
             case .mark(let ids, let read):
                 // 服务器不答应就算了，重新核对一遍；不能卡在这一条上，后面的邮件都收不到
                 if !ids.isEmpty { do { try await command("UID STORE \(list(ids)) \(read ? "+" : "-")FLAGS.SILENT (\\Seen)") } catch MailError.failed { stale = true } }
+                jobs.removeFirst()
+            case .read(let id, let reader):
+                jobs.removeFirst()
+                do { hand(try await body(id), to: reader) } catch MailError.failed { hand(nil, to: reader) } catch { hand(nil, to: reader); throw error }
             }
-            jobs.removeFirst()
         }
     }
 
+    /// 已经归档或删掉的，取回来是空的
+    private func body(_ id: UInt32) async throws -> MailBody? {
+        func ask(_ what: String, _ key: String) async throws -> [String: Token]? { try await command("UID FETCH \(id) (UID \(what))", limit: .seconds(25)).lazy.compactMap(\.fetched).first { f in Self.uid(f) == id && f.keys.contains { $0.hasPrefix(key) } } }
+        if shapes[id] == nil { shapes[id] = try await ask("BODYSTRUCTURE", "BODYSTRUCTURE")?["BODYSTRUCTURE"].map(Shape.init) }
+        guard var shape = shapes[id] else { return nil }
+        shape.html = Array(shape.html.prefix(3)); shape.plain = Array(shape.plain.prefix(3))
+        let parts = shape.html + shape.plain
+        guard !parts.isEmpty else { return MailBody(files: shape.files) }
+        guard let f = try await ask(parts.map { "BODY.PEEK[\($0.number)]<0.\(MailBody.room($0))>" }.joined(separator: " "), "BODY[") else { return nil }
+        return MailBody(shape) { p in f.first { $0.key.hasPrefix("BODY[\(p.number)]") }?.value.data }
+    }
+
     /// 刚在 Mio 里标过、还没告诉服务器的，以 Mio 为准
-    private var pending: Set<UInt32> { Set(jobs.flatMap { j in switch j { case .mark(let ids, _): ids } }) }
+    private var pending: Set<UInt32> { Set(jobs.flatMap { j -> [UInt32] in if case .mark(let ids, _) = j { ids } else { [] } }) }
 
     private func list(_ ids: [UInt32]) -> String { ids.map(String.init).joined(separator: ",") }
 
@@ -346,7 +380,7 @@ public actor Mailman {
     private func keep(_ new: [Letter], fresh: [Letter]) {
         let oldest = Date().addingTimeInterval(-Double(Self.keepDays) * 86_400)
         shelf.letters = Array((shelf.letters + new).filter { $0.date > oldest }.sorted { ($0.date, $0.id) > ($1.date, $1.id) }.prefix(Self.most))
-        let kept = Set(shelf.letters.map(\.id)); dirty = false
+        let kept = Set(shelf.letters.map(\.id)); dirty = false; shapes = shapes.filter { kept.contains($0.key) }
         onUpdate(shelf, fresh.filter { kept.contains($0.id) }.sorted { $0.id > $1.id })
     }
 
@@ -368,7 +402,10 @@ public actor Mailman {
             // 途中服务器单独说“这封读过了”，没有标题和日期，不能当成一封信
             guard f.keys.contains(where: { $0.hasPrefix("BODY[HEADER") }), let m = Letter(f, uid: id) else { if let flags = f["FLAGS"]?.items { letters[id]?.unread = !Self.seen(flags) }; continue }
             letters[id] = m
-            if brief.contains(id), let p = f["BODYSTRUCTURE"].flatMap(TextPart.find) { parts[p, default: []].append(id) }
+            guard let shape = f["BODYSTRUCTURE"].map(Shape.init) else { continue }
+            shapes[id] = shape
+            // 摘要用纯文本那份就够，小得多
+            if brief.contains(id), let p = shape.plain.first ?? shape.html.first { parts[p, default: []].append(id) }
         }
         // 正文位置和编码相同的一起取，少跑几趟。取不到就不显示摘要
         for (part, group) in parts {
@@ -417,7 +454,7 @@ public actor Mailman {
         // 一下来好几封、或者在别处批量归档时，等一等一起处理
         if arrived || changed { let a = alarm(.milliseconds(900)); loop: while true { switch await take() { case .timeout(a.id): break loop; case .closed(e), .broken: throw MailError.closed; case .reply(let r): notice(r); default: continue } } }
         try write("DONE\r\n")
-        // 唤醒后连接可能已经死了，十秒没回音就当断了
-        _ = try await answer(mine, .seconds(10))
+        // 唤醒后连接可能已经死了，十秒没回音就当断了；有人等着看信时五秒
+        _ = try await answer(mine, .seconds(readers.isEmpty ? 10 : 5))
     }
 }

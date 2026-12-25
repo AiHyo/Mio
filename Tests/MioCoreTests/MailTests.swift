@@ -71,7 +71,7 @@ private func gb(_ s: String) -> [UInt8] { Array(s.data(using: String.Encoding(ra
     @Test func 一封信() throws {
         let f = try #require(try read(mail).first?.fetched), m = try #require(Letter(f, uid: 4392))
         #expect(m == Letter(id: 4392, thread: 1278455344230334865, from: "Bank", address: "a@b.com", subject: "你好", snippet: "", date: Date(timeIntervalSince1970: 1_784_281_465), unread: true))
-        #expect(TextPart.find(f["BODYSTRUCTURE"]!) == TextPart(number: "1", html: false, charset: "UTF-8", encoding: "BASE64"))
+        #expect(Shape(f["BODYSTRUCTURE"]!).plain == [TextPart(number: "1", html: false, charset: "UTF-8", encoding: "BASE64")])
         #expect(m.url(account: "me+a@example.com")?.absoluteString == "https://mail.google.com/mail/?authuser=me%2Ba@example.com#all/11bdfc5cae0c8191")
     }
 
@@ -84,7 +84,7 @@ private func gb(_ s: String) -> [UInt8] { Array(s.data(using: String.Encoding(ra
     /// 内容残缺也不能崩
     @Test func 残缺的回复() throws {
         let whole = b(mail)
-        for n in stride(from: 0, to: whole.count, by: 1) { var r = ReplyReader(); r.feed(whole[..<n] + b("\r\n)\r\n\r\n")); while let x = try r.next() { if let f = x.fetched { _ = Letter(f, uid: 1); if let s = f["BODYSTRUCTURE"] { _ = TextPart.find(s) } } } }
+        for n in stride(from: 0, to: whole.count, by: 1) { var r = ReplyReader(); r.feed(whole[..<n] + b("\r\n)\r\n\r\n")); while let x = try r.next() { if let f = x.fetched { _ = Letter(f, uid: 1); if let s = f["BODYSTRUCTURE"] { _ = Shape(s) } } } }
         for s in ["((((((", "* ))) (", "* {99999999999}", "* {5}", "* \"abc", "*", "", "* 1 FETCH", "* 1 FETCH (UID", "* 1 FETCH ((((UID 1) BODY[ x"] { _ = try read(s + "\r\n") }
         _ = try read("* 1 FETCH " + String(repeating: "(", count: 5000) + "\r\n")
         #expect(throws: MailError.garbled) { _ = try read("* {99999999}\r\n") }
@@ -105,12 +105,18 @@ private func gb(_ s: String) -> [UInt8] { Array(s.data(using: String.Encoding(ra
         ("INUSE", "Invalid credentials cannot be checked right now", nil), ("", "Lookup failed 5abcdef", nil), ("", "", nil),
     ] as [(String, String, Refusal?)]) func 登录被拒绝的原因(code: String, text: String, want: Refusal?) { #expect(Refusal.judge(code: code, text: text) == want) }
 
-    @Test func 找文字部分() {
-        func text(_ kind: String, _ extra: [Token] = []) -> Token { .list([.bytes(b("text")), .bytes(b(kind)), .list([.bytes(b("charset")), .bytes(b("gbk"))]), .atom("NIL"), .atom("NIL"), .bytes(b("base64")), .atom("10"), .atom("1")] + extra) }
-        let picture = Token.list([.bytes(b("image")), .bytes(b("png")), .atom("NIL"), .atom("NIL"), .atom("NIL"), .bytes(b("base64")), .atom("10")])
-        #expect(TextPart.find(text("plain"))?.number == "1"); #expect(TextPart.find(.list([.list([text("html"), text("plain"), .bytes(b("alternative"))]), picture, .bytes(b("mixed"))])) == TextPart(number: "1.2", html: false, charset: "gbk", encoding: "base64"))
-        #expect(TextPart.find(.list([picture, text("html"), .bytes(b("mixed"))]))?.number == "2"); #expect(TextPart.find(picture) == nil)
-        #expect(TextPart.find(.list([text("plain", [.atom("NIL"), .list([.bytes(b("attachment")), .atom("NIL")])]), text("html"), .bytes(b("mixed"))]))?.html == true)
+    @Test func 由哪几块组成() {
+        func words(_ s: String...) -> Token { .list(s.map { .bytes(b($0)) }) }
+        func text(_ kind: String, _ extra: [Token] = [], _ more: [Token] = []) -> Token { .list([.bytes(b("text")), .bytes(b(kind)), .list([.bytes(b("charset")), .bytes(b("gbk"))] + more), .atom("NIL"), .atom("NIL"), .bytes(b("base64")), .atom("10"), .atom("1")] + extra) }
+        func file(_ type: String, _ kind: String, _ name: Token = .atom("NIL"), _ how: Token = .atom("NIL")) -> Token { .list([.bytes(b(type)), .bytes(b(kind)), name, .atom("NIL"), .atom("NIL"), .bytes(b("base64")), .atom("10"), .atom("NIL"), how]) }
+        func all(_ parts: Token..., kind: String = "mixed") -> Token { .list(parts + [.bytes(b(kind))]) }
+        let picture = file("image", "png", words("name", "logo.png"))
+        #expect(Shape(text("plain")).plain.map(\.number) == ["1"]); #expect(Shape(picture) == Shape(.atom("NIL")))
+        let usual = Shape(all(all(text("plain"), all(text("html"), picture, kind: "related"), kind: "alternative"), file("application", "pdf", words("name", "=?utf-8?B?5Y+R56WoLnBkZg==?=")), file("application", "pkcs7-signature", words("name", "smime.p7s"))))
+        #expect(usual.plain == [TextPart(number: "1.1", html: false, charset: "gbk", encoding: "base64")]); #expect(usual.html.map(\.number) == ["1.2.1"]); #expect(usual.files == ["发票.pdf"])
+        // 当附件发来的文字不是正文；名字切成几段、写成百分号的也要拼回来；当附件发的图算附件
+        let odd = Shape(all(text("plain", [.atom("NIL"), .list([.bytes(b("attachment")), words("filename", "说明.txt")])]), text("html", [], [.bytes(b("format")), .bytes(b("Flowed"))]), file("application", "zip", .atom("NIL"), .list([.bytes(b("ATTACHMENT")), words("filename*0*", "utf-8''%E8%B4%A6", "filename*1*", "%E5%8D%95.zip")])), file("image", "jpeg", words("name", "照片.jpg"), .list([.bytes(b("attachment")), .atom("NIL")]))))
+        #expect(odd.plain.isEmpty); #expect(odd.html.map(\.flowed) == [true]); #expect(odd.files == ["说明.txt", "账单.zip", "照片.jpg"])
     }
 
     @Test(arguments: [("17-Jul-2026 02:44:25 -0700", 1_784_281_465.0), (" 1-Jan-2027 00:00:00 +0000", 1_798_761_600), ("01-Jan-2027 08:00:00 +0800", 1_798_761_600)]) func 时间(s: String, want: Double) { #expect(Letter.date(s)?.timeIntervalSince1970 == want) }

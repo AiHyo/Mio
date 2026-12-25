@@ -58,6 +58,9 @@ public enum MIME {
         return out
     }
 
+    static func decode(_ bytes: [UInt8], _ encoding: String) -> [UInt8] { switch encoding.lowercased() { case "base64": base64(bytes); case "quoted-printable": quoted(bytes); default: bytes } }
+    static func percent(_ bytes: [UInt8]) -> [UInt8] { quoted(bytes.map { $0 == 37 ? 61 : $0 }) }
+
     // MARK: 标题和发件人
 
     /// 还原 =?utf-8?B?…?= 这种写法。相邻的几段先拼字节再解码，因为有的软件会把一个字切成两段。
@@ -120,8 +123,7 @@ public enum MIME {
     // MARK: 一行摘要
 
     public static func snippet(_ bytes: [UInt8], encoding: String, charset: String?, html: Bool) -> String {
-        let raw = switch encoding.lowercased() { case "base64": base64(bytes); case "quoted-printable": quoted(bytes); default: bytes }
-        var s = text(raw, charset: charset)
+        var s = text(decode(bytes, encoding), charset: charset)
         if html { s = strip(s) }
         s = s.replacingOccurrences(of: #"\[?(https?://|www\.)\S+"#, with: " ", options: .regularExpression)
         var out = "", space = false
@@ -142,7 +144,16 @@ public enum MIME {
         return entities(s)
     }
 
-    private static let named: [String: String] = ["nbsp": " ", "amp": "&", "lt": "<", "gt": ">", "quot": "\"", "apos": "'", "copy": "©", "reg": "®", "trade": "™", "hellip": "…", "mdash": "—", "ndash": "–", "lsquo": "‘", "rsquo": "’", "ldquo": "“", "rdquo": "”", "middot": "·", "bull": "•", "euro": "€", "pound": "£", "yen": "¥", "zwnj": "", "zwj": "", "shy": "", "ensp": " ", "emsp": " ", "thinsp": " "]
+    private static let named: [String: String] = {
+        var all = ["amp": "&", "lt": "<", "gt": ">", "quot": "\"", "apos": "'", "trade": "™", "hellip": "…", "mdash": "—", "ndash": "–", "lsquo": "‘", "rsquo": "’", "sbquo": "‚", "ldquo": "“", "rdquo": "”", "bdquo": "„", "bull": "•", "euro": "€", "zwnj": "\u{200C}", "zwj": "\u{200D}", "ensp": " ", "emsp": " ", "thinsp": " ", "larr": "←", "rarr": "→", "uarr": "↑", "darr": "↓", "lsaquo": "‹", "rsaquo": "›", "check": "✓", "minus": "−", "ne": "≠", "le": "≤", "ge": "≥", "infin": "∞", "hearts": "♥", "oelig": "œ", "OElig": "Œ", "scaron": "š", "Scaron": "Š"]
+        // 从 160 号字符开始，一个挨一个
+        let latin = "nbsp iexcl cent pound curren yen brvbar sect uml copy ordf laquo not shy reg macr deg plusmn sup2 sup3 acute micro para middot cedil sup1 ordm raquo frac14 frac12 frac34 iquest Agrave Aacute Acirc Atilde Auml Aring AElig Ccedil Egrave Eacute Ecirc Euml Igrave Iacute Icirc Iuml ETH Ntilde Ograve Oacute Ocirc Otilde Ouml times Oslash Ugrave Uacute Ucirc Uuml Yacute THORN szlig agrave aacute acirc atilde auml aring aelig ccedil egrave eacute ecirc euml igrave iacute icirc iuml eth ntilde ograve oacute ocirc otilde ouml divide oslash ugrave uacute ucirc uuml yacute thorn yuml"
+        for (i, name) in latin.split(separator: " ").enumerated() { all[String(name)] = String(Unicode.Scalar(UInt8(160 + i))) }
+        return all
+    }()
+
+    /// 128 到 159 号，标准里没有字，浏览器都按 Windows 的老编码显示，邮件里的引号常这样写
+    private static func letter(_ n: UInt32?) -> String? { n.flatMap { (128...159).contains($0) ? text([UInt8($0)], charset: "windows-1252") : Unicode.Scalar($0).map(String.init) } }
 
     static func entities(_ s: String) -> String {
         guard s.contains("&") else { return s }
@@ -151,7 +162,7 @@ public enum MIME {
             out += rest[..<amp]; rest = rest[amp...]
             guard let end = rest.prefix(12).firstIndex(of: ";") else { out += "&"; rest = rest.dropFirst(); continue }
             let key = rest[rest.index(after: amp)..<end]
-            let value: String? = if key.hasPrefix("#x") || key.hasPrefix("#X") { UInt32(key.dropFirst(2), radix: 16).flatMap(Unicode.Scalar.init).map(String.init) } else if key.hasPrefix("#") { UInt32(key.dropFirst()).flatMap(Unicode.Scalar.init).map(String.init) } else { named[key.lowercased()] }
+            let value: String? = if key.hasPrefix("#x") || key.hasPrefix("#X") { letter(UInt32(key.dropFirst(2), radix: 16)) } else if key.hasPrefix("#") { letter(UInt32(key.dropFirst())) } else { named[String(key)] ?? named[key.lowercased()] }
             if let value { out += value; rest = rest[rest.index(after: end)...] } else { out += "&"; rest = rest.dropFirst() }
         }
         return out + rest

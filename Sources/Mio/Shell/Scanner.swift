@@ -100,7 +100,9 @@ import UniformTypeIdentifiers
 
 /// 剪贴板里的图：截图，或者在访达里复制的图片文件
 enum Clip {
-    static var board = NSPasteboard.general
+    /// 演练时用自己的一块，不碰用户正在用的
+    static let board = Shelf.staged ? NSPasteboard(name: .init("mio-\(ProcessInfo.processInfo.processIdentifier)")) : .general
+    static func copy(_ text: String) { board.clearContents(); board.setString(text, forType: .string) }
     static var hasImage: Bool { hasFile || board.availableType(from: [.png, .tiff]) != nil }
     private static var hasFile: Bool { board.canReadObject(forClasses: [NSURL.self], options: files) }
     /// 主要是图。从表格里复制的会顺带一张图，排在文字后面，那还算文字

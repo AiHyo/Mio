@@ -1,0 +1,201 @@
+import MioCore
+import SwiftUI
+
+/// 在面板里看一封信。正文现取现看，关掉面板就没了
+struct LetterPage: View {
+    @Environment(Model.self) private var model
+    @Environment(Nav.self) private var nav
+    let letter: Letter
+    var onHeight: (CGFloat) -> Void = { _ in }
+    @State private var mail: MailBody?
+    @State private var failed = false
+    /// 说的是付款的事
+    @State private var pays = false
+    @State private var tall: CGFloat = 0
+    @State private var strip: CGFloat = 0
+
+    var body: some View {
+        let live = model.mail.state == .live, ready = mail != nil || failed || !live, about = ready && pays ? model.subs(about: letter) : []
+        VStack(spacing: 0) {
+            // 还在取的时候高度先不动，取到了一次长到位
+            Page(onHeight: { if ready { tall = $0; onHeight($0 + strip) } }) {
+                PageHead(title: "", back: nav.pop) {
+                    menu
+                    Button { model.mail.openInGmail(letter) } label: { HStack(spacing: 5) { Text(T("在 Gmail 里打开")); GlyphView(glyph: .out, size: 13) } }.buttonStyle(Pill())
+                }
+            } content: {
+                VStack(alignment: .leading, spacing: 0) {
+                    head
+                    Ink.line.frame(height: 1).padding(.vertical, 13)
+                    if let mail { MailText(mail: mail, more: { model.mail.openInGmail(letter) }).transition(.offset(y: Motion.calm ? 0 : 8).combined(with: .opacity)) } else if live, !failed { Waiting().transition(.identity) } else { trouble(live).transition(.opacity) }
+                }
+                .textSelection(.enabled).padding(.init(top: 13, leading: 14, bottom: 15, trailing: 14)).frame(maxWidth: .infinity, alignment: .leading).panelCard()
+            }
+            if !about.isEmpty {
+                VStack(spacing: 6) { ForEach(about) { PaidRow(sub: $0) } }
+                    .padding(.init(top: 0, leading: 12, bottom: 12, trailing: 12)).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { strip = $0; if tall > 0 { onHeight(tall + $0) } }
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .foregroundStyle(Ink.text).environment(\.openURL, OpenURLAction { Web.open($0); return .handled })
+        .onAppear { pays = letter.isAboutPaying(nil); if !live { model.mail.check(force: true) } }
+        .task(id: model.mail.state) { await load() }
+    }
+
+    private func load() async {
+        guard mail == nil, model.mail.state == .live else { return }
+        let got = await model.mail.read(letter)
+        guard !Task.isCancelled else { return }
+        Motion.run { mail = got; failed = got == nil; if got != nil { pays = letter.isAboutPaying(got) } }
+        // 整封都是图片的，还没看到内容，不算读过
+        if got?.blocks.isEmpty == false { model.read(letter) }
+    }
+
+    private var head: some View {
+        let brand = model.brands.sender(letter.from, letter.address), day = Day(letter.date, in: .current)
+        return VStack(alignment: .leading, spacing: 11) {
+            HStack(spacing: 11) {
+                BrandIcon(brand, name: letter.from, round: brand == nil)
+                VStack(alignment: .leading, spacing: 1) { Text(letter.from).body13(.semibold); if letter.from != letter.address { Text(letter.address).note12() } }.lineLimit(1).truncationMode(.middle).help(letter.address)
+                Spacer(minLength: 4)
+                Text(day == model.today ? Say.clock(letter.date) : "\(Say.date(day, from: model.today)) \(Say.clock(letter.date))").note12().monospacedDigit().fixedSize()
+            }
+            Text(letter.subject.isEmpty ? T("（没有标题）") : letter.subject).font(.system(size: 17, weight: .semibold)).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
+        }
+    }
+
+    private var menu: some View {
+        let muted = model.settings.muted.contains(letter.address)
+        return Menu {
+            Button(T("标为未读")) { model.setAside(letter, in: nav) }
+            Button(muted ? T("恢复提醒 %@", letter.from) : T("不再提醒 %@", letter.from)) { model.mute(letter, !muted, in: nav) }
+            if let mail, !mail.blocks.isEmpty { Button(T("拷贝全文")) { Clip.copy(mail.text); nav.say(T("已拷贝")) } }
+        } label: { GlyphView(glyph: .more).foregroundStyle(Ink.second).frame(width: 30, height: 30).contentShape(.circle) }
+            .menuStyle(.button).buttonStyle(RoundButton()).menuIndicator(.hidden).fixedSize().accessibilityLabel(T("更多操作"))
+    }
+
+    @ViewBuilder private func trouble(_ live: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 11) {
+            if !letter.snippet.isEmpty { Text(letter.snippet).body13().fixedSize(horizontal: false, vertical: true) }
+            switch model.mail.state {
+            case .locked: Unlock()
+            case .live: Text(T("没取到正文，可能已经归档或删掉了")).note12(); Button(T("再试一次")) { Motion.run { failed = false }; Task { await load() } }.buttonStyle(Pill())
+            case .off, .broken: Text(T("邮箱停着，重新连接后才能看正文")).note12()
+            case .connecting, .offline: Text(T("没连上 Gmail，连上后自动显示正文")).note12()
+            }
+        }
+    }
+
+    /// 等正文的时候先占个位置。很快就到的，不闪这一下
+    private struct Waiting: View {
+        @State private var on = false
+        @State private var dim = false
+        var body: some View {
+            VStack(alignment: .leading, spacing: 10) { ForEach([1.0, 0.92, 0.97, 0.55], id: \.self) { w in Capsule().fill(Ink.fill2).frame(height: 9).scaleEffect(x: w, anchor: .leading) } }
+                .padding(.vertical, 4).opacity(on ? dim ? 0.45 : 1 : 0).accessibilityElement().accessibilityLabel(T("正在取正文"))
+                .task {
+                    guard (try? await Task.sleep(for: .milliseconds(180))) != nil else { return }
+                    withAnimation(.easeOut(duration: 0.2)) { on = true }
+                    if !Motion.calm { withAnimation(.easeInOut(duration: 0.75).repeatForever()) { dim = true } }
+                }
+        }
+    }
+}
+
+/// 正文：一段一段排好，网址能点，字能选
+private struct MailText: View {
+    @Environment(\.openURL) private var openURL
+    let mail: MailBody
+    let more: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if mail.blocks.isEmpty { Text(T("这封信里没有文字，多半是图片")).note12() }
+            // 长信只排看得见的那几段
+            if mail.blocks.count > 60 { LazyVStack(alignment: .leading, spacing: 0) { blocks } } else { blocks }
+            if mail.cut { door(.out, T("后面还有，去 Gmail 里看")).padding(.top, 12) }
+            ForEach(Array(mail.files.prefix(5).enumerated()), id: \.offset) { i, name in door(.clip, name).padding(.top, i == 0 ? 14 : 5) }
+            if mail.files.count > 5 { door(.clip, T("还有 %d 个附件", mail.files.count - 5)).padding(.top, 5) }
+        }
+    }
+
+    private var blocks: some View {
+        ForEach(Array(mail.blocks.enumerated()), id: \.offset) { i, b in
+            // 连着的几段引用，左边的竖线不断开
+            let gap: CGFloat = i == 0 ? 0 : !b.apart ? b.kind == .row ? 5 : 3 : b.kind == .title ? 15 : 10, joined = b.quoted && i > 0 && mail.blocks[i - 1].quoted
+            view(b).padding(.leading, CGFloat(max(0, min(b.indent, 5))) * 17)
+                .padding(.leading, b.quoted ? 12 : 0).padding(.top, joined ? gap : 0).overlay(alignment: .leading) { if b.quoted { Ink.fill2.frame(width: 2.5) } }
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.top, joined ? 0 : gap)
+                .help(b.hosts.joined(separator: "\n"))
+        }
+    }
+
+    @ViewBuilder private func view(_ b: MailBody.Block) -> some View {
+        let size: CGFloat = b.small ? 11.5 : 13, tone = b.small || b.quoted ? Ink.second : Ink.text
+        switch b.kind {
+        case .text: text(b.cells[0], size).foregroundStyle(tone)
+        case .title: text(b.cells[0], 16, .semibold)
+        case .item(let mark): text(b.cells[0], size).foregroundStyle(tone).overlay(alignment: .topLeading) { Text(mark).font(.system(size: size)).monospacedDigit().foregroundStyle(Ink.second).fixedSize().frame(width: 14, alignment: mark.count > 1 ? .trailing : .center).offset(x: -17) }
+        case .code: text(b.cells[0], 12).padding(.horizontal, 9).padding(.vertical, 7).frame(maxWidth: .infinity, alignment: .leading).background(Ink.fill, in: .rect(cornerRadius: 9, style: .continuous))
+        case .button: if let url = b.cells[0].lazy.compactMap(\.link).first { Button { openURL(url) } label: { HStack(spacing: 5) { Text(b.text).lineLimit(1); GlyphView(glyph: .out, size: 12) } }.buttonStyle(Pill()) }
+        case .row:
+            HStack(alignment: .firstTextBaseline, spacing: 14) {
+                text(b.cells[0], size).foregroundStyle(b.small ? Ink.second : Ink.text.opacity(0.75)).frame(maxWidth: .infinity, alignment: .leading)
+                ForEach(Array(b.cells.dropFirst().enumerated()), id: \.offset) { _, cell in text(cell, size).foregroundStyle(tone).monospacedDigit().multilineTextAlignment(.trailing).layoutPriority(1) }
+            }
+        }
+    }
+
+    private func text(_ runs: [MailBody.Run], _ size: CGFloat, _ weight: Font.Weight = .regular) -> some View {
+        var all = AttributedString()
+        for r in runs {
+            var a = AttributedString(r.text)
+            if r.code { a.font = .system(size: size - 0.5, design: .monospaced) } else if r.bold { a.font = .system(size: size, weight: .semibold) }
+            if let l = r.link { a.link = l; a.foregroundColor = Ink.link }
+            all += a
+        }
+        return Text(all).font(.system(size: size, weight: weight)).lineSpacing(size > 14 ? 1 : 2.5).tint(Ink.link).fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// 面板里看不了的，点了去 Gmail
+    private func door(_ glyph: Glyph, _ title: String) -> some View {
+        Button(action: more) {
+            HStack(spacing: 7) { GlyphView(glyph: glyph, size: 14).foregroundStyle(Ink.second); Text(title).font(.system(size: 12, weight: .medium)).lineLimit(1).truncationMode(.middle); Spacer(minLength: 0); if glyph != .out { GlyphView(glyph: .out, size: 11).foregroundStyle(Ink.third) } }
+                .padding(.horizontal, 10).frame(height: 30).background(Ink.fill, in: .rect(cornerRadius: 10, style: .continuous))
+        }
+        .buttonStyle(Press()).help(T("在 Gmail 里打开"))
+    }
+}
+
+/// 这封信是哪个订阅的商家寄来的。自己付过了，看着信就能标
+private struct PaidRow: View {
+    @Environment(Model.self) private var model
+    @Environment(Nav.self) private var nav
+    let sub: Subscription
+    @State private var stamped = false
+
+    var body: some View {
+        let due = sub.payable(on: model.today)
+        HStack(spacing: 11) {
+            BrandIcon(model.brand(sub), name: sub.name, size: 30)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(sub.name).body13(.semibold)
+                HStack(spacing: 4) { if due == nil { GlyphView(glyph: .check, size: 11, weight: 2.4).foregroundStyle(Ink.ok) }; Text(Say.line(sub, today: model.today)).note12().monospacedDigit().minimumScaleFactor(0.85) }
+            }
+            .lineLimit(1)
+            Spacer(minLength: 0)
+            Text(Money.text(sub.amount, sub.currency)).body13(.medium).monospacedDigit().fixedSize()
+            ZStack {
+                if stamped { GlyphView(glyph: .paw, size: 30).foregroundStyle(Ink.ok).rotationEffect(.degrees(-14)).transition(.scale(scale: 2.1).combined(with: .opacity)) } else if let due { Button(T("已付")) { pay(due) }.buttonStyle(Pill(kind: .card)).help(T("自己付过了，这期不再提醒")) } else { Button(T("撤销")) { model.unpay(sub.id) }.buttonStyle(Pill()) }
+            }
+            .frame(minWidth: 52)
+        }
+        .padding(.init(top: 7, leading: 9, bottom: 7, trailing: 9)).panelCard()
+    }
+
+    private func pay(_ due: Charge) {
+        guard !stamped else { return }
+        Motion.run(Motion.pop) { stamped = true }
+        DispatchQueue.main.asyncAfter(deadline: .now() + (Motion.calm ? 0.1 : 0.42)) { model.pay(sub.id, due: due.day, in: nil); Motion.run { stamped = false } }
+    }
+}

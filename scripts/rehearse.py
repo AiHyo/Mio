@@ -638,10 +638,10 @@ def 换语言马上生效():
 
 ME = 'me@example.com'
 def write(home, subs): f = Path(home, '临时备份.json'); f.write_text(json.dumps({'subscriptions': subs})); return f
-def linked(g, home=None, notes=False, **settings):
+def linked(g, home=None, notes=False, subs=(), **settings):
     """已经连好、第一次列完的状态"""
     if home is None:
-        home = tempfile.mkdtemp(prefix='mio-'); Path(home, 'mio.json').write_text(json.dumps({'subscriptions': [], 'settings': {'theme': 'light', 'mailAccount': ME, **settings}}))
+        home = tempfile.mkdtemp(prefix='mio-'); Path(home, 'mio.json').write_text(json.dumps({'subscriptions': list(subs), 'settings': {'theme': 'light', 'mailAccount': ME, **settings}}))
     m = Mio(home=home, now=NOW, gmail=g, notes=notes); m.until('连上', lambda s: s['邮箱'] == 'live'); return m
 
 @scene
@@ -741,7 +741,49 @@ def 密码失效就停下来说明():
 @scene
 def 已读两边同步():
     g = Gmail(); a, b, c = g.put(subject='甲'), g.put(subject='乙'), g.put(subject='丙'); m = linked(g); same(m.state()['未读'], 3); g.read(a); m.until('手机上读了', lambda s: s['未读'] == 2); g.archive(b); m.until('手机上归档了', lambda s: s['未读'] == 1 and len(s['信']) == 2)
-    m.do('open', 0.7, 'tab mail', 0.5); m.press('全部已读'); m.do(0.4); same(c.seen, True, '告诉了 Gmail'); m.press('撤销'); m.do(0.4); same(c.seen, False, '撤销'); m.press('丙'); same(m.state()['未读'], 0, '点开就算读了'); m.quit()
+    m.do('open', 0.7, 'tab mail', 0.5); m.press('全部已读'); m.do(0.4); same(c.seen, True, '告诉了 Gmail'); m.press('撤销'); m.do(0.4); same(c.seen, False, '撤销'); m.press('丙'); m.until('看到正文就算读了', lambda s: s['未读'] == 0); m.do(0.3); same(c.seen, True); m.do('aside', 0.3); s = m.state(); same((s['停在'], s['未读'], c.seen), ([], 1, False), '留着回头再看'); m.quit()
+
+BILL = '<style>.p{display:none}</style><div class="p">预览字</div><p>您的信用卡扣款失败，金额 $10.90 USD。请在 12 月 29 日之前手动付款，以免服务中断。</p><p><a href="https://www.dmit.io/pay?id=1" style="padding:9px 20px;background:#08f">去付款</a></p><img src="https://track.example.com/1.gif">'
+
+@scene
+def 点一封信_在面板里看正文():
+    g = Gmail(); a = g.put('DMIT, Inc. <billing@dmit.io>', '自动续费失败', '纯文本那份', BILL, files=['账单.pdf']); g.put(subject='别的信'); m = linked(g); g.settle(); start = len(g.log); g.lazy = 'BODY.PEEK[1.2]'
+    m.do('open', 0.7, 'tab mail', 0.5); m.press('自动续费失败'); same((m.state()['停在'], a.seen), (['信 自动续费失败'], False), '正文还没到，不算读过'); m.until('读过了', lambda s: s['未读'] == 1); m.do(0.6); t = m.text()
+    assert '请在 12 月 29 日之前手动付款' in t and '账单.pdf' in t and '预览字' not in t and '纯文本' not in t, t
+    same((a.seen, m.state()['去了']), (True, ''), '没有打开浏览器'); same([l for l in g.log[start:] if 'FETCH' in l and 'BODY' in l], ['UID FETCH 101 (UID BODY.PEEK[1.2]<0.300000> BODY.PEEK[1.1]<0.100000>)'], '只问一句')
+    m.press('去付款'); same(m.state()['去了'], 'https://www.dmit.io/pay?id=1'); m.press('账单.pdf'); assert m.state()['去了'].startswith('https://mail.google.com/mail/?authuser=me@example.com#all/'), m.state()['去了']
+    m.press('返回'); same(m.state()['停在'], [])
+    home = m.quit(); assert not any('以免服务中断' in p.read_text(errors='ignore') for p in Path(home).rglob('*') if p.is_file()), '正文不该存下来'
+
+@scene
+def 断线时点开_连上自动显示_归档了的说清楚():
+    g = Gmail(); a, b = g.put(subject='甲', text='甲的正文在这里'), g.put(subject='乙'); m = linked(g); g.down = True; g.drop(); m.until('断线', lambda s: s['邮箱'] == 'offline')
+    m.do('open', 0.7, 'tab mail', 0.5); m.press('甲'); assert '连上后自动显示正文' in m.text(), m.text(); same(a.seen, False); g.down = False; m.until('连上就取', lambda s: s['未读'] == 1, 9); m.do(0.5); assert '连上后自动' not in m.text()
+    m.press('返回'); g.letters.remove(b); m.press('乙'); m.do(0.5); t = m.text(); assert '可能已经归档或删掉了' in t, t; same(m.state()['未读'], 1, '没看到就还是未读')
+    g.letters.append(b); m.press('再试一次'); m.until('取到了', lambda s: s['未读'] == 0); m.quit()
+
+@scene
+def 取正文取到一半断线_连上接着取():
+    g = Gmail(); a = g.put(subject='甲', text='甲的正文在这里'); m = linked(g); g.settle(); m.do('open', 0.7, 'tab mail', 0.5); g.lazy = 'BODY.PEEK[1]'; m.press('甲'); g.drop(); m.until('断线', lambda s: s['邮箱'] == 'offline'); g.lazy = None
+    m.until('连上再取', lambda s: s['未读'] == 0, 9); m.do(0.5); assert '连上后自动' not in m.text(); g.put(subject='乙'); m.until('还照常收信', lambda s: s['未读'] == 1); m.quit()
+
+@scene
+def 看着信就能标已付():
+    g = Gmail(); g.put('DMIT, Inc. <billing@dmit.io>', '自动续费失败', '扣款失败，请手动付款'); g.put('DMIT, Inc. <news@dmit.io>', '周报', '这周上了新机房'); g.put('Notion <team@mail.notion.so>', '发票', '下次付款是二月')
+    m = linked(g, subs=[sub('DMIT as3-pro-tiny', '2026-12-29', amount='10.90'), sub('Notion', '2027-02-20')]); m.do('open', 0.7, 'tab mail', 0.5); m.press('周报'); m.do(0.5); assert '已付' not in m.text(), '没说付款的事'; m.press('返回', '发票'); m.do(0.5); assert '已付' not in m.text(), '还早着的不问'; m.press('返回')
+    m.press('自动续费失败'); m.do(0.5); assert 'DMIT as3-pro-tiny' in m.text(); m.press('已付'); m.do(0.5); t = m.text(); assert '12月29日已付，下次 1月29日' in t, t; same(one(m, 'DMIT as3-pro-tiny')['paid'], '2026-12-29')
+    m.press('撤销'); m.do(0.3); same('paid' in one(m, 'DMIT as3-pro-tiny'), False); same(m.state()['停在'], ['信 自动续费失败']); m.quit()
+
+@scene
+def 看信时收起_两分钟内再打开还停在这封():
+    g = Gmail(); g.put(subject='验证码', text='482913'); m = linked(g); m.do('open', 0.7, 'new 健身房', 0.5, 'close', 0.5); g.put('Chase <bank@example.com>', '账单', '一月还款'); m.until('卡片', lambda s: s['卡片'] == 'Chase'); m.do(1); m.press('打开'); s = m.until('直接看这封', lambda s: s['面板'] and s['未读'] == 1); same(s['停在'], ['信 账单'])
+    m.do(0.5, 'close', 0.5, 'open', 0.7); same(m.state()['停在'], ['信 账单'], '去别处看一眼再回来'); assert '一月还款' in m.text(); m.press('返回'); same(m.state()['停在'], []); m.do('close', 0.5, 'open', 0.7); same(m.state()['停在'], ['new'], '没填完的还在')
+    m.do('close', 0.5, 'jump 1', 'open mail', 0.7); m.press('验证码'); m.do(0.4, 'close', 0.5, 'jump 130', 'open', 0.7); assert '信 验证码' not in m.state()['停在'], '过了两分钟就回首页'; m.quit()
+
+@scene
+def 系统通知里点一封信_直接看它():
+    g = Gmail(); m = linked(g, notes=True, **SYS); g.put('Chase <bank@example.com>', '账单'); m.until('系统弹了', lambda s: s['系统弹了'] == ['Chase']); m.do('click open'); s = m.until('面板里看', lambda s: s['面板'] and s['未读'] == 0); same((s['停在'], s['去了']), (['信 账单'], ''))
+    m.do('close', 0.6); [g.put(f'店{i} <{i}@example.com>', f'第{i}封', quiet=i < 1) for i in range(2)]; m.until('合并成一条', lambda s: s['系统弹了'] == ['来了 2 封新邮件']); m.do('click open', 0.7); s = m.state(); same((s['停在'], s['面板']), ([], True), '好几封就看列表'); assert '第0封' in m.text(); m.quit()
 
 @scene
 def 哪些邮件不弹():

@@ -42,6 +42,7 @@ struct ManageView: View {
         case .add: AddPage()
         case .new: NewPage()
         case .found: FoundPage()
+        case .letter: EmptyView()
         case .edit(let id): EditPage(id: id, leave: { if let s = model.sub(id) { flights.home(s, model.brand(s)) }; model.window.pop() })
         }
     }

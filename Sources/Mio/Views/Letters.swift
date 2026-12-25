@@ -84,8 +84,8 @@ struct LetterRow: View {
     let hover: Bool
 
     var body: some View {
-        let brand = model.brands.match(letter.from), muted = model.settings.muted.contains(letter.address)
-        Button { model.open(letter) } label: {
+        let brand = model.brands.sender(letter.from, letter.address), muted = model.settings.muted.contains(letter.address)
+        Button { nav.show(letter) } label: {
             HStack(alignment: .top, spacing: 11) {
                 BrandIcon(brand, name: letter.from, round: brand == nil)
                     .overlay(alignment: .topTrailing) { Circle().fill(Ink.accent).frame(width: 10, height: 10).background(Circle().fill(Ink.window).padding(-2)).offset(x: 2, y: -2).scaleEffect(letter.unread ? 1 : 0.01).opacity(letter.unread ? 1 : 0) }
@@ -104,6 +104,7 @@ struct LetterRow: View {
         .overlay(alignment: .topTrailing) {
             Menu {
                 Button(letter.unread ? T("标为已读") : T("标为未读")) { model.mark(letter, unread: !letter.unread) }
+                Button(T("在 Gmail 里打开")) { model.mail.openInGmail(letter) }
                 Button(muted ? T("恢复提醒 %@", letter.from) : T("不再提醒 %@", letter.from)) { model.mute(letter, !muted, in: nav) }
             } label: { GlyphView(glyph: .more, size: 14).foregroundStyle(Ink.text).frame(width: 24, height: 24).background(Ink.button, in: .circle).contentShape(.circle) }
             .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().opacity(hover ? 1 : 0).padding(.init(top: 5, leading: 0, bottom: 0, trailing: 6)).accessibilityLabel(T("更多操作"))

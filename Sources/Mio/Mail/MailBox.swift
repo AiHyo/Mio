@@ -184,14 +184,20 @@ import Synchronization
 
     func show(primaryOnly on: Bool) { primaryOnly = on; if let man { Task { await man.show(primaryOnly: on) } } }
 
-    /// 在浏览器里打开。网页打开后 Gmail 自己会标成已读。
-    func open(_ letter: Letter) {
+    /// 取正文。没连上，或者这封已经不在列表里，就是空
+    func read(_ letter: Letter) async -> MailBody? {
+        guard let man, letters.contains(where: { $0.id == letter.id && $0.thread == letter.thread }) else { return nil }
+        return await man.read(letter.id)
+    }
+
+    /// 网页打开后 Gmail 自己会标成已读
+    func openInGmail(_ letter: Letter) {
         for i in letters.indices where letters[i].id == letter.id { letters[i].unread = false }
-        if let account, let url = letter.url(account: account), !Shelf.staged { NSWorkspace.shared.open(url) }
+        if let account, let url = letter.url(account: account) { Web.open(url) }
         onChange()
     }
 
-    func openInbox() { if let account, let url = Letter.inbox(account: account), !Shelf.staged { NSWorkspace.shared.open(url) } }
+    func openInbox() { if let account, let url = Letter.inbox(account: account) { Web.open(url) } }
 
     /// 只给界面演示和测试用
     func preview(_ list: [Letter], state: State) { letters = list; self.state = state }

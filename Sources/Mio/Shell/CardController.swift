@@ -13,7 +13,7 @@ final class CardController: NSObject {
     /// 人不在电脑前时，等鼠标动一下
     private var watcher: Any?
     private(set) var showing: Note?
-    var onOpen: (_ mail: Bool) -> Void = { _ in }
+    var onOpen: (_ mail: Bool, Letter?) -> Void = { _, _ in }
     /// 扣款卡片看得见了。正要弹的、排着队的都不算
     var onShown: (Note) -> Void = { _ in }
     /// 刚才扣款的没轮到，现在空出来了
@@ -102,7 +102,7 @@ final class CardController: NSObject {
 
     private func act(_ a: Act) {
         guard let note = showing else { return }
-        if case .open = a { close(); onOpen(note.isMail); return }
+        if case .open = a { close(); onOpen(note.isMail, note.letter); return }
         guard !note.demo else { close(); return }
         switch a {
         case .open: break
@@ -110,7 +110,7 @@ final class CardController: NSObject {
         case .paid: for r in note.charges { model.pay(r.subscription, due: r.charge.day, in: nil) }; close()
         case .later(let date): for r in note.charges { model.snooze(r.subscription, due: r.charge.day, until: date, in: nil) }; close()
         case .read: model.mail.mark(note.letters.map(\.id), unread: false); model.onChange(); close()
-        case .view: if note.letters.count == 1 { model.open(note.letters[0]); close() } else { close(); onOpen(true) }
+        case .view: close(); onOpen(true, note.letter)
         }
     }
 

@@ -49,6 +49,19 @@ public struct Brands: Sendable {
         return brand
     }
 
+    /// 发件人的图标。名字谁都能乱写，要网址对得上才算；网址是哪家的，名字没提到也算
+    public func sender(_ name: String, _ address: String) -> Brand? {
+        let id = name + "\n" + address
+        if let known = memo.table.withLock({ $0[id] }) { return known }
+        let site = Self.bare(MailBody.base(String(address.split(separator: "@").last ?? "")).prefix { $0 != "." }), named = find(in: name)?.brand
+        func owns(_ b: Brand) -> Bool { b.names.contains { Self.bare($0) == site } }
+        // 这几家的邮箱谁都能注册，网址说明不了是谁
+        let brand = named.flatMap { b in owns(b) || b.manage.flatMap { URL(string: $0)?.host() }.map { Self.bare(MailBody.base($0).prefix { $0 != "." }) } == site ? b : nil } ?? (["icloud", "proton"].contains(site) ? nil : all.first(where: owns))
+        memo.table.withLock { if $0.count > 400 { $0 = [:] }; $0[id] = .some(brand) }
+        return brand
+    }
+    private static func bare(_ s: some StringProtocol) -> String { s.lowercased().filter { $0.isLetter || $0.isNumber } }
+
     private final class Memo: Sendable { let table = Mutex<[String: Brand?]>([:]) }
     private let memo = Memo()
 

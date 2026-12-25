@@ -345,5 +345,17 @@
  "自己付过了，这期不再提醒": "Already paid it yourself? No more reminders this time",
  "%@这期已付": "%@ marked as paid",
  "%@这期付过了？": "Already paid for %@?",
- "%@已付，下次 %@": "%@ paid, next %@"
+ "%@已付，下次 %@": "%@ paid, next %@",
+ "在 Gmail 里打开": "Open in Gmail",
+ "拷贝全文": "Copy all text",
+ "已拷贝": "Copied",
+ "再试一次": "Try again",
+ "正在取正文": "Loading message",
+ "这封信里没有文字，多半是图片": "No text in this message. It’s probably all images.",
+ "邮箱停着，重新连接后才能看正文": "Mail is paused. Reconnect to read this message.",
+ "没取到正文，可能已经归档或删掉了": "Couldn’t load this message. It may have been archived or deleted.",
+ "没连上 Gmail，连上后自动显示正文": "Not connected to Gmail. The message will appear once you’re back online.",
+ "后面还有，去 Gmail 里看": "There’s more. Read the rest in Gmail.",
+ "还有 %d 个附件": "%d more attachments",
+ "还有 %d 个附件|1": "%d more attachment"
 }

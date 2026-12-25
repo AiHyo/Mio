@@ -185,28 +185,47 @@ extension Reply {
     }
 }
 
-/// 邮件里最适合拿来做摘要的那一段文字
+/// 邮件里的一段正文，在哪、怎么编码的
 public struct TextPart: Hashable, Sendable {
-    public var number: String, html: Bool, charset: String?, encoding: String
+    public var number: String, html: Bool, charset: String?, encoding: String, flowed = false
+}
 
-    /// 从 BODYSTRUCTURE 里找：先纯文本，再网页；不碰附件
-    public static func find(_ t: Token) -> TextPart? {
-        var plain: TextPart?, html: TextPart?
-        func walk(_ t: Token, _ number: String, _ depth: Int) {
-            guard let items = t.items, let first = items.first, depth < 20 else { return }
-            if first.items != nil {
-                for (i, child) in items.prefix(while: { $0.items != nil }).enumerated() { walk(child, number.isEmpty ? "\(i + 1)" : "\(number).\(i + 1)", depth + 1) }
-                return
-            }
-            guard first.string?.uppercased() == "TEXT", items.count >= 6, let kind = items[1].string?.uppercased(), kind == "PLAIN" || kind == "HTML" else { return }
-            if items.dropFirst(8).contains(where: { $0.items?.first?.string?.uppercased() == "ATTACHMENT" }) { return }
-            var charset: String?
-            if let p = items[2].items { var i = 0; while i + 1 < p.count { if p[i].string?.uppercased() == "CHARSET" { charset = p[i + 1].string }; i += 2 } }
-            let part = TextPart(number: number.isEmpty ? "1" : number, html: kind == "HTML", charset: charset, encoding: items[5].string ?? "7bit")
-            if kind == "PLAIN" { if plain == nil { plain = part } } else if html == nil { html = part }
+/// 一封信由哪几块组成，从 BODYSTRUCTURE 里看出来
+public struct Shape: Equatable, Sendable {
+    public var html: [TextPart] = [], plain: [TextPart] = [], files: [String] = []
+
+    public init(_ t: Token) { walk(t, "", 0) }
+
+    private mutating func walk(_ t: Token, _ number: String, _ depth: Int) {
+        guard let items = t.items, let first = items.first, depth < 20 else { return }
+        if first.items != nil {
+            for (i, child) in items.prefix(while: { $0.items != nil }).enumerated() { walk(child, number.isEmpty ? "\(i + 1)" : "\(number).\(i + 1)", depth + 1) }
+            return
         }
-        walk(t, "", 0)
-        return plain ?? html
+        guard items.count >= 6, let type = first.string?.uppercased(), let kind = items[1].string?.uppercased() else { return }
+        let how = items.dropFirst(7).lazy.compactMap(\.items).first { ["ATTACHMENT", "INLINE"].contains($0.first?.string?.uppercased()) }, attached = how?.first?.string?.uppercased() == "ATTACHMENT"
+        if type == "TEXT", kind == "PLAIN" || kind == "HTML", !attached {
+            let part = TextPart(number: number.isEmpty ? "1" : number, html: kind == "HTML", charset: Self.param("CHARSET", items[2]), encoding: items[5].string ?? "7bit", flowed: Self.param("FORMAT", items[2])?.lowercased() == "flowed")
+            if part.html { html.append(part) } else { plain.append(part) }
+            return
+        }
+        // 正文里用的图、电子签名，不算附件
+        guard attached || type != "IMAGE", !kind.contains("SIGNATURE"), let name = how?.dropFirst().first.flatMap({ Self.param("FILENAME", $0) }) ?? Self.param("NAME", items[2]), !name.isEmpty else { return }
+        files.append(name)
+    }
+
+    /// 名字里有中文的，会写成 NAME*，或者切成几段 NAME*0、NAME*1
+    private static func param(_ key: String, _ t: Token) -> String? {
+        guard let p = t.items else { return nil }
+        var pieces: [(String, String)] = [], i = 0
+        while i + 1 < p.count {
+            if let k = p[i].string?.uppercased(), let v = p[i + 1].string { if k == key { return MIME.header(v) }; if k.hasPrefix(key + "*") { pieces.append((k, v)) } }
+            i += 2
+        }
+        guard !pieces.isEmpty else { return nil }
+        let whole = pieces.map(\.1).joined(), cut = whole.split(separator: "'", maxSplits: 2, omittingEmptySubsequences: false)
+        guard cut.count == 3, pieces[0].0.hasSuffix("*") else { return whole }
+        return MIME.text(MIME.percent(Array(cut[2].utf8)), charset: String(cut[0]))
     }
 }
 

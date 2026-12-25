@@ -32,7 +32,7 @@ enum Rehearsal {
         /// 给自动检查看的：卡片标题、几条该处理、下一次几点醒、面板开着没有
         private func state() -> String {
             let f = DateFormatter(); f.locale = Money.plain; f.dateFormat = "MM-dd HH:mm:ss"
-            let all: [String: Any] = ["现在": Now.date.timeIntervalSince1970, "卡片": cards.showing?.title ?? "", "内容": cards.showing?.lines ?? [], "待处理": model.due.count, "图标": ["", "蓝", "红"][status.shown?.dot ?? 0], "下次": alarm.next.map(f.string) ?? "", "面板": panel.isOpen, "许可": model.notes?.rawValue ?? "", "停在": model.panel.pages.map { "\($0)" }, "草稿": model.panel.draft.map { "\($0.sub.name) \($0.sub.amount) \($0.sub.card)" } ?? "", "搜索": model.panel.query, "问": model.panel.ask?.title ?? "", "提示": model.panel.toast?.text ?? "", "在看": model.scanner.reading, "头一次": model.scanner.first, "认到": model.panel.found.map { "\($0.bill.name)\($0.added ? "，加了" : "")" }, "订阅": model.active.count,
+            let all: [String: Any] = ["现在": Now.date.timeIntervalSince1970, "卡片": cards.showing?.title ?? "", "内容": cards.showing?.lines ?? [], "待处理": model.due.count, "图标": ["", "蓝", "红"][status.shown?.dot ?? 0], "下次": alarm.next.map(f.string) ?? "", "面板": panel.isOpen, "许可": model.notes?.rawValue ?? "", "停在": model.panel.pages.map { if case .letter(let m) = $0 { "信 \(m.subject)" } else { "\($0)" } }, "去了": Web.last?.absoluteString ?? "", "草稿": model.panel.draft.map { "\($0.sub.name) \($0.sub.amount) \($0.sub.card)" } ?? "", "搜索": model.panel.query, "问": model.panel.ask?.title ?? "", "提示": model.panel.toast?.text ?? "", "在看": model.scanner.reading, "头一次": model.scanner.first, "认到": model.panel.found.map { "\($0.bill.name)\($0.added ? "，加了" : "")" }, "订阅": model.active.count,
                 "邮箱": "\(model.mail.state)", "未读": model.mail.unread.count, "系统弹了": FakeCenter.main?.shown.map(\.title) ?? [], "系统排着": FakeCenter.main?.waiting.map { f.string(from: $0.date) } ?? [], "信": model.mail.letters.map { [$0.from, $0.subject, $0.snippet, $0.unread ? "未读" : "已读"] }]
             return String(decoding: (try? JSONSerialization.data(withJSONObject: all, options: .sortedKeys)) ?? Data(), as: UTF8.self)
         }
@@ -83,8 +83,8 @@ enum Rehearsal {
             case "login": model.login = arg == "on"
             // 在演练自己的剪贴板里放一张图、一个图片文件、表格里复制的几格，然后按 ⌘V；按下“选账单窗口”的快捷键
             case "copy":
-                let k = arg.split(separator: " ", maxSplits: 1).map(String.init), b = NSPasteboard(name: .init("mio-\(ProcessInfo.processInfo.processIdentifier)")), data = FileManager.default.contents(atPath: k.last ?? "") ?? Data("图".utf8)
-                Clip.board = b; b.clearContents()
+                let k = arg.split(separator: " ", maxSplits: 1).map(String.init), b = Clip.board, data = FileManager.default.contents(atPath: k.last ?? "") ?? Data("图".utf8)
+                b.clearContents()
                 switch k[0] {
                 case "file": b.writeObjects([URL(filePath: k[1]) as NSURL]); b.addTypes([.string], owner: nil); b.setString("文件名.png", forType: .string)
                 case "cells": b.declareTypes([.string, .tiff], owner: nil); b.setString("300", forType: .string); b.setData(data, forType: .tiff)
@@ -93,6 +93,8 @@ enum Rehearsal {
                 }
             case "paste": if !model.pasteImage(into: arg == "window" ? model.window : model.panel) { print("没当成图") }
             case "currency": model.panel.draft?.chosen = arg; model.panel.draft?.priced = true; model.panel.draft?.sub.currency = arg  // 和在菜单里选一样
+            // 真的弹菜单会闪在用户屏幕上，所以直接做菜单里那一项的事
+            case "aside": if case .letter(let m) = model.panel.pages.last { model.setAside(m, in: model.panel) }
             case "scan": if let item = status.menu().items.first(where: { $0.title == T("选账单窗口，自动填") }) { _ = item.target?.perform(item.action) }
             case "cursor": model.cursor = pick()
             case "lock": Rehearsal.locked = true
@@ -206,6 +208,12 @@ enum Backdrop {
     }
 }
 #endif
+
+/// 去浏览器。演练时只记下要去哪
+enum Web {
+    private(set) static var last: URL?
+    static func open(_ url: URL) { if Shelf.staged { last = url } else { NSWorkspace.shared.open(url) } }
+}
 
 /// 演练时窗口放在所有窗口后面
 enum Shelf {

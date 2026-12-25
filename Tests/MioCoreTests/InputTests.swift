@@ -86,6 +86,11 @@ let brands = Brands(contentsOf: URL(filePath: #filePath).deletingLastPathCompone
         #expect(read("2026年2月31日 A 5").day == Day(2026, 2, 28) && read("A 99月99日 5").day == nil)
     }
 
+    @Test func 发件人的图标() {
+        for (name, address, key) in [("DMIT, Inc.", "billing@dmit.io", "dmit"), ("PayPal", "service@paypal.com.hk", "paypal"), ("someone", "notifications@github.com", "github"), ("Google One", "noreply@google.com", "googleone"), ("安全提醒", "no-reply@accounts.google.com", "google"), ("iCloud", "noreply@icloud.com", "icloud"),
+                                     ("PayPal", "service@paypa1.example.net", nil), ("PayPal", "a@paypal.example.net", nil), ("Anna", "anna@icloud.com", nil), ("GitHub", "", nil)] as [(String, String, String?)] { #expect(brands.sender(name, address)?.key == key, "\(name) \(address)") }
+    }
+
     @Test func 服务名不会误认() {
         #expect(brands.match("Promotion 工具") == nil && brands.match("my Notion") != nil && brands.match("YouTube Premium")?.key == "youtube" && brands.match("我的GitHub账号")?.key == "github")
         // 名字更具体的优先

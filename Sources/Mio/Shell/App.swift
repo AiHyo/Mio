@@ -48,8 +48,8 @@ final class App: NSObject, NSApplicationDelegate {
         model.scanner.onShot = { [weak self] in self?.showReading($0) }
         model.scanner.onDone = { [weak self] in self?.scanned($0, $1) }
         MainMenu.install()
-        cards.onOpen = { [weak self] in self?.openPanel(mail: $0) }
-        system.onOpen = { [weak self] in self?.openPanel(mail: $0) }
+        cards.onOpen = { [weak self] in self?.openPanel(mail: $0, $1) }
+        system.onOpen = { [weak self] in self?.openPanel(mail: $0, $1) }
         panel.onOpen = { [weak self] in self?.seen() }
         // 在别的页面时到点的，收起面板再弹
         panel.onClose = { [weak self] in self?.alarm.check() }
@@ -171,7 +171,7 @@ final class App: NSObject, NSApplicationDelegate {
     /// 打开窗口时面板自动收起
     private func openWindow(_ pane: Pane?) { panel.close(); window.open(pane) }
 
-    private func openPanel(mail: Bool) { panel.open { [model] in if mail { model?.tab = .mail } } }
+    private func openPanel(mail: Bool, _ letter: Letter?) { panel.open { [model] in if mail { model?.tab = .mail }; if let letter { model?.panel.show(letter) } } }
 
     private func edited() { guard ready else { return }; apply(); alarm.check() }
 

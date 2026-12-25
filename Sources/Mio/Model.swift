@@ -9,7 +9,7 @@ enum Access: String { case allowed, denied, unasked }
 /// 面板或窗口里的一叠页面，加上提示和确认框
 @Observable final class Nav {
     enum Page: Hashable {
-        case add, new, found, edit(UUID)
+        case add, new, found, edit(UUID), letter(Letter)
     }
     struct Toast: Identifiable { let id = UUID(); let text: String; let undo: (() -> Void)? }
     struct Ask: Identifiable {
@@ -33,12 +33,14 @@ enum Access: String { case allowed, denied, unasked }
     private var toastTimer: Timer?
     /// 面板收起时还没填完的新订阅，后放下的先拿起来。草稿一直留着；只在搜索框里写了几个字的，留十分钟
     @ObservationIgnored private var kept: [(pages: [Page], draft: Draft?, query: String, found: [Found], until: Date)] = []
+    /// 正在看的信。去浏览器填个验证码再回来，两分钟内打开还停在这封
+    @ObservationIgnored private var glance: (letter: Letter, until: Date)?
     /// 自己离开了，不是收起面板：正在看的账单也不要了
     @ObservationIgnored var onLeave: () -> Void = {}
 
     func push(_ page: Page) { closeToast(); Motion.run { pages.append(page) } }
     /// 点加号：有没填完的就接着填
-    func add() { closeToast(); Motion.run { if !keeping || !resume() { pages.append(.add) } } }
+    func add() { closeToast(); Motion.run { if !keeping || !pickUp() { pages.append(.add) } } }
     private var keeping: Bool { kept.contains { $0.pages != [.add] } }
     /// 退回上一页。退到底就是不要了
     func pop() { let left = pages.last; Motion.run { _ = pages.popLast(); if pages.isEmpty { wipe() } }; if left == .add { onLeave() } }
@@ -47,6 +49,8 @@ enum Access: String { case allowed, denied, unasked }
 
     /// 收起面板：点到外面、切去别的应用都会走到这里。编辑是随改随存的，不用留
     func rest() {
+        glance = if case .letter(let m) = pages.last { (m, Now.date + 120) } else { nil }
+        dropLetters()
         if (pages.last == .new && draft != nil) || pages.last == .found { kept.append((pages, draft, query, found, .distantFuture)) }
         else if pages.last == .add, !query.allSatisfy(\.isWhitespace), !keeping { kept.removeAll { $0.pages == [.add] }; kept.append((pages, nil, query, [], Date() + 600)) }
         reset()
@@ -55,8 +59,20 @@ enum Access: String { case allowed, denied, unasked }
     /// 面板收着时填好的，先收起来等人回来
     func keep(_ page: Page, draft: Draft? = nil, found: [Found] = []) { kept.append(([.add, page], draft, "", found, .distantFuture)) }
 
-    /// 接着填上次没填完的。没有就返回假
-    @discardableResult func resume() -> Bool {
+    private func dropLetters() { pages.removeAll { if case .letter = $0 { true } else { false } } }
+
+    func show(_ letter: Letter) {
+        if case .letter(let m) = pages.last, m.id == letter.id, m.thread == letter.thread { return }
+        closeToast(); Motion.run { dropLetters(); pages.append(.letter(letter)) }
+    }
+
+    /// 接着看刚才那封信，或者接着填上次没填完的
+    func resume() {
+        if let g = glance, g.until > Now.date { glance = nil; pages = [.letter(g.letter)] } else { pickUp() }
+    }
+
+    /// 没有没填完的就返回假
+    @discardableResult private func pickUp() -> Bool {
         kept.removeAll { $0.until <= Date() }
         guard let k = kept.popLast() else { return false }
         pages = k.pages; draft = k.draft; query = k.query; found = k.found
@@ -287,7 +303,7 @@ enum Access: String { case allowed, denied, unasked }
 
     /// 打开面板：先接着看账单，再接着上次没填完的
     func resume() {
-        if scanner.reading, scanner.target === panel { panel.pages = [.add] } else if let bills = landed { landed = nil; panel.pages = [.add]; deliver(bills, to: panel) } else { panel.resume() }
+        if scanner.reading, scanner.target === panel { panel.pages = [.add] } else if let bills = landed { landed = nil; panel.pages = [.add]; deliver(bills, to: panel) } else { panel.resume(); if case .letter = panel.pages.last { tab = .mail } }
     }
 
     /// 截图看完了。什么都没保存，只是把“新建订阅”页填好
@@ -354,7 +370,20 @@ enum Access: String { case allowed, denied, unasked }
         if !clean { nav.say(T("密码没删掉，请到“钥匙串访问”里删掉“Mio”")) }
     }
 
-    func open(_ letter: Letter) { mail.open(letter) }
+    /// 正文到了，人看到了，才算读过
+    func read(_ letter: Letter) { if mail.unread.contains(where: { $0.id == letter.id && $0.thread == letter.thread }) { mark(letter, unread: false) } }
+
+    /// 现在不处理，留成未读，退回列表
+    func setAside(_ letter: Letter, in nav: Nav) { mark(letter, unread: true); nav.pop() }
+
+    /// 寄信的商家有哪几个订阅，只要这期能标“已付”的和已经标过的
+    func subs(about letter: Letter) -> [Subscription] {
+        Array(active.filter { s in
+            if case .paid = s.status(on: today) {} else if s.payable(on: today) == nil { return false }
+            return letter.comes(from: s, brands)
+        }.prefix(3))
+    }
+
     func mark(_ letter: Letter, unread: Bool) { Motion.run { mail.mark([letter.id], unread: unread) }; onChange() }
 
     func readAll(in nav: Nav) {

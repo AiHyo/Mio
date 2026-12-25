@@ -4,8 +4,8 @@ from email.header import Header
 
 
 class Letter:
-    def __init__(self, uid, who, subject, text, html, category, seen, age, lag):
-        self.uid, self.who, self.subject, self.text, self.html, self.category, self.seen = uid, who, subject, text, html, category, seen
+    def __init__(self, uid, who, subject, text, html, category, seen, age, lag, files):
+        self.uid, self.who, self.subject, self.text, self.html, self.category, self.seen = uid, who, subject, text, html, category, seen; self.files = files
         self.date = time.strftime('%d-%b-%Y %H:%M:%S +0000', time.gmtime(time.time() - age)); self.stamp = time.time() - age; self.shown = time.time() + lag
         name, address = re.match(r'(.*?)\s*<(.*)>', who).groups()
         self.head = f'From: {Header(name, "utf-8").encode()} <{address}>\r\nSubject: {Header(subject, "utf-8", maxlinelen=60).encode()}\r\n\r\n'.replace('\n ', '\r\n ').replace('\r\r', '\r').encode()
@@ -14,9 +14,14 @@ class Letter:
 
     def shape(self):
         one = [f'("TEXT" "{k}" ("CHARSET" "UTF-8") NIL NIL "BASE64" {len(t)} 1 NIL NIL NIL)' for k, t in self.parts()]
-        return one[0] if len(one) == 1 else f'({"".join(one)} "ALTERNATIVE" ("BOUNDARY" "x") NIL NIL)'
+        main = one[0] if len(one) == 1 else f'({"".join(one)} "ALTERNATIVE" ("BOUNDARY" "x") NIL NIL)'
+        more = [f'("APPLICATION" "PDF" ("NAME" "{n}") NIL NIL "BASE64" 9000 NIL ("ATTACHMENT" ("FILENAME" "{n}")) NIL)' for n in (Header(f, 'utf-8').encode() for f in self.files)]
+        return f'({main}{"".join(more)} "MIXED" ("BOUNDARY" "y") NIL NIL)' if more else main
 
-    def body(self, n): return base64.encodebytes(self.parts()[n - 1][1].encode()).replace(b'\n', b'\r\n')
+    def body(self, n):
+        """n 是第几块，“1.2”是第一块里的第二块"""
+        parts = self.parts(); numbers = ['1'] if len(parts) == 1 else ['1.1', '1.2'] if self.files else ['1', '2']
+        return base64.encodebytes(parts[numbers.index(n)][1].encode()).replace(b'\n', b'\r\n')
 
 
 class Gmail:
@@ -32,10 +37,10 @@ class Gmail:
 
     # ---- 剧本里用的 ----
 
-    def put(self, who='GitHub <noreply@example.com>', subject='新邮件', text='正文的第一行', html=None, category='primary', seen=False, age=0, quiet=False, lag=0):
+    def put(self, who='GitHub <noreply@example.com>', subject='新邮件', text='正文的第一行', html=None, category='primary', seen=False, age=0, quiet=False, lag=0, files=()):
         """lag 是说了来信之后，还要过几秒才搜得到。真的 Gmail 就会这样"""
         with self.lock:
-            m = Letter(self.next, who, subject, text, html, category, seen, age, lag); self.next += 1; self.letters.append(m)
+            m = Letter(self.next, who, subject, text, html, category, seen, age, lag, files); self.next += 1; self.letters.append(m)
             if not quiet: self._tell(f'* {len(self.letters)} EXISTS')
             return m
 
@@ -135,7 +140,7 @@ class Gmail:
                 if 'FLAGS' in want: item.append(b'FLAGS (\\Seen)' if m.seen else b'FLAGS ()')
                 if 'BODYSTRUCTURE' in want: item.append(b'BODYSTRUCTURE ' + m.shape().encode())
                 if 'HEADER.FIELDS' in want: item.append(b'BODY[HEADER.FIELDS (FROM SUBJECT)] {%d}\r\n%s' % (len(m.head), m.head))
-                if p := re.search(r'BODY\.PEEK\[(\d+)\]<0\.(\d+)>', want): b = m.body(int(p[1]))[:int(p[2])]; item.append(b'BODY[%s]<0> {%d}\r\n%s' % (p[1].encode(), len(b), b))
+                for p in re.finditer(r'BODY\.PEEK\[([\d.]+)\]<0\.(\d+)>', want): b = m.body(p[1])[:int(p[2])]; item.append(b'BODY[%s]<0> {%d}\r\n%s' % (p[1].encode(), len(b), b))
                 out += b'* %d FETCH (%s)\r\n' % (n, b' '.join(item))
             return out + f'{tag} OK Success\r\n'.encode()
         return f'{tag} BAD Unknown command'

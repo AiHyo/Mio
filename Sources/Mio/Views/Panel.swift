@@ -47,6 +47,7 @@ struct PanelView: View {
         case .add: AddPage { report(page, $0) }
         case .new: NewPage { report(page, $0) }
         case .found: FoundPage { report(page, $0) }
+        case .letter(let m): LetterPage(letter: m) { report(page, $0) }
         case .edit(let id): EditPage(id: id, onHeight: { report(page, $0) }, leave: { if let s = model.sub(id) { flights.home(s, model.brand(s)) }; model.panel.pop() })
         }
     }
