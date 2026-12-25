@@ -65,7 +65,10 @@ struct MailList: View {
 /// 更新之后要重新允许读取密码：先说清楚，点了“继续”系统才弹窗
 struct Unlock: View {
     @Environment(Model.self) private var model
-    static var text: String { T("新版要读取存着的 Gmail 密码，macOS 会请你输入这台 Mac 的密码。请选“始终允许”，可能会连着问两次。") }
+    static var text: String {
+        Secrets.lasting ? T("新版要读取存着的 Gmail 密码，macOS 会请你输入这台 Mac 的密码，可能会连着问两次。允许之后，以后更新不再问。")
+            : T("新版要读取存着的 Gmail 密码，macOS 会请你输入这台 Mac 的密码。请选“始终允许”，可能会连着问两次。")
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(Self.text).body13().foregroundStyle(Ink.second).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4)

@@ -39,6 +39,8 @@ open build/Mio.app
 
 重新构建之后，macOS 会问能不能读取钥匙串里的这个密码。Mio 会先说明，等你点了“继续”才让系统来问；输入这台 Mac 的登录密码，再点“始终允许”。
 
+不想每次更新都被问，就先运行一次 `scripts/identity.sh`，再构建。它会做一张只在这台 Mac 上用的签名证书，放在 `~/Library/Application Support/Mio Signing/`，不动“登录”钥匙串，也不改系统的信任设置。之后的 `scripts/build.sh` 自动用它签名，并带上一个替 Mio 保管密码的小程序。小程序不随更新变化，所以 macOS 再问一次就不会再问。那个文件夹不要给别人：拿到它，就能签出冒充 Mio 的程序。
+
 ## 占用
 
 Mio 很少打开，但一直开着，所以占用有上限，超了就不算做完。
@@ -58,12 +60,13 @@ Mio 很少打开，但一直开着，所以占用有上限，超了就不算做�
 
 都在本机的 `~/Library/Application Support/Mio/`。`mio.json` 是订阅和设置，`Backups` 里是最近 7 份备份，`mail.json` 是最近邮件的发件人、标题和一行摘要。不上传，没有统计。
 
-卸载：退出 Mio，删掉应用和上面这个文件夹，再到“钥匙串访问”里删掉“Mio”。
+卸载：退出 Mio，删掉应用和上面这个文件夹，再到“钥匙串访问”里删掉“Mio”。做过签名证书的，把 `Mio Signing` 文件夹也删掉。
 
 ## 改代码
 
 ```sh
 scripts/test.sh           # 文字完整性和规则测试，第一次约二十秒
+scripts/key.sh            # 更新之后还读不读得到密码、冒充的要不要得到，约十秒
 scripts/build.sh debug && scripts/rehearse.py   # 真的把应用开起来演一遍，自带假的 Gmail 和通知中心
 scripts/measure.py        # 量占用，约一分钟，超出上限就报错；加 --long 30 看连开半小时
 scripts/icon.sh           # 重新生成应用图标

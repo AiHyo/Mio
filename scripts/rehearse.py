@@ -32,7 +32,7 @@ class Mio:
             Path(self.home, 'mio.json').write_text(json.dumps({'subscriptions': list(subs), 'settings': {'theme': 'light', **(settings or {})}}))
         if reader is not None: Path(self.home, 'reader.json').write_text(json.dumps(reader))
         # 从终端直接开的，系统不会带上 Info.plist 里写的环境，这里补上，和平时双击打开的一样
-        env = {**os.environ, **plistlib.loads((Path(APP).parent.parent / 'Info.plist').read_bytes()).get('LSEnvironment', {}), **({'MIO_READER': str(ROOT / 'scripts/reader.py')} if reader is not None else {}), 'MIO_HOME': self.home, 'MIO_REHEARSE': mode, 'TZ': zone, **({'MIO_NOW': now} if now else {}), **({'MIO_MAIL': str(gmail.port), 'MIO_PASS': gmail.password} if gmail else {}), **({'MIO_LOCKED': '1'} if locked else {}), **({'MIO_NOTES': '1' if notes == 'slow' else '0.02'} if notes else {})}
+        env = {**os.environ, **plistlib.loads((Path(APP).parent.parent / 'Info.plist').read_bytes()).get('LSEnvironment', {}), **({'MIO_READER': str(ROOT / 'scripts/reader.py')} if reader is not None else {}), 'MIO_HOME': self.home, 'MIO_REHEARSE': mode, 'TZ': zone, **({'MIO_NOW': now} if now else {}), **({'MIO_MAIL': str(gmail.port), 'MIO_PASS': gmail.password} if gmail else {}), **({'MIO_LOCKED': str(locked)} if locked else {}), **({'MIO_NOTES': '1' if notes == 'slow' else '0.02'} if notes else {})}
         self.p = subprocess.Popen([APP], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
         time.sleep(wait)
 
@@ -513,6 +513,8 @@ def 更新后先说明再读密码():
     # 还没让读密码的时候标了已读，连上以后要补给 Gmail，不能变回未读
     m.do('close', 1.5); home = m.home; m.quit(); g.put('Notion <n@example.com>', '周报'); m = Mio(home=home, gmail=g, locked=True); m.until('先说明', lambda s: s['问'] == 'Mio 更新好了'); m.press('以后再说'); same(m.state()['未读'], 1)
     m.press('全部已读'); same(m.state()['未读'], 0); m.press('继续'); m.until('连上', lambda s: s['邮箱'] == 'live' and s['未读'] == 1, 8); time.sleep(0.5); same([l.seen for l in g.letters], [True, False], '第一封补标了已读，新来的那封还没读'); m.quit()
+    # 有自己的证书时，问过这一次就不再问
+    m = Mio([], settings={'mailAccount': 'cat@example.com'}, gmail=g, locked='last'); m.until('先说明', lambda s: s['问'] == 'Mio 更新好了'); t = m.text(); assert '以后更新不再问' in t and '始终允许' not in t, t; m.quit()
 
 @scene
 def 弹过通知后图标还在原位():

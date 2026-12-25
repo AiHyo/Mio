@@ -22,6 +22,8 @@ let package = Package(
         ),
         // 认账单截图的小进程，用的时候才打开，认完就退出
         .executableTarget(name: "MioRead", dependencies: ["MioCore"], swiftSettings: small + [.defaultIsolation(MainActor.self)], linkerSettings: [.unsafeFlags(["-Xlinker", "-dead_strip"], .when(configuration: .release))]),
+        // 替 Mio 读写钥匙串的小程序。编好签好就不再动，见 Sources/MioKey/main.swift
+        .executableTarget(name: "MioKey", swiftSettings: small, linkerSettings: [.unsafeFlags(["-Xlinker", "-dead_strip"], .when(configuration: .release))]),
         .testTarget(name: "MioCoreTests", dependencies: ["MioCore"], exclude: ["Bills"], swiftSettings: testing),
     ]
 )
