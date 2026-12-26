@@ -20,13 +20,14 @@ import Testing
         // 决定图长什么样的，一个都不能少
         ("https://x.oss-cn-hangzhou.aliyuncs.com/a.png?x-oss-process=image/resize,m_lfit,w_600/format,webp", nil), ("https://img.example.com/a.jpg?imageView2/1/w/200/h/200", nil), ("https://images.pexels.com/photos/1/a.jpeg?auto=compress&cs=tinysrgb&w=600", nil),
         // 网址里不写格式，但说得清是图的
+        ("https://e.com/a.png?auto", nil), ("https://e.com/render?f&fm=webp", nil),
         ("https://avatars.githubusercontent.com/u/9919?s=40&v=4", "https://avatars.githubusercontent.com/u/9919?s=40"), ("https://gw.alicdn.com/imgextra/i1/O1CN01Vsbhxr1zTVEa8HhZP_!!6000000006715-2-tps-1200-400.png", nil), ("https://files.stripe.com/links/\(code)\(code)", nil), ("https://i.ytimg.com/vi/AbC/mqdefault.jpg?sqp=\(code)", nil), ("https://i.scdn.co/image/\(hex)1a2b3c4d", nil), ("https://mmbiz.qpic.cn/mmbiz_png/\(code)/640?wx_fmt=png", nil), ("https://lh3.googleusercontent.com/\(code)=w600", nil), ("https://pbs.twimg.com/media/GaBcDeFgHiJkLmN?format=jpg&name=small", nil), ("https://images.example.com/hero?auto=compress%2Cformat&w=600", nil),
     ] as [(String, String?)]) func 人人一样的(s: String, want: String?) { #expect(Tracking.common(URL(string: s)!)?.absoluteString == want ?? s) }
 
     /// 可能认得出你的，不取
     @Test(arguments: [
-        "https://u1234.ct.sendgrid.net/wf/open?upn=u001.\(code)", "https://example.us1.list-manage.com/track/open.php?u=\(hex)&id=1a2b&e=3c4d", "https://track.customer.io/e/o/\(code)", "https://pstmrk.it/open?m=v3_1.\(code)", "https://abc.r.us-east-1.awstrack.me/I0/0100017b655e9634-\(uuid)-000000/\(code)=211", "https://github.com/notifications/beacon/\(code).gif", "https://example.com/image.php?id=5",
-        "https://sli.example.com/imp?s=810140&e=me@example.com&stpe=default", "https://img.example.com/render/me%40example.com/logo.png", "https://img.example.com/me@example.com.png", "https://img.example.com/\(code)/logo.png", "https://img.example.com/\(hex)\(hex)\(hex)/logo.png", "https://track.example.com/logo/\(uuid).png", "https://img.example.com/u001.gAAx7Kq2mTzR9wVbYc4Lh-PnQe8sJdFuXo3iWkZr6HvMtBy1CaNfE5_GjUlSpD0.png", "https://example.com/logo.png?w=123456789", "https://club.example.org/logo.png?member=4711",
+        "https://u1234.ct.sendgrid.net/wf/open?upn=u001.\(code)", "https://links.example.com/s/eo/\(code)\(code)/\(code)/21", "https://example.us1.list-manage.com/track/open.php?u=\(hex)&id=1a2b&e=3c4d", "https://track.customer.io/e/o/\(code)", "https://pstmrk.it/open?m=v3_1.\(code)", "https://abc.r.us-east-1.awstrack.me/I0/0100017b655e9634-\(uuid)-000000/\(code)=211", "https://github.com/notifications/beacon/\(code).gif", "https://example.com/image.php?id=5",
+        "https://e.com/render?auto", "https://e.com/render?format&w=600", "https://sli.example.com/imp?s=810140&e=me@example.com&stpe=default", "https://img.example.com/render/me%40example.com/logo.png", "https://img.example.com/me@example.com.png", "https://img.example.com/\(code)/logo.png", "https://img.example.com/\(hex)\(hex)\(hex)/logo.png", "https://track.example.com/logo/\(uuid).png", "https://img.example.com/u001.gAAx7Kq2mTzR9wVbYc4Lh-PnQe8sJdFuXo3iWkZr6HvMtBy1CaNfE5_GjUlSpD0.png", "https://example.com/logo.png?w=123456789", "https://club.example.org/logo.png?member=4711",
         "https://e.com/a.png?s=ab12cd34ef56", "https://e.com/a.png?width=alice", "https://e.com/a.png?size=a1b2c3d4", "https://e.com/a.png?f=4711", "https://e.com/a.png?alice", "https://e.com/a.png?w=600;uid=4711", "https://e.com/logo.png;uid=4711", "https://e.com/uid=4711/logo.png", "https://e.com/me%2540example.com/logo.png", "https://e.com/alice%40gmail.com-200x200.png", "https://e.com/\(hex)\(hex)/logo.png", "https://e.com/\(hex)\(hex).png", "https://\(hex)1a2b3c4d.e.com/logo.png", "https://imagedelivery.net/AbC/\(code)/public", "https://1.2.3.4.bc.googleusercontent.com/open", "https://e.com/open/4711.png", "https://e.com/open-\(uuid).png", "https://e.com/a.png?w=600;u=4711", "https://e.com/a.png?size=me@example.com", "https://e.com/\(hex)_\(hex)/hero.png", "https://e.com/\(uuid).\(uuid).png", "https://\(uuid).e.com/logo.png", "https://images.unsplash.com/photo-123456789?member=4711", "https://e.com/a.png?itok=\(hex)", "https://e.com/a.png?me@example.com=true", "https://e.com/a.png?r=\(code)", "https://images1-focus-opensocial.googleusercontent.com/gadgets/proxy?container=focus&url=https%3A%2F%2Ft.example.com%2Fa.png", "https://ci3.googleusercontent.com/proxy/\(code)=s0-d-e1-ft", "https://mosaic.scdn.co/640/\(hex)\(hex)\(hex)",
         // 要带着签名才给看的；二维码去掉参数就成了另一张
         "https://preview.redd.it/abc.jpg?width=640&crop=smart&auto=webp&s=\(hex)", "https://media.licdn.com/dms/image/v2/D4E/photo-shrink_100/0/1700000000000?e=1800000000&v=beta&t=\(code)", "https://b.s3.amazonaws.com/a.png?X-Amz-Signature=\(hex)", "https://private-user-images.githubusercontent.com/1/2.png?jwt=\(code)", "https://tickets.example.com/qr.png?code=A12345", "https://ui-avatars.com/api/?name=Alice&format=png", "https://e.com/thumb.jpg?v=dQw4w9WgXcQ",
@@ -45,7 +46,7 @@ import Testing
     /// 网址是别人写的，再怪也不能出错；取的地址只会比原来少，不会多出东西
     @Test func 怪网址() throws {
         var seed: UInt64 = 7; func roll(_ n: Int) -> Int { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return Int(seed >> 33) % n }
-        let bits = ["a.png", ".gif", "%", "%zz", "%2F", "%40", "@", "?", "&", "=", "#", "/", ";", "w=9", "v=1", "f=auto", "é", "图", " ", "|", "[", "\\", "\"", "\0", "x", "9f8e7d6c5b4a39281706", "..", "+", ":", "wx_fmt=png", "open", "name=", "½", "a.b@"], hosts = ["e.com", "track.e.com", "mmbiz.qpic.cn", "lh3.googleusercontent.com", "i.scdn.co"]
+        let bits = ["a.png", ".gif", "%", "%zz", "%2F", "%40", "@", "?", "&", "=", "#", "/", ";", "w=9", "v=1", "f=auto", "auto", "format", "fm", "ext=", "é", "图", " ", "|", "[", "\\", "\"", "\0", "x", "9f8e7d6c5b4a39281706", "..", "+", ":", "wx_fmt=png", "open", "name=", "½", "a.b@"], hosts = ["e.com", "track.e.com", "mmbiz.qpic.cn", "lh3.googleusercontent.com", "i.scdn.co"]
         for k in 0..<30_000 {
             let s = "https://\(hosts[roll(hosts.count)])/" + (0..<(k % 100 == 0 ? 400 : roll(9))).map { _ in bits[roll(bits.count)] }.joined()
             guard let u = PictureOrder.site(s) else { continue }
@@ -60,12 +61,25 @@ import Testing
 
     @Test func 信里拦下几个() {
         let html = "<p>你好</p><img src='https://e.com/wf/open?u=1' width=1 height=1><img src='https://e.com/spacer.gif' width=1 height=20><div style='display:none'><img src='https://e.com/hero.png' width=600><img src='https://t.e.com/beacon/a' width=1></div><img src='https://e.com/open?u=2'><img hidden width=600 src='https://e.com/open?u=3'>"
-        let r = MailBody.html(html); #expect(r.trackers == 4 && r.pictures.isEmpty)
+        let r = MailBody.html(html), sites = ["e.com", "t.e.com", "e.com", "e.com"]; #expect(r.trackers == sites && r.pictures.isEmpty)
         // 网页那份没写什么，改用纯文本的，也照样数
         var shape = Shape(.atom("NIL")); shape.pieces = [.init(html: [TextPart(number: "1", html: true, charset: nil, encoding: "8bit")], plain: [TextPart(number: "2", html: false, charset: nil, encoding: "8bit")])]
-        let two = MailBody(shape) { Array(($0.html ? html : "这是纯文本那份，写得比网页那份多").utf8) }; #expect(two.trackers == 4 && two.text.hasPrefix("这是纯文本"))
+        let two = MailBody(shape) { Array(($0.html ? html : "这是纯文本那份，写得比网页那份多").utf8) }; #expect(two.trackers == sites && two.text.hasPrefix("这是纯文本"))
         // 看得见、但可能认得出你的，留着位置和说明，不算追踪
-        let ad = MailBody.html("<img src='https://e.com/imp?e=me@example.com' width=600 alt='广告'><img src='https://e.com/a.png' width=600>"); #expect(ad.trackers == 0 && ad.pictures.map { $0.common != nil } == [false, true])
+        let ad = MailBody.html("<img src='https://e.com/imp?e=me@example.com' width=600 alt='广告'><img src='https://e.com/a.png' width=600>"); #expect(ad.trackers.isEmpty && ad.pictures.map { $0.common != nil } == [false, true])
+        // 服务商在通知信里常用的两种：藏起来的一张，网址里是一长串编号
+        for src in ["http://links.example.com/s/eo/\(Self.code)\(Self.code)/\(Self.code.prefix(43))/21", "https://url1234.mail.example.com/wf/open?upn=u001.\(Self.code)"] { for how in ["width=1 height=1 style='display:none'", "width=1 height=1", "style='display:none;max-height:0'", "", "alt='Open'"] {
+            let r = MailBody.html("<img src='\(src)' \(how)><p>你的账号有新动静</p>"); #expect(r.trackers == [URL(string: src)!.host()!] && r.pictures.isEmpty, "\(src) \(how)")
+        } }
+    }
+
+    /// 写着说明的图片文件，名字碰巧是 track.png，不是追踪；写了大小、带着链接的，留着让用户决定
+    @Test(arguments: ["src='https://e.com/images/track.png' alt='物流'", "src='https://e.com/wf/open?u=1' width=600", "src='https://e.com/wf/open?u=1' alt='头图' height=200"]) func 看得见的不算(img: String) { let r = MailBody.html("<img \(img)>"); #expect(r.trackers.isEmpty && r.pictures.count == 1) }
+
+    /// 前面塞得再多，后面的也照样拦
+    @Test(.timeLimit(.minutes(1))) func 追踪再多也不漏() {
+        let n = 7000, s = String(repeating: "<img src=https://e.com/wf/open?u=1>", count: n), t = ContinuousClock.now, r = MailBody.html(s + "<p>你好</p>")
+        #expect(r.trackers.count == n && r.pictures.isEmpty); #expect(ContinuousClock.now - t < .seconds(5), "没优化的调试版也不该超过这么久")
     }
 
     @Test(arguments: [("me@Gmail.com", true), ("someone@qq.com", true), ("a@yahoo.co.uk", true), ("a@hotmail.fr", true), ("a@outlook.jp", true), ("a@tutanota.com", true), ("system@notice.aliyun.com", false), ("noreply@dmit.io", false), ("noreply@live.example.com", false), ("news@email.yahoo.com", false), ("no-reply@accounts.google.com", false), ("", false)]) func 私人邮箱(address: String, want: Bool) {

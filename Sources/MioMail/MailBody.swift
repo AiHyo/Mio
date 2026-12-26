@@ -28,6 +28,11 @@ public struct MailBody: Equatable, Sendable {
         var size = 16.0
 
         public var text: String { kind == .image ? pictures.map(\.alt).filter { !$0.isEmpty }.joined(separator: "  ") : cells.map { $0.map(\.text).joined() }.joined(separator: "  ") }
+        /// 图的说明只是发件人的名字，或者写明了是商标
+        public func names(_ sender: String) -> Bool {
+            func words(_ s: String) -> Set<String> { Set(s.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)) }
+            let say = words(text); return text.lowercased() == sender.lowercased() || say.contains("logo") && say.subtracting(["logo"]).isSubset(of: words(sender))
+        }
         /// 这一段里的链接实际去哪些网站
         public var hosts: [String] { var seen: [String] = []; for case let h? in cells.joined().map({ $0.link?.host() }) + pictures.map({ $0.link?.host() }) where !seen.contains(h) { seen.append(h) }; return seen }
     }
@@ -35,8 +40,8 @@ public struct MailBody: Equatable, Sendable {
     public var blocks: [Block] = [], files: [String] = []
     /// 太长，后面的没拿
     public var cut = false
-    /// 拦下几张用来知道你看没看的小图
-    public var trackers = 0
+    /// 拦下的、用来知道你看没看的小图，各是哪个网站的
+    public var trackers: [String] = []
     /// 网页里提到过的、信里自己带着的图，藏起来不显示的也算
     var named: Set<String> = []
 

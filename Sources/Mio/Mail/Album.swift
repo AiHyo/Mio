@@ -2,8 +2,11 @@ import AppKit
 import MioAsk
 import MioMail
 
-/// 一封信里的图。点开信才请小进程去取，取到一张摆一张；只在内存里，不写进硬盘
+/// 一封信里的图。信里自己带着的，点开信就取；网上的，答应了才取。取到一张摆一张；只在内存里，不写进硬盘
 @Observable final class Album {
+    /// 网上的图取到哪一步：一张不取、取谁来都一样的、全取。追踪用的早就拿掉了，哪一步都没有
+    enum Reach: Comparable, CaseIterable { case none, common, all }
+
     /// 一张图。先知道多大，再有样子
     @Observable final class Shot {
         fileprivate(set) var size: CGSize?
@@ -14,31 +17,42 @@ import MioMail
     }
 
     @ObservationIgnored let shots: [Shot]
-    /// 已经有要紧的图露出来了；这一趟取完了，有几张没取到
+    /// 已经有要紧的图露出来了
     private(set) var started = false
-    private(set) var lost = 0
+    /// 这次看信答应到哪一步，再往后的一张都不取
+    @ObservationIgnored var reach = Reach.none
     @ObservationIgnored private let telling: Set<Int>
-    /// 取了发信人就可能知道是你的，点了“照样显示”才取
-    @ObservationIgnored private let marked: Set<Int>
+    /// 每张要到哪一步才取
+    @ObservationIgnored private let needs: [Reach]
     /// 一封信的图最多占这么多内存，再来的不要
     fileprivate static let most = 100_000_000
 
     /// personal 是从私人邮箱寄来的。这种信只寄给你一个人，网上的图不管叫什么，来取的都只会是你
     init(_ body: MailBody, personal: Bool) {
         shots = body.pictures.map { _ in Shot() }; telling = Set(body.telling.map(\.id))
-        marked = Set(body.pictures.filter { if case .web = $0.source { personal || $0.common == nil } else { false } }.map(\.id))
-        rest()
+        needs = body.pictures.map { if case .web = $0.source { personal || $0.common == nil ? .all : .common } else { .none } }
     }
 
-    /// 有几张先没取；要紧的是不是全在里面
-    var held: Int { marked.count { shots[$0].image == nil } }
-    var wary: Bool { !telling.isEmpty && telling.isSubset(of: marked) }
+    /// 没答应取，也没有现成的
+    func shut(_ p: MailBody.Picture, _ reach: Reach) -> Bool { needs[p.id] > reach && shots[p.id].image == nil }
+    /// 不画图，只写说明：没答应取，或者没取到
+    func gone(_ p: MailBody.Picture, _ reach: Reach) -> Bool { shots[p.id].missing || shut(p, reach) }
+    /// 可能认得出你的，还有几张没取
+    var risky: Int { needs.indices.count { needs[$0] == .all && shots[$0].image == nil } }
+    /// 接下来该问放到哪一步，空着是不用问。一张都没答应的时候，只差几个小图标的也不问
+    func next(_ reach: Reach) -> Reach? {
+        if reach == .common { return risky > 0 ? .all : nil }
+        let want = telling.filter { needs[$0] > reach && shots[$0].image == nil }
+        return want.isEmpty ? nil : want.contains { needs[$0] == .common } ? .common : .all
+    }
+    /// 答应取的里面，有要紧的
+    func due(_ reach: Reach) -> Bool { telling.contains { needs[$0] <= reach } }
 
     subscript(_ p: MailBody.Picture) -> Shot { shots[p.id] }
     var weight: Int { shots.reduce(0) { $0 + ($1.image.map { $0.bytesPerRow * $0.height } ?? 0) } }
 
     /// 图放掉，只记得多大。下次点开，位置先留好
-    func rest() { for (i, s) in shots.enumerated() { s.image = nil; s.missing = marked.contains(i) }; started = false; lost = 0 }
+    func rest() { for s in shots { s.image = nil; s.missing = false }; started = false; reach = .none }
 
     private static func order(_ p: MailBody.Picture, _ r: (room: Double, inner: Double), _ scale: Double, from: String = "") -> PictureOrder {
         PictureOrder(id: p.id, from: from, width: p.width, height: p.height, most: p.most, tallest: p.tallest, free: p.free, room: r.room, inner: r.inner, scale: scale)
@@ -51,30 +65,29 @@ import MioMail
         return CGSize(width: f.width, height: f.height)
     }
 
-    /// 取还没有的那些，whole 是连会暴露自己的也取。离开这封信就取消，小进程马上关掉。信里自己带着的，由 attached 去邮箱里取
-    func load(_ body: MailBody, whole: Bool, card: CGFloat, inner: CGFloat, scale: CGFloat, attached: @escaping (PicturePart) async -> [UInt8]?) async {
+    /// 取这一步的图，已经有的不再取。一步用一个小进程，后答应的不打断先取的；离开这封信就取消，小进程马上关掉。
+    /// 信里自己带着的，由 attached 去邮箱里取。回要紧的有几张没取到，取消了的不算
+    func load(_ body: MailBody, _ step: Reach, card: CGFloat, inner: CGFloat, scale: CGFloat, attached: @escaping (PicturePart) async -> [UInt8]?) async -> Int? {
+        guard step <= reach else { return nil }
         var web: [PictureOrder] = [], own: [(PictureOrder, PicturePart)] = []
-        // 上回点了“照样显示”，没等取完就走开的，回到只写说明的样子
-        if !whole { for i in marked where shots[i].image == nil && !shots[i].missing { shots[i].missing = true } }
         for b in body.blocks where !b.pictures.isEmpty {
-            for (p, r) in zip(b.pictures, b.rooms(card, inner)) where shots[p.id].image == nil {
+            for (p, r) in zip(b.pictures, b.rooms(card, inner)) where shots[p.id].image == nil && needs[p.id] == step {
                 switch p.source {
-                case .web(let url): if let from = !marked.contains(p.id) ? p.common : whole ? url : nil { web.append(Self.order(p, r, scale, from: from.absoluteString)) }
+                case .web(let url): web.append(Self.order(p, r, scale, from: (p.common ?? url).absoluteString))
                 case .part(let part): own.append((Self.order(p, r, scale), part))
                 case .cid: break
                 }
             }
         }
-        if lost > 0 { lost = 0 }
-        guard !web.isEmpty || !own.isEmpty else { return }
+        guard !web.isEmpty || !own.isEmpty else { return 0 }
         for o in web.map(\.id) + own.map(\.0.id) { shots[o].missing = false }
         let courier = await Courier.hire()
-        guard !Task.isCancelled else { courier?.stop(); return }
-        guard let courier else { return finish(whole) }
+        guard !Task.isCancelled else { courier?.stop(); return nil }
+        guard let courier else { return finish(step) }
         let sending = Task { [web, own] in await send(web, own, to: courier, attached) }
         await withTaskCancellationHandler { for await (r, image) in courier.replies { if !Task.isCancelled { place(r, image) } } } onCancel: { sending.cancel(); courier.stop() }
         sending.cancel(); courier.stop()
-        if !Task.isCancelled { finish(whole) }
+        return Task.isCancelled ? nil : finish(step)
     }
 
     /// 网上的一起说，信里带着的取到一张说一张，一次最多取这么多字节，剩下的点“再试一次”接着取。都说完了，小进程做完就自己走
@@ -103,11 +116,9 @@ import MioMail
         if !started, telling.contains(r.id) { started = true }
     }
 
-    private func finish(_ whole: Bool) {
-        Motion.run {
-            for s in shots where s.image == nil && !s.missing { s.missing = true }
-            lost = telling.count { let s = shots[$0]; return (whole || !marked.contains($0)) && s.image == nil && s.size.map { min($0.width, $0.height) > 2 } != false }
-        }
+    private func finish(_ step: Reach) -> Int {
+        Motion.run { for (i, s) in shots.enumerated() where s.image == nil && !s.missing && needs[i] == step { s.missing = true } }
+        return telling.count { let s = shots[$0]; return needs[$0] == step && s.image == nil && s.size.map { min($0.width, $0.height) > 2 } != false }
     }
 }
 

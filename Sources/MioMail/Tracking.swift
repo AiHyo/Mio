@@ -12,7 +12,7 @@ enum Tracking {
         for q in all {
             let pair = q.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).map { ($0.removingPercentEncoding ?? "?").lowercased() }
             switch pair.count == 1 ? bare(pair[0]) : judge(pair[0], pair[1]) {
-            case .keep: kept.append(q); picture = picture || Self.formats.contains(pair[0]) && ["auto", "format", "png", "jpg", "jpeg", "gif", "webp"].contains(where: pair[1].contains)
+            case .keep: kept.append(q); picture = picture || pair.count > 1 && Self.formats.contains(pair[0]) && ["auto", "format", "png", "jpg", "jpeg", "gif", "webp"].contains(where: pair[1].contains)
             case .drop: break
             // 说不准是编号，还是二维码的内容。去掉再取，取回来的可能是另一张图。图床上的 s 是头像多大；只有是和否的，带不出编号
             case .unsure: guard shelf == .coded && pair[0] == "s" && mild(pair.last!) || ["true", "false"].contains(pair.last!) && pair[0].count <= 16 && pair[0].allSatisfy(\.isLetter) else { return nil }; kept.append(q)
@@ -29,10 +29,10 @@ enum Tracking {
         return URL(string: url.absoluteString.prefix { $0 != "?" && $0 != "#" } + (kept.isEmpty ? "" : "?" + kept.joined(separator: "&")))
     }
 
-    /// 是来记“打开了”的，不是给人看的。tiny 是小得看不见的；大小说不准的，要网址自己这么说，又不像一张有名字的图
-    static func spies(_ url: URL, tiny: Bool) -> Bool {
-        let parts = parts(url)
-        return says(parts) && (tiny || !named(parts.last ?? "")) || tiny && (parts.contains { ["o", "oo", "mo", "t"].contains($0.lowercased()) } || common(url) == nil || blank(parts))
+    /// 是来记“打开了”的，不是给人看的。tiny 是小得看不见的；大小说不准的，要网址自己这么说，又不像一张有名字的图。told 是写了说明的，只要是图片文件就不算
+    static func spies(_ url: URL, tiny: Bool, told: Bool = false) -> Bool {
+        let parts = parts(url), last = parts.last ?? ""
+        return says(parts) && (tiny || !(told ? file(last) : named(last))) || tiny && (parts.contains { ["o", "oo", "mo", "t"].contains($0.lowercased()) } || common(url) == nil || blank(parts))
     }
 
     private static func set(_ s: String) -> Set<String> { Set(s.split(separator: " ").map(String.init)) }
@@ -98,11 +98,11 @@ enum Tracking {
         return bits.compactMap { bit in let runs = bit.split(whereSeparator: \.isNumber); return runs.count != 1 || numbered && bit.allSatisfy(\.isHexDigit) ? nil : String(runs[0]) }
     }
 
-    /// 有一截只写着“打开”“像素”这一类的话：/open/、track-open、email_open_log.php。open-source 不算
+    /// 有一截只写着“打开”“像素”这一类的话：/open/、track-open、email_open_log.php，eo 是 email open。open-source 不算
     private static func says(_ parts: [String]) -> Bool {
         parts.contains { let w = words($0); return w.contains(where: Self.telltales.contains) && w.allSatisfy { Self.telltales.contains($0) || Self.fillers.contains($0) } }
     }
-    private static let telltales = set("open opens opened track tracker tracking trk pixel pixels beacon beacons seen imp impression"), fillers = set("email mail log pic img image count web aws e t o x")
+    private static let telltales = set("open opens opened eo track tracker tracking trk pixel pixels beacon beacons seen imp impression"), fillers = set("email mail log pic img image count web aws e t o x")
 
     /// 是一张有名字的图：hero.png。open/4711.gif、pixel.gif 没有名字
     private static func named(_ last: String) -> Bool {

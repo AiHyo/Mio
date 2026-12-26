@@ -173,8 +173,9 @@ let brands = Brands(contentsOf: URL(filePath: #filePath).deletingLastPathCompone
     }
 
     @Test func 缺了字段的旧文件也能读() throws {
-        let old = #"{"subscriptions":[{"anchor":"2026-12-25","name":"旧","amount":"9.99"}],"settings":{"coat":"不存在的颜色","quiet":false}}"#
+        let old = #"{"subscriptions":[{"anchor":"2026-12-25","name":"旧","amount":"9.99"}],"settings":{"coat":"不存在的颜色","quiet":false,"pictures":true}}"#
         let db = try Store.decode(Data(old.utf8))
         #expect(db.subscriptions[0].amount == Decimal(string: "9.99")! && db.subscriptions[0].cycle == .monthly && db.settings.coat == .orange && !db.settings.quiet && db.settings.remindAt == 540)
+        #expect(!db.settings.autoPictures, "以前默认取图，存下的那一项不算数")
     }
 }

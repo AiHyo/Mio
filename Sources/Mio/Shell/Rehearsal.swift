@@ -102,11 +102,11 @@ enum Rehearsal {
                 }
             case "paste": if !model.pasteImage(into: arg == "window" ? model.window : model.panel) { print("没当成图") }
             case "currency": model.panel.draft?.chosen = arg; model.panel.draft?.priced = true; model.panel.draft?.sub.currency = arg  // 和在菜单里选一样
-            // 这封信的图：露出来的写多大，没取到的、还在等的
+            // 这封信的图：露出来的写多大；还有没答应取的、没取到的、还在等的
             case "pics":
                 if case .letter(let m) = model.panel.pages.last, let b = model.mail.ready(m) {
                     let a = model.mail.album(m, b)
-                    print("图 " + b.pictures.map { p in let s = a[p]; return s.missing ? "没有" : s.image == nil ? "等" : "\(Int(s.size!.width))×\(Int(s.size!.height))" }.joined(separator: " "))
+                    print("图 " + b.pictures.map { p in let s = a[p]; return s.image != nil ? "\(Int(s.size!.width))×\(Int(s.size!.height))" : a.shut(p, a.reach) ? "没取" : s.missing ? "没有" : "等" }.joined(separator: " "))
                 }
             case "read": if let i = Int(arg), model.mail.letters.indices.contains(i) { model.panel.show(model.mail.letters[i]) }
             case "eye": if let i = Int(arg), model.mail.letters.indices.contains(i) { model.mail.eye(model.mail.letters[i]) }

@@ -5,7 +5,7 @@
     scripts/rehearse.py 准点 夜里                           只跑名字里有这些字的
     scripts/build.sh check && scripts/rehearse.py --check  演和正式版同样优化的那份
 """
-import calendar, json, os, plistlib, shutil, struct, subprocess, sys, tempfile, time
+import calendar, json, os, plistlib, re, shutil, struct, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -1092,6 +1092,7 @@ def poster(w):
     rows = ''.join(f'<tr><td><a href="https://www.example.com/go{i}"><img src="https://cdn.example.com/{i}.png" width=600 alt="第{i}条"></a></td></tr>' for i in (1, 2, 3))
     return f'<table width=600><tr><td><img src="https://cdn.example.com/logo.png" width=140 alt="Webshare"></td></tr>{rows}</table><p style="font-size:11px">点这里退订</p><img src="https://t.example.com/open?u=1" width=1 height=1>'
 WHOLE = ['140×40', *['356×148'] * 3]
+CODE = 'gAAx7Kq2mTzR9wVbYc4LhPnQe8sJdFuXo3iWkZr6HvMtBy1CaNfE5GjUlSpD0'
 
 def shown(m): return next((l[2:].split() for l in m.do('pics') if l.startswith('图 ')), [])
 def art(m, *want, limit=6):
@@ -1099,25 +1100,51 @@ def art(m, *want, limit=6):
     end = time.time() + limit
     while (got := shown(m)) != list(want): assert time.time() < end, f'图应该是 {want}，实际是 {got}'; time.sleep(0.05)
 def helpers(m): return [int(x) for x in subprocess.run(['pgrep', '-P', str(m.p.pid)], capture_output=True, text=True).stdout.split()]
+def drawn(g, w, **more): return linked(g, site=w, autoPictures=True, **more)
+def lines(m):
+    """Mio 和它的小进程连着哪些端口"""
+    out = subprocess.run(['lsof', '-nP', '-a', '-i', '-p', ','.join(map(str, [m.p.pid, *helpers(m)]))], capture_output=True, text=True).stdout; return {int(x) for x in re.findall(r'->\S+:(\d+)', out)}
 
 @scene
-def 点开信才去取图_追踪的不取():
-    w, g = Pictures(), Gmail(); a = g.put('Webshare <hello@example.com>', '新功能', '看网页版', poster(w)); g.put(subject='别的', html=poster(w)); m = linked(g, site=w); m.until('提前取好正文', lambda s: len(s['取好']) == 2); m.do('open mail', 0.8, 'eye 1', 0.6); same(w.log, [], '没点开就不去取')
+def 点开信只连Gmail_答应了才取图():
+    """这是答应用户的：点开信，发信人没法知道。网页里能让人去别处拿东西的写法都放上，再看 Mio 到底连了谁"""
+    w, g = Pictures(), Gmail(); w.put('cdn.example.com/bg.png', 600, 200); own = png(300, 300)
+    sly = f'<html><head><link rel="stylesheet" href="https://t.example.com/a.css"><link rel="preload" href="https://t.example.com/p"><style>@import url(https://t.example.com/b.css); @font-face{{font-family:x;src:url(https://t.example.com/f.woff)}} td{{background:url(https://cdn.example.com/bg.png)}}</style></head><body background="https://cdn.example.com/bg.png"><img src="http://links.example.com/s/eo/{CODE * 3}/{CODE[:43]}/21" width=1 height=1 style="display:none"><img src="https://url1234.mail.example.com/wf/open?upn=u001.{CODE}" alt="" width="1" height="1"><img srcset="https://cdn.example.com/bg.png 2x" width=600><picture><source srcset="https://cdn.example.com/bg.png"></picture><video poster="https://cdn.example.com/bg.png" src="https://t.example.com/v"></video><iframe src="https://t.example.com/i"></iframe><object data="https://t.example.com/o"></object><input type=image src="https://cdn.example.com/bg.png"><bgsound src="https://t.example.com/s"><div style="background-image:url(https://t.example.com/d)">你的账号有新动静</div>'
+    for more, photos in (('', ()), ('<p><img src="cid:a@x" width=300></p>', (('a@x', own),))): g.put('Webshare <hello@example.com>', '通知', '看网页版', sly + more + '</body></html>', photos=photos)
+    a = g.put('Webshare <hello@example.com>', '新功能', '看网页版', poster(w)); g.put(subject='没追踪的', html='<p>你好</p><img src="https://cdn.example.com/1.png" width=600>')
+    # 本体里根本没有能去网站取东西的代码，只有取图的小进程有
+    can = lambda tool: re.search(r'URLSession|URLConnection|WKWebView|AsyncImage', subprocess.run(['nm', '-u', Path(APP).with_name(tool)], capture_output=True, text=True, check=True).stdout) is not None; same([can(x) for x in ('Mio', 'MioPic')], [False, True])
+    # 以前的版本默认是取的，存下的那一项不再算数
+    m = linked(g, site=w, pictures=True); around = lambda: set().union(*(lines(m) for _ in range(12))); m.do('open mail', 0.8, 'read 1'); same((around(), shown(m), helpers(m), w.log), ({g.port}, ['没取'] * 4, [], []), '只连 Gmail'); m.until('点开就算看过', lambda s: a.seen)
+    t = m.text(); assert '拦下 1 个追踪，图片没有加载' in t and all(f'第{i}条' in t for i in (1, 2, 3)) and '没取到' not in t, t; same(t.count('Webshare'), 1, '商标的说明就是发件人，不重复写')
+    m.do('back', 0.5, 'read 3'); same((around(), shown(m), helpers(m), w.log), ({g.port}, [], [], []), '写法再多也不去'); t = m.text(); assert '拦下 2 个追踪' in t and '你的账号有新动静' in t and '没有加载' not in t, t
+    # 信里自己带着的照样有。拆它的小进程也不去别处
+    m.do('back', 0.5, 'read 2'); same((around(), w.log), ({g.port}, [])); art(m, '300×300'); m.do('back', 0.5, 'read 0', 0.5); assert '为保护隐私，没有加载图片' in m.text(), m.text(); m.do('back', 0.5)
+    # 答应了，也只取给人看的。退回去再点开还在；别的信、收起以后，都要重新答应
+    m.do('read 1'); m.press('显示图片'); art(m, *WHOLE); m.do(0.4); t = m.text(); assert '没有加载' not in t and '拦下 1 个追踪' in t, t; mine = [f'cdn.example.com/{n}.png' for n in ('1', '2', '3', 'logo')]; same(sorted(w.log), mine); m.do('back', 0.5, 'read 1', 0.5); same((shown(m), len(w.log)), (WHOLE, 4)); assert '没有加载' not in m.text()
+    m.do('back', 0.5, 'read 0', 0.5); same(shown(m), ['没取']); m.do('back', 0.5, 'read 1', 0.4, 'close', 0.6, 'open', 0.8); same((shown(m), len(w.log)), (['没取'] * 4, 4)); assert '拦下 1 个追踪，图片没有加载' in m.text()
+    # 取到一半走开的，回来不接着取
+    w.log.clear(); w.slow = {'cdn.example.com/2.png': 3}; m.press('显示图片'); m.until('正在取', lambda s: len(w.log) == 4); m.do('back', 0.6, 'read 1', 0.8); same((shown(m), len(w.log), helpers(m)), (['140×40', '356×148', '没取', '356×148'], 4, [])); assert '图片没有加载' in m.text(); w.slow = {}; m.press('显示图片'); art(m, *WHOLE); same(len(w.log), 5)
+    # 设置里打开，以后点开就有
+    m.do('close', 0.4, 'window mail', 0.9); assert '点开信只连 Gmail' in m.text(); m.press('自动显示图片'); assert '点开信就去取图' in m.text(); m.do('shut', 0.4, 'open', 0.8); art(m, *WHOLE); m.do('back', 0.5, 'read 0'); art(m, '356×148'); kept = m.saved()['settings']; same((kept['autoPictures'], 'pictures' in kept), (True, False)); m.quit()
+
+@scene
+def 自动显示图片_追踪的不取():
+    w, g = Pictures(), Gmail(); a = g.put('Webshare <hello@example.com>', '新功能', '看网页版', poster(w)); g.put(subject='别的', html=poster(w)); m = drawn(g, w); m.until('提前取好正文', lambda s: len(s['取好']) == 2); m.do('open mail', 0.8, 'eye 1', 0.6); same(w.log, [], '没点开就不去取')
     m.do('read 1'); art(m, *WHOLE); same(sorted(w.log), [f'cdn.example.com/{n}.png' for n in ('1', '2', '3', 'logo')]); assert not any('Mio' in h or 'ookie' in h for h in w.heads), w.heads[0]
     m.until('看过了', lambda s: a.seen); t = m.text(); at = [t.index(x) for x in ('Webshare\n', '第1条', '第2条', '第3条', '点这里退订')]; same(at, sorted(at), '按原来的顺序'); assert '张图片' not in t and '拦下 1 个追踪' in t, t; m.press('第2条'); same(m.state()['去了'], 'https://www.example.com/go2')
     # 退回去再点开，图还在；收起面板就放掉，再打开重新取
     m.do('back', 0.5, 'read 1'); same((shown(m), len(w.log)), (WHOLE, 4)); m.do('close', 0.6, 'open', 0.8); art(m, *WHOLE); same(len(w.log), 8); same({p.suffix for p in Path(m.quit()).rglob('*') if p.is_file()}, {'.json'}, '图不写进硬盘')
 
-CODE = 'gAAx7Kq2mTzR9wVbYc4LhPnQe8sJdFuXo3iWkZr6HvMtBy1CaNfE5GjUlSpD0'
 @scene
 def 会暴露自己的图_点一下才取():
     """去掉编号就人人一样的，照常取；去不掉的，先只写说明。看不见的那几张，怎么点都不取"""
     w, g = Pictures(), Gmail(); w.put('cdn.example.com/logo.png?w=280', 280, 80); w.put(f'img.example.com/{CODE}/hero.png', 1200, 500); w.put('ad.example.com/imp?e=me@example.com', 1200, 300); mine = [n for n in w.files if 'logo' not in n]
     g.put('商店 <shop@example.com>', '优惠', '看网页版', f'<p>今天有优惠</p><img src="https://cdn.example.com/logo.png?w=280&utm_id={CODE}" width=140><p><img src="https://img.example.com/{CODE}/hero.png" width=600 alt="给你的礼物"></p><p>下面是广告</p><img src="https://ad.example.com/imp?e=me@example.com" width=600 alt="买鞋"><img src="https://cdn.example.com/spacer.gif" width=1 height=20><img src="https://t.example.com/open?u=1" width=1 height=1><div style="display:none"><img src="https://t.example.com/beacon/{CODE}"></div>')
-    m = linked(g, site=w); m.do('open mail', 0.8, 'read 0'); art(m, '140×40', '没有', '没有'); m.do(0.5); t = m.text(); assert all(x in t for x in ('2 张图可能让发信人知道你看过', '拦下 2 个追踪', '给你的礼物', '买鞋')) and '没取到' not in t, t; same(w.log, ['cdn.example.com/logo.png?w=280'])
+    m = drawn(g, w); m.do('open mail', 0.8, 'read 0'); art(m, '140×40', '没取', '没取'); m.do(0.5); t = m.text(); assert all(x in t for x in ('2 张图可能让发信人知道你看过', '拦下 2 个追踪', '给你的礼物', '买鞋')) and '没取到' not in t, t; same(w.log, ['cdn.example.com/logo.png?w=280'])
     m.press('照样显示'); art(m, '140×40', '356×148', '356×89'); m.do(0.4); t = m.text(); assert '可能让发信人' not in t and '没取到' not in t, t; same(sorted(w.log), sorted(['cdn.example.com/logo.png?w=280'] + mine))
     # 退回去再点开，图还在；收起面板放掉以后，又要先问
-    m.do('back', 0.5, 'read 0', 0.5); same((shown(m), len(w.log)), (['140×40', '356×148', '356×89'], 3)); assert '可能让发信人' not in m.text(); m.do('close', 0.6, 'open', 0.8); art(m, '140×40', '没有', '没有'); assert '2 张图可能让发信人知道你看过' in m.text(); same(w.log[3:], ['cdn.example.com/logo.png?w=280'])
+    m.do('back', 0.5, 'read 0', 0.5); same((shown(m), len(w.log)), (['140×40', '356×148', '356×89'], 3)); assert '可能让发信人' not in m.text(); m.do('close', 0.6, 'open', 0.8); art(m, '140×40', '没取', '没取'); assert '2 张图可能让发信人知道你看过' in m.text(); same(w.log[3:], ['cdn.example.com/logo.png?w=280'])
     # 先问过了，还是没取到的，能再试。退回去再点开，又是先问，不提上回没取到
     whole, w.files = w.files, {}; m.press('照样显示'); m.do(0.8); assert '2 张图片没取到' in m.text(), m.text(); m.do('back', 0.5, 'read 0', 0.8); t = m.text(); assert '2 张图可能让发信人知道你看过' in t and '没取到' not in t, t
     m.press('照样显示'); m.do(0.8); assert '2 张图片没取到' in m.text(), m.text(); w.files = whole; m.press('再试一次'); art(m, '140×40', '356×148', '356×89'); assert not any('t.example.com' in x or 'spacer' in x for x in w.log), w.log; m.quit()
@@ -1125,50 +1152,61 @@ def 会暴露自己的图_点一下才取():
 @scene
 def 私人邮箱寄来的_网上的图先问一声():
     """只寄给一个人的信，图叫什么都等于认出了你。信里自己带着的照片不经过别人，照常显示"""
-    w, g = Pictures(), Gmail(); w.put('cdn.example.com/a.png', 600, 200); g.put('小王 <someone@gmail.com>', '照片', None, '<p>看看这个</p><img src="cid:a@x" width=300><p><img src="https://cdn.example.com/a.png" width=600></p>', photos=(('a@x', png(300, 300)),)); m = linked(g, site=w); m.do('open mail', 0.8, 'read 0')
-    art(m, '300×300', '没有'); m.do(0.4); assert '1 张图可能让发信人知道你看过' in m.text(), m.text(); same(w.log, []); m.press('照样显示'); art(m, '300×300', '356×119'); same(w.log, ['cdn.example.com/a.png']); m.quit()
+    w, g = Pictures(), Gmail(); w.put('cdn.example.com/a.png', 600, 200); g.put('小王 <someone@gmail.com>', '照片', None, f'<p>看看这个</p><img src="cid:a@x" width=300><p><img src="https://cdn.example.com/a.png?utm_id={CODE}" width=600></p>', photos=(('a@x', png(300, 300)),)); m = linked(g, site=w); m.do('open mail', 0.8, 'read 0')
+    art(m, '300×300', '没取'); m.do(0.4); assert '1 张图可能让发信人知道你看过' in m.text(), m.text(); same(w.log, []); m.press('照样显示'); art(m, '300×300', '356×119'); same(w.log, ['cdn.example.com/a.png']); m.quit()
 
 @scene
-def 整封都要先问的_有字就算看过():
-    w, g = Pictures(), Gmail(); w.put('ad.example.com/imp?e=1', 1200, 500); page = lambda alt: f'<img src="https://ad.example.com/imp?e=1" width=600 {alt}>'; c, a = (g.put(subject=x, text=None, html=page('alt="全场五折"')) for x in '丙甲'); b = g.put(subject='乙', text=None, html=page(''))
-    m = linked(g, site=w); m.do('open mail', 0.8, 'read 2'); m.until('开着图的，有说明也算看过', lambda s: c.seen); m.do('back', 0.5, 'read 0', 1.2); same((b.seen, w.log), (False, []), '一片空白不算'); m.quit()
-    # 关着图的，点一下就都出来，不用点两回
-    m = linked(g, site=w, pictures=False); m.do('open mail', 0.8, 'read 1', 0.8); t = m.text(); assert '1 张图可能让发信人知道你看过' in t and '全场五折' in t, t; m.until('有说明就算看过', lambda s: a.seen); m.press('照样显示'); art(m, '356×148')
-    m.do('back', 0.5, 'read 0', 1.2); same((b.seen, w.log), (False, ['ad.example.com/imp?e=1']), '什么都没看到'); m.press('照样显示'); art(m, '356×148'); m.until('图出来了', lambda s: b.seen)
-    # 图取过一次，标回未读再点进来，这回没显示，就不能算看过
-    m.do('aside', 0.6); m.until('又是未读', lambda s: not b.seen); m.do('read 0', 1.2); same(b.seen, False); m.press('显示图片'); m.until('这回看见了', lambda s: b.seen); same(len(w.log), 2); m.quit()
+def 整封都要先问的_点一下就都出来():
+    """不用先点“显示图片”再点“照样显示”。没答应的也算看过；正在取的，出来了才算"""
+    w, g = Pictures(), Gmail(); risky = 'ad.example.com/imp?e=1'; w.put(risky, 1200, 500); page = f'<img src="https://{risky}" width=600>'; a, b = (g.put(subject=x, text=None, html=page) for x in '甲乙')
+    m = drawn(g, w); m.do('open mail', 0.8, 'read 1'); m.until('开着自动的，也先问，也算看过', lambda s: a.seen); same((shown(m), w.log), (['没取'], [])); m.quit()
+    m = linked(g, site=w); w.slow[risky] = 2; m.do('open mail', 0.8, 'read 0'); m.press('照样显示'); m.do(1.2); same((shown(m), b.seen), (['等'], False), '图还在路上'); art(m, '356×148'); m.until('看过了', lambda s: b.seen); m.do('aside', 0.6); m.until('又是未读', lambda s: not b.seen)
+    m.do('close', 0.6); w.log.clear(); m.do('open mail', 0.8, 'read 0', 0.1); m.press('照样显示'); same(w.log, [risky]); art(m, '356×148'); m.until('看过了', lambda s: b.seen); m.quit()
+
+@scene
+def 接着往下答应_先取的不重来():
+    """一步一步分开取。照片取到一半、普通的图还在路上，点了“照样显示”，它们不能从头再来；再试一次也只试没取到的那一步"""
+    w, g = Pictures(), Gmail(); plain, risky = 'cdn.example.com/a.png', 'ad.example.com/imp?e=1'; w.put(plain, 1200, 400); w.put(risky, 1200, 500); w.slow = {plain: 2.5}
+    g.put('商店 <shop@example.com>', '优惠', None, f'<p>今天有优惠</p><p><img src="cid:a@x" width=600></p><p><img src="https://{plain}" width=600></p><p><img src="https://{risky}" width=600></p>', photos=(('a@x', png(1200, 900, (200, 90, 60), heavy=1_500_000)),)); m = linked(g, site=w); g.settle(); m.do('open mail', 0.7); g.far, g.polite = 0.5, True
+    m.do('read 0'); m.until('照片取到一半', lambda s: g.count('PEEK[2]') > 1); m.press('显示图片'); m.until('普通的在路上', lambda s: w.log); m.press('照样显示'); art(m, '等', '等', '356×148'); art(m, '356×267', '356×119', '356×148', limit=14)
+    same((g.count('PEEK[2]<0.'), sorted(w.log)), (1, [risky, plain]), '每样只从头取一回')
+    keep = w.files.pop(risky); m.do('close', 0.6, 'open', 0.8); w.slow = {plain: 4}; w.log.clear(); m.press('显示图片'); m.press('照样显示'); m.until('没取到', lambda s: '1 张图片没取到' in m.text()); same(shown(m)[1], '等'); w.files[risky] = keep; m.press('再试一次'); art(m, '356×267', '356×119', '356×148', limit=14); same(sorted(w.log), [risky, risky, plain])
+    # 三步都在取的时候走开，小进程一个不剩
+    m.do('close', 0.6); g.far = 3; m.do('open', 0.8); w.slow = {plain: 4, risky: 4}; w.log.clear(); m.press('显示图片'); m.press('照样显示'); m.until('三步都在取', lambda s: len(w.log) == 2 and len(helpers(m)) == 3); m.do('back', 0.8); same(helpers(m), [], '走开了'); m.quit()
 
 @scene
 def 先问的和没取到的_各管各的():
     """没取到的能单独再试，不用先答应别的；小图也点得出来；点了又走开的，回来还是先问"""
     w, g = Pictures(), Gmail(); big, risky = 'cdn.example.com/a.png', 'ad.example.com/icon?u=1'; w.put(risky, 40, 40)
-    g.put('商店 <shop@example.com>', '优惠', None, f'<p>今天有优惠</p><p><img src="https://{big}" width=600 alt="新品"></p><p><img src="https://{risky}" width=40 height=40 alt="会员"></p>'); m = linked(g, site=w); m.do('open mail', 0.8, 'read 0')
-    art(m, '没有', '没有'); m.do(0.4); t = m.text(); assert '1 张图可能让发信人知道你看过' in t and '1 张图片没取到' in t, t; w.put(big, 1200, 400); m.press('再试一次'); art(m, '356×119', '没有'); same(w.log, [big] * 2)
-    w.slow[risky] = 3; m.press('照样显示'); m.until('正在取', lambda s: risky in w.log); m.do('back', 0.5, 'read 0', 0.5); same(shown(m), ['356×119', '没有']); assert '1 张图可能让发信人知道你看过' in m.text(), m.text()
+    g.put('商店 <shop@example.com>', '优惠', None, f'<p>今天有优惠</p><p><img src="https://{big}" width=600 alt="新品"></p><p><img src="https://{risky}" width=40 height=40 alt="会员"></p>'); m = drawn(g, w); m.do('open mail', 0.8, 'read 0')
+    art(m, '没有', '没取'); m.do(0.4); t = m.text(); assert '1 张图可能让发信人知道你看过' in t and '1 张图片没取到' in t, t; w.put(big, 1200, 400); m.press('再试一次'); art(m, '356×119', '没取'); same(w.log, [big] * 2)
+    w.slow[risky] = 3; m.press('照样显示'); m.until('正在取', lambda s: risky in w.log); m.do('back', 0.5, 'read 0', 0.5); same(shown(m), ['356×119', '没取']); assert '1 张图可能让发信人知道你看过' in m.text(), m.text()
     w.slow.clear(); m.press('照样显示'); art(m, '356×119', '40×40'); m.do(0.4); assert '张图' not in m.text(), m.text(); same(w.log, [big] * 2 + [risky] * 2); m.quit()
 
 @scene
-def 关着图看信_点一下才取():
-    w, g = Pictures(), Gmail(); a = g.put(subject='甲', html=poster(w)); g.put(subject='乙', html=poster(w)); m = linked(g, site=w, pictures=False); m.do('open mail', 0.8, 'read 1', 0.6); t = m.text(); assert '4 张图片没显示' in t and '第2条' in t, t; m.until('有字就算看过', lambda s: a.seen); same(w.log, [])
-    m.press('显示图片'); art(m, *WHOLE); m.do(0.4); assert '没显示' not in m.text(); m.do('back', 0.5, 'read 0', 0.6); assert '4 张图片没显示' in m.text(); same(len(w.log), 4, '只管那一封')
-    m.do('close', 0.4, 'window mail', 0.9); m.press('显示图片'); m.do('shut', 0.4, 'open', 0.8); art(m, *WHOLE); home = m.quit(); same(json.loads(Path(home, 'mio.json').read_text())['settings']['pictures'], True)
-    # 整封只有几个小图、又没有说明的，也要说一声，不能是一片空白
-    g = Gmail(); a = g.put(subject='甲', text=None, html=''.join(f'<img src="https://cdn.example.com/{i}.png" width=40 height=40>' for i in (1, 2))); m = linked(g, site=w, pictures=False); m.do('open mail', 0.8, 'read 0', 1); assert '2 张图片没显示' in m.text(), m.text(); same(a.seen, False); m.press('显示图片'); art(m, '40×40', '40×40'); m.until('图出来了', lambda s: a.seen); m.quit()
+def 只有小图标的信_也说一声():
+    """整封只有几个小图、又没有说明的，不能是一片空白"""
+    w, g = Pictures(), Gmail(); [w.put(f'cdn.example.com/{i}.png', 80, 80) for i in (1, 2)]; g.put(subject='甲', text=None, html=''.join(f'<img src="https://cdn.example.com/{i}.png" width=40 height=40>' for i in (1, 2))); g.put(subject='乙', text=None, html='<p>正文</p><img src="https://cdn.example.com/1.png" width=40 height=40>')
+    m = linked(g, site=w); m.do('open mail', 0.8, 'read 0', 0.6); same(shown(m), ['没取']); assert '没有加载图片' not in m.text(), '只差一个小图标，不问'; m.do('back', 0.5, 'read 1', 0.6); assert '没有加载图片' in m.text(), m.text(); m.press('显示图片'); art(m, '40×40', '40×40')
+    # 整封只有一个商标的，说明就是发件人的名字，也得写出来
+    g.put('Acme Support <a@example.com>', '丙', None, '<img src="https://cdn.example.com/1.png" width=40 height=40 alt="Acme Support">'); g.put('Acme Support <a@example.com>', '丁', None, '<p>正文</p><p><a href="https://www.example.com/help"><img src="https://cdn.example.com/1.png" width=600 alt="Support"></a></p><p><img src="https://cdn.example.com/2.png" width=600 alt="Acme logo"></p>'); m.do('back', 0.4); m.until('收到', lambda s: len(s['信']) == 4)
+    m.do('read 1', 0.6); same(m.text().count('Acme Support'), 2, m.text()); m.do('back', 0.5, 'read 0', 0.6); t = m.text(); assert 'Acme logo' not in t, t; m.press('Support'); same(m.state()['去了'], 'https://www.example.com/help'); m.quit()
 
 @scene
 def 图没取到_说一声_能再试():
-    w, g = Pictures(), Gmail(); g.put(subject='甲', html=poster(w)); whole = w.files; w.files = {n: d for n, d in whole.items() if '1.png' in n}; m = linked(g, site=w); m.do('open mail', 0.8, 'read 0'); art(m, '没有', '356×148', '没有', '没有'); m.do(0.4); t = m.text(); assert '3 张图片没取到' in t and '第3条' in t, t
+    w, g = Pictures(), Gmail(); g.put(subject='甲', html=poster(w)); whole = w.files; w.files = {n: d for n, d in whole.items() if '1.png' in n}; m = linked(g, site=w); m.do('open mail', 0.8, 'read 0', 0.3); m.press('显示图片'); art(m, '没有', '356×148', '没有', '没有'); m.do(0.4); t = m.text(); assert '3 张图片没取到' in t and '第3条' in t, t
     w.files = whole; m.press('再试一次'); art(m, *WHOLE); m.do(0.4); assert '没取到' not in m.text(); same(w.log.count('cdn.example.com/1.png'), 1, '有了的不重复取'); m.quit()
 
 @scene
 def 断着网点开的_连上后图自己出来():
-    w, g = Pictures(), Gmail(); g.put(subject='甲', html=poster(w)); whole = w.files; m = linked(g, site=w); m.until('提前取好正文', lambda s: s['取好']); w.files = {}; g.down = True; g.drop(); m.until('断线', lambda s: s['邮箱'] == 'offline')
-    m.do('open mail', 0.8, 'read 0'); art(m, *['没有'] * 4); w.files = whole; m.do(0.5); same(shown(m), ['没有'] * 4); g.down = False; m.until('连上', lambda s: s['邮箱'] == 'live', 9); art(m, *WHOLE); m.do(0.4); assert '没取到' not in m.text(); m.quit()
+    w, g = Pictures(), Gmail(); g.put(subject='甲', html=poster(w) + '<p><img src="cid:a@x" width=300></p>', photos=(('a@x', png(300, 300)),)); whole = w.files; m = drawn(g, w); m.until('提前取好正文', lambda s: s['取好']); w.files = {}; g.down = True; g.drop(); m.until('断线', lambda s: s['邮箱'] == 'offline')
+    m.do('open mail', 0.8, 'read 0'); gone = lambda: shown(m)[:4] == ['没有'] * 4; m.until('没取到', lambda s: gone()); m.do(0.4); assert '张图片没取到' in m.text(), m.text(); w.files = whole; m.do(0.5); same(gone(), True, '没连上就不去取'); g.down = False; m.until('连上', lambda s: s['邮箱'] == 'live', 9); art(m, *WHOLE, '300×300'); m.do(0.4); assert '没取到' not in m.text(); m.quit()
 
 @scene
 def 连上得比图早_没取到的也自己补():
-    w, g = Pictures(), Gmail(); g.put(subject='甲', html=poster(w)); whole = w.files; m = linked(g, site=w); m.until('提前取好正文', lambda s: s['取好']); w.files = {}; w.slow = {'cdn.example.com/2.png': 11}; g.down = True; g.drop(); m.until('断线', lambda s: s['邮箱'] == 'offline')
-    m.do('open mail', 0.8, 'read 0', 0.6); g.down = False; m.until('连上', lambda s: s['邮箱'] == 'live', 9); same(shown(m).count('等'), 1, '还有一张在等'); w.files = whole; w.slow = {}; art(m, *WHOLE, limit=14); m.do(0.4); assert '没取到' not in m.text(); m.quit()
+    """两步各有一张慢的。先说没取到的那步补完了，后一步也得补"""
+    w, g = Pictures(), Gmail(); risky = 'ad.example.com/imp?e=1'; g.put(subject='甲', html=poster(w) + f'<p><img src="https://{risky}" width=600></p>'); w.put(risky, 1200, 500); whole = w.files; m = drawn(g, w); m.until('提前取好正文', lambda s: s['取好']); w.files = {}; w.slow = {'cdn.example.com/2.png': 9, risky: 11}; g.down = True; g.drop(); m.until('断线', lambda s: s['邮箱'] == 'offline')
+    m.do('open mail', 0.8, 'read 0', 0.4); m.press('照样显示'); g.down = False; m.until('连上', lambda s: s['邮箱'] == 'live', 9); same(shown(m).count('等'), 2, '两步各有一张在等'); w.files = whole; w.slow = {}; art(m, *WHOLE, '356×148', limit=16); m.do(0.4); assert '没取到' not in m.text(); m.quit()
 
 @scene
 def 取着大照片_到点照样再找一次新邮件():
@@ -1179,18 +1217,18 @@ def 取着大照片_到点照样再找一次新邮件():
 @scene
 def 并排的图少了一张_说明和链接还在():
     w, g = Pictures(), Gmail(); w.put('e.example.com/1.png', 600, 600); cell = lambda i, more='padding:0 8px': f'<td style="{more}"><a href="https://www.example.com/go{i}"><img src="https://e.example.com/{i}.png" width=280 height=280 alt="第{i}双鞋"></a></td>'
-    g.put(subject='甲', html=f'<p>新到的</p><table><tr>{cell(1)}{cell(2)}</tr></table><table><tr>{cell(3)}{cell(4)}</tr></table>'); m = linked(g, site=w); m.do('open mail', 0.8, 'read 0'); art(m, '160×160', '没有', '没有', '没有'); m.do(0.4); t = m.text(); assert '3 张图片没取到' in t and all(f'第{i}双鞋' in t for i in (1, 2, 3, 4)), t; m.press('第2双鞋'); same(m.state()['去了'], 'https://www.example.com/go2'); m.quit()
+    g.put(subject='甲', html=f'<p>新到的</p><table><tr>{cell(1)}{cell(2)}</tr></table><table><tr>{cell(3)}{cell(4)}</tr></table>'); m = drawn(g, w); m.do('open mail', 0.8, 'read 0'); art(m, '160×160', '没有', '没有', '没有'); m.do(0.4); t = m.text(); assert '3 张图片没取到' in t and all(f'第{i}双鞋' in t for i in (1, 2, 3, 4)), t; m.press('第2双鞋'); same(m.state()['去了'], 'https://www.example.com/go2'); m.quit()
 
 @scene
 def 离开这封信_小进程马上关掉():
-    w, g = Pictures(), Gmail(); a = g.put(subject='甲', html=poster(w)); w.slow = {'cdn.example.com/2.png': 4}; m = linked(g, site=w); same(helpers(m), []); m.do('open mail', 0.8, 'read 0'); art(m, '140×40', '356×148', '等', '356×148'); same(len(helpers(m)), 1); m.do('back', 1); same(helpers(m), [], '走开了')
+    w, g = Pictures(), Gmail(); a = g.put(subject='甲', html=poster(w)); w.slow = {'cdn.example.com/2.png': 4}; m = drawn(g, w); same(helpers(m), []); m.do('open mail', 0.8, 'read 0'); art(m, '140×40', '356×148', '等', '356×148'); same(len(helpers(m)), 1); m.do('back', 1); same(helpers(m), [], '走开了')
     w.slow = {}; m.do('read 0'); art(m, *WHOLE); m.do(0.4); same(helpers(m), [], '取完了'); same(w.log.count('cdn.example.com/1.png'), 1)
     # 取到一半，小进程自己没了
     w.slow = {'cdn.example.com/2.png': 4}; m.do('close', 0.6, 'open', 0.5); art(m, '140×40', '356×148', '等', '356×148'); [os.kill(p, 9) for p in helpers(m)]; art(m, '140×40', '356×148', '没有', '356×148'); m.do(0.4); assert '1 张图片没取到' in m.text(); m.do('close', 0.6); same(helpers(m), []); m.quit()
 
 @scene
 def 整封都是图的_图出来了才算看过():
-    w, g = Pictures(), Gmail(); a = g.put(subject='甲', html=poster(w)); w.slow = dict.fromkeys(w.files, 1.5); m = linked(g, site=w); m.do('open mail', 0.8, 'read 0', 1.1); same((a.seen, m.state()['未读']), (False, 1), '图还没出来'); m.until('图出来了', lambda s: a.seen, 5)
+    w, g = Pictures(), Gmail(); a = g.put(subject='甲', html=poster(w)); w.slow = dict.fromkeys(w.files, 1.5); m = drawn(g, w); m.do('open mail', 0.8, 'read 0', 1.1); same((a.seen, m.state()['未读']), (False, 1), '图还没出来'); m.until('图出来了', lambda s: a.seen, 5)
     b = g.put(subject='乙', html=poster(w)); w.files = {}; w.slow = {}; m.do('back', 0.4); m.until('收到', lambda s: s['未读'] == 1); m.do('read 0'); art(m, *['没有'] * 4); m.do(0.9); same((b.seen, m.state()['未读']), (False, 1), '一张都没取到'); m.quit()
 
 @scene
@@ -1208,7 +1246,7 @@ def 照片放在最前面的信_摘要和图都在():
 def 图片网站乱来也不怕():
     w, g = Pictures(), Gmail(); files = {'bomb.png': blank(8000, 7000), 'page.png': b'<html>' + b'x' * 5000, 'loop.png': 'https://e.example.com/loop.png', 'home.png': 'https://192.168.1.1/a.png', 'huge.png': png(9, 9, heavy=13_000_000), 'cut.png': png(600, 300, heavy=4000)[:3000], 'dot.png': png(1, 1), 'tall.png': blank(300, 160_000), 'good.png': png(600, 300)}
     for n, d in files.items(): w.put('e.example.com/' + n, d)
-    g.put(subject='甲', html='<p>正文在这里</p>' + ''.join(f'<p><img src="https://e.example.com/{n}" alt="{n[:4]}图"></p>' for n in files)); m = linked(g, site=w); m.do('open mail', 0.8, 'read 0'); art(m, *['没有'] * 7, '300×20000', '356×178', limit=9); m.do(0.4); t = m.text(); assert '正文在这里' in t and '6 张图片没取到' in t, t; assert not any('192.168' in x for x in w.log), w.log; m.quit()
+    g.put(subject='甲', html='<p>正文在这里</p>' + ''.join(f'<p><img src="https://e.example.com/{n}" alt="{n[:4]}图"></p>' for n in files)); m = drawn(g, w); m.do('open mail', 0.8, 'read 0'); art(m, *['没有'] * 7, '300×20000', '356×178', limit=9); m.do(0.4); t = m.text(); assert '正文在这里' in t and '6 张图片没取到' in t, t; assert not any('192.168' in x for x in w.log), w.log; m.quit()
 
 @scene
 def 面板开着时在面板里说():

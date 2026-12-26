@@ -214,10 +214,22 @@ private func show(_ p: MailBody.Picture) -> String {
         #expect(show(.html(String(decoding: whole, as: UTF8.self))) == "# 一**二**\n\n[三]\n\n四 你\n\n五\n\n• 六\n• 七"); #expect(show(.html("a < b <3 &amp;lt; &#146;s &eacute;&Eacute; &#0;&#xD800;&#99999999;")) == "a < b <3 &lt; ’s éÉ &#xD800;&#99999999;")
     }
 
+    /// 标签、属性和字随便拼，也不能崩：提前取正文时就会碰到，崩了等于被人关掉
+    @Test(.timeLimit(.minutes(1))) func 随便拼的信() {
+        var seed: UInt64 = 11; func roll(_ n: Int) -> Int { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return Int(seed >> 33) % n }
+        let bits = ["<table>", "<tr>", "<td", "<div", "<a href=https://e.com/?", "<img src=https://e.com/", "<img src=cid:a", "<img", "<li>", "<ol start=", "</td>", "</table>", "</div>", "</a>", "<b>", "<style>.a{", "display:none", "}", "</style>", " class=a", " style=\"", " width=", " height=", " alt=", "width:", "font-size:", "padding:", "1e400", "-1px", "nan", "50%", "600", "0", "\"", "'", ">", " ", "\n", "render?auto", "open", "a.png", "&", "&#xD800;", "&nbsp;", "\0", "🐱", "e\u{301}", "字", "https://", "<!--", "-->", "logo"]
+        for _ in 0..<4000 { let r = MailBody.html((0..<roll(60)).map { _ in bits[roll(bits.count)] }.joined()); _ = r.text; _ = r.pictorial; for b in r.blocks { for (p, x) in zip(b.pictures, b.rooms(356, 328)) { #expect(x.room.isFinite && x.inner.isFinite); _ = p.common } } }
+    }
+
     /// 存心写得很怪的，也不能把 Mio 拖住
     @Test(.timeLimit(.minutes(1)), arguments: ["<svg>", "<div>", "</div>", "<b><table><td>", "<!--", "<a href=", "<li>", "<style>.a{", "&", "a.", "<p>----------", "<br>x", "[cid:", "https://a.com/", ")", "-", "<b></i>", "<ul></ol>", "<i><p>x</i>", "<table><tr><td>x", "a\u{FE0F}", "\u{200D}", "<img src='https://e.com/a.png' width=20>", "<table><tr><td><img src='https://e.com/a.png'>", "<img style='width:", "<img src='cid:a'>x"]) func 很怪的邮件也很快(piece: String) {
         let s = "https://example.com/x" + String(repeating: piece, count: 300_000 / piece.utf8.count) + "x)", t = ContinuousClock.now
         _ = MailBody.html(s); _ = MailBody.plain(s); #expect(ContinuousClock.now - t < .seconds(3))
+    }
+
+    /// 商标的说明不用再念一遍发件人；别的说明一句都不能少
+    @Test(arguments: [("Webshare", "Webshare", true), ("webshare Logo", "Webshare", true), ("Acme logo", "Acme Support", true), ("DMIT Logo", "DMIT, Inc.", true), ("logo", "Acme", true), ("X logo", "Example Shop", false), ("Support", "Acme Support", false), ("别家 logo", "Acme", false), ("Catálogo", "Acme", false), ("今天有优惠", "Acme", false)]) func 只是商标(say: String, from: String, want: Bool) {
+        #expect(MailBody.html("<img src=https://e.com/a.png alt='\(say)' width=600>").blocks[0].names(from) == want)
     }
 
     /// 一长串标点后面跟着几千个小图标，不能每个图标都把标点从头看一遍

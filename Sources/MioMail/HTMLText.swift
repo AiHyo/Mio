@@ -26,7 +26,7 @@ struct HTMLText {
     private var gone: Set<String> = [], endless: Set<String> = []
     /// 提到过的、信里自己带着的图
     private var named: Set<String> = []
-    private var trackers = 0
+    private var trackers: [String] = []
 
     private init(_ html: String, _ most: Int) { s = Array(html.utf8); self.most = most }
 
@@ -172,9 +172,9 @@ struct HTMLText {
         // 宽度写成百分之几的，按邮件通常的 600 宽来算
         let w = css.px("width") ?? Css.px(a["width"]) ?? Css.share(css["width"] ?? a["width"]).map { $0 * 600 }, h = css.px("height") ?? Css.px(a["height"]), most = css.px("max-width"), tallest = css.px("max-height")
         let alt = String(MIME.entities(a["alt"] ?? "").split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(200))
-        let tiny = min(w ?? 9, most ?? 9, h ?? 9, tallest ?? 9) <= 2, mute = w == nil && h == nil && alt.isEmpty && st.link == nil
+        let tiny = min(w ?? 9, most ?? 9, h ?? 9, tallest ?? 9) <= 2, vague = w == nil && h == nil && st.link == nil, mute = vague && alt.isEmpty
         let unseen = st.hidden || hides("img", a, css)
-        if trackers < 99, tiny || unseen || mute && photos <= MailBody.mostPictures, let url = PictureOrder.site(src), Tracking.spies(url, tiny: tiny || unseen && mute) { trackers += 1; if !tiny { return } }
+        if tiny || unseen || vague && photos <= MailBody.mostPictures, let url = PictureOrder.site(src), Tracking.spies(url, tiny: tiny || unseen && mute, told: !alt.isEmpty) { trackers.append(url.host() ?? ""); if !tiny { return } }
         guard !unseen, photos <= MailBody.mostPictures else { return }
         if tiny { if let h, h > 2 { air += h }; return }
         // 又细又长的，是用图拼的边框

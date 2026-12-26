@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""量一遍 Mio 的系统占用，约一分钟。超出预算就报错，改完代码跑一次就知道有没有变重。
+"""量一遍 Mio 的系统占用，约两分钟。超出预算就报错，改完代码跑一次就知道有没有变重。
 
     scripts/measure.py            先编译再量
     scripts/measure.py --quick    直接量上次编译的
@@ -56,10 +56,10 @@ def start():
 
 
 def grow(pid, step):
-    """这件事反复做，内存会不会一直涨。系统记的数偶尔会自己跳三五 MB，跳过就不再动，所以做两轮，都涨才是真的涨"""
+    """这件事反复做，内存会不会一直涨。系统记的数偶尔会自己跳三五 MB，跳过就不再动，有时正好跨在两轮中间，所以做三轮，每轮都涨才是真的涨"""
     mem = [usage(pid)['mem']]
-    for _ in range(2): step(); mem.append(usage(pid)['mem'])
-    return min(mem[1] - mem[0], mem[2] - mem[1])
+    for _ in range(3): step(); mem.append(usage(pid)['mem'])
+    return min(b - a for a, b in zip(mem, mem[1:]))
 
 
 def over(pid, seconds):
@@ -85,7 +85,7 @@ def posters():
     w, plain, gate = Pictures(), '<p>只有字。</p>' * 30, Barrier(2); [w.put(f'cdn.example.com/{i}.png', 1200, 1400, (i * 20, 90, 200), heavy=150_000) for i in range(8)]
     def run(art):
         g = Gmail(); [g.put(subject=f'第 {k} 封', html='<br>'.join(f'<img src="https://cdn.example.com/{i}.png" width=600>' for i in range(8)) if art else plain, age=9) for k in range(8)]; g.put(subject='没有图的', html=plain)
-        m = rehearse.linked(g, site=w); m.do('open mail', 1, 'read 0', 1, 'back', 0.4, 'close', 1.6); gate.wait(60); first, times, mem = usage(m.p.pid)['mem'], [], []
+        m = rehearse.drawn(g, w); m.do('open mail', 1, 'read 0', 1, 'back', 0.4, 'close', 1.6); gate.wait(60); first, times, mem = usage(m.p.pid)['mem'], [], []
         for _ in range(2):
             m.do('open mail', 0.8)
             for i in range(1, 9): t = time.time(); m.do(f'read {i}'); art and rehearse.art(m, *['356×415'] * 8); times.append((time.time() - t) * 1000); m.do(0.3); mem.append(usage(m.p.pid)['mem']); m.do('back', 0.35)

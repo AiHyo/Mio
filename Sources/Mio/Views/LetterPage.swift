@@ -2,7 +2,7 @@ import MioCore
 import MioMail
 import SwiftUI
 
-/// 在面板里看一封信。正文和图只在内存里，正文多半已经提前取好，图点开才去取
+/// 在面板里看一封信。正文和图只在内存里。正文多半已经提前取好；网上的图点了才取，点开信时只连 Gmail
 struct LetterPage: View {
     @Environment(Model.self) private var model
     @Environment(Nav.self) private var nav
@@ -13,15 +13,14 @@ struct LetterPage: View {
     @State var album: Album?
     let onHeight: (CGFloat) -> Void
     @State private var failed = false
-    /// 点过几次“再试一次”，图的那个另算
+    /// 点过几次“再试一次”，图的另算
     @State private var round = 0
-    @State private var pulls = 0
-    /// 断过线。连上以后，没取到的图自己再取一次
-    @State private var fell = false
-    /// 设置里关着图，这一封要看
-    @State private var asked = false
-    /// 会暴露自己的图，这一封也要看
-    @State private var whole = false
+    @State private var tries: [Album.Reach: Int] = [:]
+    /// 断过线。连上以后，这几步没取到的图自己再取一次
+    @State private var fell: Set<Album.Reach> = []
+    /// 这一封点过了，网上的图取到哪一步；每一步取完了，各有几张没取到
+    @State private var asked = Album.Reach.none
+    @State private var lost: [Album.Reach: Int] = [:]
     /// 说的是付款的事
     @State private var pays = false
     /// 这一页、下面那条订阅，各有多高
@@ -32,12 +31,15 @@ struct LetterPage: View {
     fileprivate static let card = PanelMetrics.width - Look.panel.inset * 2, side: CGFloat = 14, inner = card - side * 2
 
     private var live: Bool { model.mail.state == .live }
-    private var showing: Bool { model.settings.pictures || asked }
-    /// 正文露出来了。要说的话都在图里的，图出来了才算；图关着，或者一张都没敢取的，有字就算
-    private var visible: Bool { mail.map { !$0.blocks.isEmpty && (!$0.pictorial || showing && album?.started == true || (!showing || album?.wary == true) && !$0.text.isEmpty) } ?? false }
+    private var reach: Album.Reach { max(asked, model.settings.autoPictures ? .common : .none) }
+    /// 正文露出来了。话都在图里、图正在取的，出来了才算
+    private var visible: Bool {
+        guard let mail, let album, !mail.blocks.isEmpty else { return false }
+        return !mail.pictorial || album.started || !album.due(reach)
+    }
     /// 信里带着的图走邮箱那条连接，断了线要等连上
     private var wired: Bool { live && mail?.pictures.contains { if case .part = $0.source { true } else { false } } == true }
-    private var missed: Bool { album?.lost ?? 0 > 0 }
+    private var missed: Int { lost.values.reduce(0, +) }
     private var ready: Bool { mail != nil || failed || !live }
     private var about: [Subscription] { ready && pays ? model.subs(about: letter) : [] }
 
@@ -56,7 +58,7 @@ struct LetterPage: View {
                 VStack(alignment: .leading, spacing: 0) {
                     head
                     Ink.line.frame(height: 1).padding(.vertical, 13)
-                    if let mail { notice(mail); MailText(mail: mail, album: showing ? album : nil, more: { model.mail.openInGmail(letter) }).transition(.offset(y: Motion.calm ? 0 : 8).combined(with: .opacity)) } else if live, !failed { Waiting().transition(.identity) } else { trouble(live).transition(.opacity) }
+                    if let mail, let album { notice(mail, album); MailText(mail: mail, from: letter.from, album: album, reach: reach, more: { model.mail.openInGmail(letter) }).transition(.offset(y: Motion.calm ? 0 : 8).combined(with: .opacity)) } else if live, !failed { Waiting().transition(.identity) } else { trouble(live).transition(.opacity) }
                 }
                 .textSelection(.enabled).padding(.init(top: 13, leading: Self.side, bottom: 15, trailing: Self.side)).frame(maxWidth: .infinity, alignment: .leading).panelCard()
             }
@@ -67,11 +69,13 @@ struct LetterPage: View {
             }
         }
         .foregroundStyle(Ink.text).environment(\.openURL, OpenURLAction { Web.open($0); return .handled })
-        .onAppear { pays = letter.isAboutPaying(mail); if !live { fell = true; model.mail.check(force: true) } }
+        .onAppear { pays = letter.isAboutPaying(mail); if !live { fell = Set(Album.Reach.allCases); model.mail.check(force: true) } }
         .onChange(of: [ready, about.isEmpty]) { DispatchQueue.main.async(execute: tell) }  // 正文和占位的灰条正好一样高，或者下面那条没了，上面都不会再报
         .task(id: [live ? 1 : 0, round]) { await load() }
-        .task(id: [wired ? 1 : 0, showing ? 1 : 0, whole ? 1 : 0, album == nil ? 0 : 1, pulls]) { await pull() }
-        .onChange(of: [live, missed]) { if !live { fell = true } else if fell, missed, !wired { fell = false; pulls += 1 } }
+        .task(id: [album == nil, tries[.none], wired] as [AnyHashable?]) { await pull(.none) }
+        .task(id: [album == nil, tries[.common], reach >= .common] as [AnyHashable?]) { await pull(.common) }
+        .task(id: [album == nil, tries[.all], reach >= .all] as [AnyHashable?]) { await pull(.all) }
+        .onChange(of: [live, lost] as [AnyHashable]) { if live { again(fell.intersection(lost.keys)) } else { fell = Set(Album.Reach.allCases) } }
         .task(id: visible) { await seen() }
     }
 
@@ -84,17 +88,23 @@ struct LetterPage: View {
         Motion.run { album = got.map { model.mail.album(letter, $0) }; mail = got; failed = got == nil; if got != nil { pays = letter.isAboutPaying(got) } }
     }
 
-    private func pull() async {
-        guard showing, let mail, let album else { return }
-        model.mail.makeRoom(for: album)
-        await album.load(mail, whole: whole, card: Self.card, inner: Self.inner, scale: density) { [model, letter] in await model.mail.read($0, of: letter) }
+    private func pull(_ step: Album.Reach) async {
+        guard let mail, let album else { return }
+        model.mail.makeRoom(for: album); album.reach = reach
+        if lost[step] != nil { Motion.run { lost[step] = nil } }
+        if let n = await album.load(mail, step, card: Self.card, inner: Self.inner, scale: density, attached: { [model, letter] in await model.mail.read($0, of: letter) }), n > 0 { Motion.run { lost[step] = n } }
     }
 
-    /// 图没显示、先没取，或者没取到，在最上面说一声。没取到的能单独再试，不用先答应把别的也取来
-    @ViewBuilder private func notice(_ mail: MailBody) -> some View {
-        let all = mail.telling.count, held = whole ? 0 : album?.held ?? 0, lost = album?.lost ?? 0
-        if held > 0, showing || album?.wary == true { bar(.shield, T("%d 张图可能让发信人知道你看过", held), T("照样显示")) { Motion.run { asked = true; whole = true } } } else if !showing, all > 0 { bar(.image, T("%d 张图片没显示", all), T("显示图片")) { Motion.run { asked = true } } }
-        if showing, lost > 0 { bar(.image, T("%d 张图片没取到", lost), T("再试一次")) { pulls += 1 } }
+    private func again(_ steps: Set<Album.Reach>) { fell.subtract(steps); for s in steps { tries[s, default: 0] += 1 } }
+
+    /// 图没取的，在最上面说一声，点了才取。可能认得出你的另外问；没取到的能单独再试，不用先答应别的
+    @ViewBuilder private func notice(_ mail: MailBody, _ album: Album) -> some View {
+        switch album.next(reach) {
+        case .common: bar(.shield, mail.trackers.isEmpty ? T("为保护隐私，没有加载图片") : T("拦下 %d 个追踪，图片没有加载", mail.trackers.count), T("显示图片")) { Motion.run { asked = .common } }
+        case .all: bar(.shield, T("%d 张图可能让发信人知道你看过", album.risky), T("照样显示")) { Motion.run { asked = .all } }
+        default: EmptyView()
+        }
+        if missed > 0 { bar(.image, T("%d 张图片没取到", missed), T("再试一次")) { again(Set(lost.keys)) } }
     }
 
     private func bar(_ glyph: Glyph, _ say: String, _ verb: String, _ act: @escaping () -> Void) -> some View {
@@ -123,7 +133,7 @@ struct LetterPage: View {
                 Spacer(minLength: 4)
                 VStack(alignment: .trailing, spacing: 1) {
                     Text(day == model.today ? Say.clock(letter.date) : "\(Say.date(day, from: model.today)) \(Say.clock(letter.date))").note12()
-                    if let n = mail?.trackers, n > 0 { let say = T("拦下 %d 个追踪：发信人想靠它们知道你看没看", n); HStack(spacing: 3) { GlyphView(glyph: .shield, size: 11); Text("\(n)").note12() }.foregroundStyle(Ink.second).help(say).accessibilityElement().accessibilityLabel(say) }
+                    if let sites = mail?.trackers, !sites.isEmpty { let say = T("拦下 %d 个追踪：发信人想靠它们知道你看没看", sites.count); HStack(spacing: 3) { GlyphView(glyph: .shield, size: 11); Text("\(sites.count)").note12() }.foregroundStyle(Ink.second).accessibilityElement().accessibilityLabel(say).help(([say] + Set(sites).sorted().prefix(8)).joined(separator: "\n")) }
                 }
                 .monospacedDigit().fixedSize()
             }
@@ -173,12 +183,17 @@ struct LetterPage: View {
 private struct MailText: View {
     @Environment(\.openURL) private var openURL
     let mail: MailBody
-    /// 空着是不显示图，只看图自带的说明
-    let album: Album?
+    let album: Album
+    let reach: Album.Reach
     let more: () -> Void
     private let pieces: [ArraySlice<MailBody.Block>]
 
-    init(mail: MailBody, album: Album?, more: @escaping () -> Void) { self.mail = mail; self.album = album; self.more = more; pieces = Self.pieces(album == nil ? mail.blocks.filter { $0.kind != .image || !$0.text.isEmpty } : mail.blocks) }
+    init(mail: MailBody, from: String, album: Album, reach: Album.Reach, more: @escaping () -> Void) {
+        self.mail = mail; self.album = album; self.reach = reach; self.more = more
+        // 商标的说明不用再念一遍，上面已经写着发件人了。信里没有别的字，就都留着
+        let lone = !mail.blocks.contains { $0.kind != .image && !$0.text.isEmpty }
+        pieces = Self.pieces(mail.blocks) { b in b.kind == .image && b.pictures.allSatisfy { album.shut($0, reach) } && (b.text.isEmpty || !lone && b.names(from)) }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -191,28 +206,28 @@ private struct MailText: View {
         }
     }
 
-    /// 连着的几段并成一块，能一起选中，排起来也快。链接去的网站不同就分开：鼠标停在上面，要说得准去哪
-    private static func pieces(_ blocks: [MailBody.Block]) -> [ArraySlice<MailBody.Block>] {
+    /// 连着的几段并成一块，能一起选中，排起来也快。链接去的网站不同就分开：鼠标停在上面，要说得准去哪。空着的跳过，也不并过去，图出来时别的不用重排
+    private static func pieces(_ blocks: [MailBody.Block], empty: (MailBody.Block) -> Bool) -> [ArraySlice<MailBody.Block>] {
         func plain(_ b: MailBody.Block) -> Bool { (b.kind == .text || b.kind == .title) && b.pictures.isEmpty }
         var out: [ArraySlice<MailBody.Block>] = [], hosts: [String] = [], room = 0
-        for i in blocks.indices {
+        for i in blocks.indices where !empty(blocks[i]) {
             let b = blocks[i], mine = b.hosts, whole = hosts.isEmpty ? mine : hosts
-            if let last = out.last?.last, plain(b), plain(last), b.quoted == last.quoted, b.indent == last.indent, mine.allSatisfy(whole.contains), room > 0 { out[out.count - 1] = blocks[out[out.count - 1].startIndex...i]; hosts = whole } else { out.append(blocks[i...i]); hosts = mine; room = 1500 }
+            if let last = out.last?.last, out.last?.endIndex == i, plain(b), plain(last), b.quoted == last.quoted, b.indent == last.indent, mine.allSatisfy(whole.contains), room > 0 { out[out.count - 1] = blocks[out[out.count - 1].startIndex...i]; hosts = whole } else { out.append(blocks[i...i]); hosts = mine; room = 1500 }
             room -= b.text.count
         }
         return out
     }
 
     private var blocks: some View {
-        ForEach(Array(pieces.enumerated()), id: \.offset) { i, piece in
+        ForEach(Array(pieces.enumerated()), id: \.element.startIndex) { i, piece in
             // 连着的几块引用，左边的竖线不断开
             let b = piece.first!, gap: CGFloat = i == 0 ? 0 : !b.apart ? b.kind == .row ? 5 : 3 : b.kind == .title ? 15 : 10, joined = b.quoted && i > 0 && pieces[i - 1].last!.quoted
             Group {
                 if b.kind == .image {
                     // 图和图之间照原来隔多高，切成几条的正好接上；没取到的不留空
-                    Rack(block: b, album: album, gap: i == 0 ? 0 : pieces[i - 1].last!.kind == .image ? b.air < 4 ? 0 : min(b.air, 12) : 12)
-                } else if let icon = b.pictures.first, let album {
-                    HStack(alignment: b.text.count > 60 ? .top : .center, spacing: 9) { Shot(picture: icon, album: album, room: b.rooms(0, 0)[0]); view(piece) }.padding(.top, gap)
+                    Rack(block: b, album: album, reach: reach, gap: i == 0 ? 0 : pieces[i - 1].last!.kind == .image ? b.air < 4 ? 0 : min(b.air, 12) : 12)
+                } else if let icon = b.pictures.first {
+                    HStack(alignment: b.text.count > 60 ? .top : .center, spacing: 9) { if !album.gone(icon, reach) { Shot(picture: icon, album: album, room: b.rooms(0, 0)[0]) }; view(piece) }.padding(.top, joined ? 0 : gap)
                 } else { view(piece).padding(.top, joined ? 0 : gap) }
             }
             .padding(.leading, CGFloat(max(0, min(b.indent, 5))) * 17)
@@ -283,17 +298,18 @@ private struct MailText: View {
 private struct Rack: View {
     @Environment(\.displayScale) private var density
     let block: MailBody.Block
-    let album: Album?
+    let album: Album
+    let reach: Album.Reach
     let gap: CGFloat
 
     var body: some View {
-        if let album, block.pictures.contains(where: { !album[$0].missing }) {
+        if block.pictures.contains(where: { !album.gone($0, reach) }) {
             // 同一行里别的还在，没取到的就留着位置写上说明。没说明的不占了，除非是一张图切开的，少一块就对不齐
-            let joined = block.rank == .joined, shown = zip(block.pictures, block.rooms(LetterPage.card, LetterPage.inner)).filter { p, _ in joined || !p.alt.isEmpty || !album[p].missing }
+            let joined = block.rank == .joined, shown = zip(block.pictures, block.rooms(LetterPage.card, LetterPage.inner)).filter { p, _ in joined || !p.alt.isEmpty || !album.gone(p, reach) }
             let sizes = shown.map { album.size($0, $1, density) }, wide = (joined || shown.count == 1) && sizes.reduce(0) { $0 + $1.width } > LetterPage.inner
             // 一张图切开的几格，缩小后高低会差一点点，拉成一样高
             let tall = joined ? sizes.map(\.height).max() : nil
-            row(joined ? 0 : MailBody.Block.gap) { ForEach(shown, id: \.0.id) { p, r in Shot(picture: p, album: album, room: r, wide: wide, tall: tall, kept: true) } }
+            row(joined ? 0 : MailBody.Block.gap) { ForEach(shown, id: \.0.id) { p, r in Shot(picture: p, album: album, room: r, wide: wide, tall: tall, gone: album.gone(p, reach)) } }
                 .frame(maxWidth: wide ? .infinity : nil).padding(.horizontal, wide ? -LetterPage.side : 0).padding(.top, gap)
         } else if !block.text.isEmpty {
             // 图没有，和浏览器一样看它自带的说明
@@ -325,14 +341,12 @@ private struct Shot: View {
     var wide = false
     /// 同一行最高的有多高，差得不多就跟它一样
     var tall: CGFloat?
-    /// 没取到也留着位置
-    var kept = false
+    /// 不会来了：没答应取，或者没取到
+    var gone = false
 
     var body: some View {
         let shot = album[picture]
-        if kept || !shot.missing {
-            if let url = picture.link { Button { openURL(url) } label: { art(shot) }.buttonStyle(Press(scale: 0.985)).pointerStyle(.link).help(url.host() ?? "").accessibilityLabel(picture.alt.isEmpty ? T("图片") : picture.alt) } else { art(shot).accessibilityElement().accessibilityLabel(picture.alt).accessibilityAddTraits(.isImage).accessibilityHidden(picture.alt.isEmpty) }
-        }
+        if let url = picture.link { Button { openURL(url) } label: { art(shot) }.buttonStyle(Press(scale: 0.985)).pointerStyle(.link).help(url.host() ?? "").accessibilityLabel(picture.alt.isEmpty ? T("图片") : picture.alt) } else { art(shot).accessibilityElement().accessibilityLabel(picture.alt).accessibilityAddTraits(.isImage).accessibilityHidden(picture.alt.isEmpty) }
     }
 
     private func art(_ shot: Album.Shot) -> some View {
@@ -345,7 +359,7 @@ private struct Shot: View {
                 Image(decorative: image, scale: 1).resizable().interpolation(.high).padding(back == nil || wide ? 0 : min(5, size.height / 8))
                     .background(back.map { Color(hex: $0) } ?? .clear, in: .rect(cornerRadius: wide ? 0 : min(8, size.height / 5), style: .continuous)).transition(.opacity)
             } else {
-                Ink.fill.overlay { if big, !picture.alt.isEmpty { Text(picture.alt).font(.system(size: 11)).foregroundStyle(Ink.third).lineLimit(2).multilineTextAlignment(.center).padding(.horizontal, 12) } }.clipShape(.rect(cornerRadius: wide ? 0 : 6, style: .continuous)).transition(.opacity)
+                Ink.fill.overlay { if gone && min(size.width, size.height) >= 20 || big { HStack(spacing: 6) { if gone { GlyphView(glyph: .image, size: 13) }; if big, !picture.alt.isEmpty { Text(picture.alt).font(.system(size: 11)).lineLimit(2).multilineTextAlignment(.center) } }.foregroundStyle(Ink.third).padding(.horizontal, 12) } }.clipShape(.rect(cornerRadius: wide ? 0 : 6, style: .continuous)).transition(.opacity)
             }
         }
         .frame(width: size.width, height: size.height).contentShape(.rect).animation(.easeOut(duration: 0.22), value: shot.image == nil)
