@@ -56,6 +56,7 @@ final class Desk: NSObject, URLSessionDataDelegate, @unchecked Sendable {
 
     // MARK: 取
 
+    /// 转去哪儿不用再查有没有编号：先要的那个地址谁来都一样，对方不知道来的是谁，也就写不进去
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
         completionHandler(request.url.flatMap { PictureOrder.site($0.absoluteString) }.map { URLRequest(url: Self.stage($0)) })
     }

@@ -26,13 +26,14 @@ struct HTMLText {
     private var gone: Set<String> = [], endless: Set<String> = []
     /// 提到过的、信里自己带着的图
     private var named: Set<String> = []
+    private var trackers = 0
 
     private init(_ html: String, _ most: Int) { s = Array(html.utf8); self.most = most }
 
     static func read(_ html: String, _ most: Int) -> MailBody {
         var t = HTMLText(html, most)
         t.walk()
-        var r = MailBody(rank(t.pile[0]), cut: t.cut); r.named = t.named; return r
+        var r = MailBody(rank(t.pile[0]), cut: t.cut); r.named = t.named; r.trackers = t.trackers; return r
     }
 
     /// 字比正文大不少的是标题，小不少的是页脚。正文多大，看哪种字号的字最多
@@ -168,21 +169,20 @@ struct HTMLText {
     private mutating func picture(_ a: [String: String]) {
         let css = Css(a["style"]), st = style, src = MIME.entities(a["src"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines), tail = String(src.dropFirst(4)), own = src.lowercased().hasPrefix("cid:") && !tail.isEmpty ? tail.removingPercentEncoding ?? tail : nil
         if let own { named.insert(own) }
-        guard !st.hidden, photos <= MailBody.mostPictures, !hides("img", a, css) else { return }
         // 宽度写成百分之几的，按邮件通常的 600 宽来算
         let w = css.px("width") ?? Css.px(a["width"]) ?? Css.share(css["width"] ?? a["width"]).map { $0 * 600 }, h = css.px("height") ?? Css.px(a["height"]), most = css.px("max-width"), tallest = css.px("max-height")
-        if min(w ?? 9, most ?? 9, h ?? 9, tallest ?? 9) <= 2 { if let h, h > 2 { air += h }; return }
+        let alt = String(MIME.entities(a["alt"] ?? "").split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(200))
+        let tiny = min(w ?? 9, most ?? 9, h ?? 9, tallest ?? 9) <= 2, mute = w == nil && h == nil && alt.isEmpty && st.link == nil
+        let unseen = st.hidden || hides("img", a, css)
+        if trackers < 99, tiny || unseen || mute && photos <= MailBody.mostPictures, let url = PictureOrder.site(src), Tracking.spies(url, tiny: tiny || unseen && mute) { trackers += 1; if !tiny { return } }
+        guard !unseen, photos <= MailBody.mostPictures else { return }
+        if tiny { if let h, h > 2 { air += h }; return }
         // 又细又长的，是用图拼的边框
         if let w, let h, w <= 12, h > w * 3 { return }
-        let alt = String(MIME.entities(a["alt"] ?? "").split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(200))
         // 网页邮箱把表情换成了小图，换回来
         if !alt.isEmpty, alt.count <= 3, alt.unicodeScalars.allSatisfy({ $0.value > 0xFF }), alt.unicodeScalars.contains(where: \.properties.isEmoji) { write(alt); return }
         let source: Picture.Source
-        if let own { source = .cid(own) } else if let url = PictureOrder.site(src) {
-            // 没写大小、没有说明、点了也没用，网址又说自己是来记“打开了”的
-            if w == nil, h == nil, alt.isEmpty, st.link == nil, case let path = url.path().lowercased(), ["/open", "pixel", "beacon", "/track"].contains(where: path.contains) { return }
-            source = .web(url)
-        } else {
+        if let own { source = .cid(own) } else if let url = PictureOrder.site(src) { source = .web(url) } else {
             // 地址不能用的，和浏览器一样显示它自带的说明
             if alt.contains(where: \.isLetter), !alt.contains(".") { flush(); write(alt); flush() }
             return

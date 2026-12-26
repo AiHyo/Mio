@@ -35,6 +35,8 @@ public struct MailBody: Equatable, Sendable {
     public var blocks: [Block] = [], files: [String] = []
     /// 太长，后面的没拿
     public var cut = false
+    /// 拦下几张用来知道你看没看的小图
+    public var trackers = 0
     /// 网页里提到过的、信里自己带着的图，藏起来不显示的也算
     var named: Set<String> = []
 
@@ -87,13 +89,13 @@ public struct MailBody: Equatable, Sendable {
             for p in parts {
                 guard let bytes = body(p) else { continue }
                 let s = MIME.text(MIME.decode(bytes, p.encoding), charset: p.charset), left = room - all.count, r = p.html ? Self.html(s, left) : Self.plain(s, flowed: p.flowed, left)
-                all.blocks += r.blocks; all.named.formUnion(r.named); all.cut = all.cut || r.cut || bytes.count >= Self.room(p)
+                all.blocks += r.blocks; all.named.formUnion(r.named); all.trackers += r.trackers; all.cut = all.cut || r.cut || bytes.count >= Self.room(p)
             }
             return all
         }
         for piece in shape.pieces {
             if let p = piece.picture { blocks.append(Block(kind: .image, cells: [], pictures: [Picture(.part(p))], air: 12)); continue }
-            var r = read(piece.html); named.formUnion(r.named)
+            var r = read(piece.html); named.formUnion(r.named); trackers += r.trackers
             if r.count < 40, !r.pictures.contains(where: real) { let other = read(piece.plain); if other.count > r.count { r = other } else { r.cut = r.cut || other.cut } }
             blocks += r.blocks; cut = cut || r.cut; room -= r.count
         }
@@ -148,6 +150,8 @@ extension MailBody {
 
         /// 小图标，跟着字走，不单独占一行
         public var small: Bool { width.map { $0 <= 48 && height ?? 0 <= 64 } ?? height.map { $0 <= 24 } ?? false }
+        /// 谁来取都一样的地址。在网上、又没有这个的，取了发信人就可能知道是你
+        public var common: URL? { if case .web(let url) = source { Tracking.common(url, mute: width == nil && height == nil && alt.isEmpty && link == nil) } else { nil } }
     }
 }
 

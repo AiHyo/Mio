@@ -154,7 +154,7 @@ enum Access: String { case allowed, denied, unasked }
     init(store: Store, saved: Database, from: Store.Source) {
         self.store = store; db = saved; fresh = from == .fresh
         today = Day(Now.date, in: .current)
-        brands = Brands(contentsOf: Bundle.main.url(forResource: "brands", withExtension: "json") ?? URL(filePath: "/dev/null"))
+        brands = Brands(contentsOf: Bundle.main.url(forResource: "brands", withExtension: "z") ?? URL(filePath: "/dev/null"))
         mail = MailBox(folder: store.folder)
         Words.use(db.settings.language)
         for nav in [panel, window] { nav.onLeave = { [weak self, weak nav] in if let self, let nav, scanner.target === nav { scanner.cancel() } } }

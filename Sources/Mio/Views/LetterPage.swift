@@ -20,6 +20,8 @@ struct LetterPage: View {
     @State private var fell = false
     /// 设置里关着图，这一封要看
     @State private var asked = false
+    /// 会暴露自己的图，这一封也要看
+    @State private var whole = false
     /// 说的是付款的事
     @State private var pays = false
     /// 这一页、下面那条订阅，各有多高
@@ -31,8 +33,8 @@ struct LetterPage: View {
 
     private var live: Bool { model.mail.state == .live }
     private var showing: Bool { model.settings.pictures || asked }
-    /// 正文露出来了。要说的话都在图里的，图出来了才算；自己关着图的，有字就算
-    private var visible: Bool { mail.map { !$0.blocks.isEmpty && (!$0.pictorial || (showing ? album?.started == true : !$0.text.isEmpty)) } ?? false }
+    /// 正文露出来了。要说的话都在图里的，图出来了才算；图关着，或者一张都没敢取的，有字就算
+    private var visible: Bool { mail.map { !$0.blocks.isEmpty && (!$0.pictorial || showing && album?.started == true || (!showing || album?.wary == true) && !$0.text.isEmpty) } ?? false }
     /// 信里带着的图走邮箱那条连接，断了线要等连上
     private var wired: Bool { live && mail?.pictures.contains { if case .part = $0.source { true } else { false } } == true }
     private var missed: Bool { album?.lost ?? 0 > 0 }
@@ -68,7 +70,7 @@ struct LetterPage: View {
         .onAppear { pays = letter.isAboutPaying(mail); if !live { fell = true; model.mail.check(force: true) } }
         .onChange(of: [ready, about.isEmpty]) { DispatchQueue.main.async(execute: tell) }  // 正文和占位的灰条正好一样高，或者下面那条没了，上面都不会再报
         .task(id: [live ? 1 : 0, round]) { await load() }
-        .task(id: [wired ? 1 : 0, showing ? 1 : 0, album == nil ? 0 : 1, pulls]) { await pull() }
+        .task(id: [wired ? 1 : 0, showing ? 1 : 0, whole ? 1 : 0, album == nil ? 0 : 1, pulls]) { await pull() }
         .onChange(of: [live, missed]) { if !live { fell = true } else if fell, missed, !wired { fell = false; pulls += 1 } }
         .task(id: visible) { await seen() }
     }
@@ -85,21 +87,24 @@ struct LetterPage: View {
     private func pull() async {
         guard showing, let mail, let album else { return }
         model.mail.makeRoom(for: album)
-        await album.load(mail, card: Self.card, inner: Self.inner, scale: density) { [model, letter] in await model.mail.read($0, of: letter) }
+        await album.load(mail, whole: whole, card: Self.card, inner: Self.inner, scale: density) { [model, letter] in await model.mail.read($0, of: letter) }
     }
 
-    /// 图没显示，或者没取到，在最上面说一声
+    /// 图没显示、先没取，或者没取到，在最上面说一声。没取到的能单独再试，不用先答应把别的也取来
     @ViewBuilder private func notice(_ mail: MailBody) -> some View {
-        let all = mail.telling.count, lost = album?.lost ?? 0
-        if showing ? lost > 0 : all > 0 {
-            HStack(spacing: 7) {
-                GlyphView(glyph: .image, size: 14).foregroundStyle(Ink.second)
-                Text(showing ? T("%d 张图片没取到", lost) : T("%d 张图片没显示", all)).font(.system(size: 12, weight: .medium)).lineLimit(1)
-                Spacer(minLength: 0)
-                Button(showing ? T("再试一次") : T("显示图片")) { if showing { pulls += 1 } else { Motion.run { asked = true } } }.buttonStyle(Press()).font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.link)
-            }
-            .padding(.horizontal, 10).frame(height: 32).background(Ink.fill, in: .rect(cornerRadius: 10, style: .continuous)).padding(.bottom, 12).transition(.opacity)
+        let all = mail.telling.count, held = whole ? 0 : album?.held ?? 0, lost = album?.lost ?? 0
+        if held > 0, showing || album?.wary == true { bar(.shield, T("%d 张图可能让发信人知道你看过", held), T("照样显示")) { Motion.run { asked = true; whole = true } } } else if !showing, all > 0 { bar(.image, T("%d 张图片没显示", all), T("显示图片")) { Motion.run { asked = true } } }
+        if showing, lost > 0 { bar(.image, T("%d 张图片没取到", lost), T("再试一次")) { pulls += 1 } }
+    }
+
+    private func bar(_ glyph: Glyph, _ say: String, _ verb: String, _ act: @escaping () -> Void) -> some View {
+        HStack(spacing: 7) {
+            GlyphView(glyph: glyph, size: 14).foregroundStyle(Ink.second)
+            Text(say).font(.system(size: 12, weight: .medium)).lineLimit(1)
+            Spacer(minLength: 0)
+            Button(verb, action: act).buttonStyle(Press()).font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.link)
         }
+        .padding(.horizontal, 10).frame(height: 32).background(Ink.fill, in: .rect(cornerRadius: 10, style: .continuous)).padding(.bottom, 12).transition(.opacity)
     }
 
     /// 正文露出来半秒才算读过
@@ -116,7 +121,11 @@ struct LetterPage: View {
                 BrandIcon(brand, name: letter.from, round: brand == nil)
                 VStack(alignment: .leading, spacing: 1) { Text(letter.from).body13(.semibold); if letter.from != letter.address { Text(letter.address).note12() } }.lineLimit(1).truncationMode(.middle).help(letter.address)
                 Spacer(minLength: 4)
-                Text(day == model.today ? Say.clock(letter.date) : "\(Say.date(day, from: model.today)) \(Say.clock(letter.date))").note12().monospacedDigit().fixedSize()
+                VStack(alignment: .trailing, spacing: 1) {
+                    Text(day == model.today ? Say.clock(letter.date) : "\(Say.date(day, from: model.today)) \(Say.clock(letter.date))").note12()
+                    if let n = mail?.trackers, n > 0 { let say = T("拦下 %d 个追踪：发信人想靠它们知道你看没看", n); HStack(spacing: 3) { GlyphView(glyph: .shield, size: 11); Text("\(n)").note12() }.foregroundStyle(Ink.second).help(say).accessibilityElement().accessibilityLabel(say) }
+                }
+                .monospacedDigit().fixedSize()
             }
             Text(letter.subject.isEmpty ? T("（没有标题）") : letter.subject).font(.system(size: 17, weight: .semibold)).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
         }

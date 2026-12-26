@@ -110,7 +110,7 @@ enum Eye {
         #if DEBUG
         if args.contains("scan") { FileHandle.standardOutput.write(try! JSONEncoder().encode(scan)); exit(0) }
         #endif
-        let brands = Brands(contentsOf: Bundle.main.url(forResource: "brands", withExtension: "json") ?? URL(filePath: "/dev/null"))
+        let brands = Brands(contentsOf: Bundle.main.url(forResource: "brands", withExtension: "z") ?? URL(filePath: "/dev/null"))
         guard let data = try? JSONEncoder().encode(Bill.read(scan, today: today, brands: brands)) else { exit(3) }
         FileHandle.standardOutput.write(data)
         exit(0)

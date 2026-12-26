@@ -224,7 +224,7 @@ import Synchronization
     /// 一封信里的图。退回去再点开还在
     func album(_ letter: Letter, _ body: MailBody) -> Album {
         if let i = albums.firstIndex(where: { $0.id == letter.id }) { let old = albums.remove(at: i); if old.album.shots.count == body.pictures.count { albums.append(old); return old.album } }
-        let new = Album(body); albums.append((letter.id, new)); return new
+        let new = Album(body, personal: letter.personal); albums.append((letter.id, new)); return new
     }
     /// 要去取图了。以前看的攒多了，先放掉最早的
     func makeRoom(for album: Album) { var room = 12_000_000; for old in albums.reversed() where old.album !== album { room -= old.album.weight; if room < 0 { old.album.rest() } } }

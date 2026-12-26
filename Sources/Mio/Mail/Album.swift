@@ -18,20 +18,30 @@ import MioMail
     private(set) var started = false
     private(set) var lost = 0
     @ObservationIgnored private let telling: Set<Int>
+    /// 取了发信人就可能知道是你的，点了“照样显示”才取
+    @ObservationIgnored private let marked: Set<Int>
     /// 一封信的图最多占这么多内存，再来的不要
     fileprivate static let most = 100_000_000
 
-    init(_ body: MailBody) { shots = body.pictures.map { _ in Shot() }; telling = Set(body.telling.map(\.id)) }
+    /// personal 是从私人邮箱寄来的。这种信只寄给你一个人，网上的图不管叫什么，来取的都只会是你
+    init(_ body: MailBody, personal: Bool) {
+        shots = body.pictures.map { _ in Shot() }; telling = Set(body.telling.map(\.id))
+        marked = Set(body.pictures.filter { if case .web = $0.source { personal || $0.common == nil } else { false } }.map(\.id))
+        rest()
+    }
+
+    /// 有几张先没取；要紧的是不是全在里面
+    var held: Int { marked.count { shots[$0].image == nil } }
+    var wary: Bool { !telling.isEmpty && telling.isSubset(of: marked) }
 
     subscript(_ p: MailBody.Picture) -> Shot { shots[p.id] }
     var weight: Int { shots.reduce(0) { $0 + ($1.image.map { $0.bytesPerRow * $0.height } ?? 0) } }
 
     /// 图放掉，只记得多大。下次点开，位置先留好
-    func rest() { for s in shots { s.image = nil; s.missing = false }; started = false; lost = 0 }
+    func rest() { for (i, s) in shots.enumerated() { s.image = nil; s.missing = marked.contains(i) }; started = false; lost = 0 }
 
-    private static func order(_ p: MailBody.Picture, _ r: (room: Double, inner: Double), _ scale: Double) -> PictureOrder {
-        let from = if case .web(let url) = p.source { url.absoluteString } else { "" }
-        return PictureOrder(id: p.id, from: from, width: p.width, height: p.height, most: p.most, tallest: p.tallest, free: p.free, room: r.room, inner: r.inner, scale: scale)
+    private static func order(_ p: MailBody.Picture, _ r: (room: Double, inner: Double), _ scale: Double, from: String = "") -> PictureOrder {
+        PictureOrder(id: p.id, from: from, width: p.width, height: p.height, most: p.most, tallest: p.tallest, free: p.free, room: r.room, inner: r.inner, scale: scale)
     }
 
     /// 画多大。还没取来的先按信里写的留位置，没写的猜一个
@@ -41,25 +51,30 @@ import MioMail
         return CGSize(width: f.width, height: f.height)
     }
 
-    /// 取还没有的那些。离开这封信就取消，小进程马上关掉。信里自己带着的，由 attached 去邮箱里取
-    func load(_ body: MailBody, card: CGFloat, inner: CGFloat, scale: CGFloat, attached: @escaping (PicturePart) async -> [UInt8]?) async {
+    /// 取还没有的那些，whole 是连会暴露自己的也取。离开这封信就取消，小进程马上关掉。信里自己带着的，由 attached 去邮箱里取
+    func load(_ body: MailBody, whole: Bool, card: CGFloat, inner: CGFloat, scale: CGFloat, attached: @escaping (PicturePart) async -> [UInt8]?) async {
         var web: [PictureOrder] = [], own: [(PictureOrder, PicturePart)] = []
+        // 上回点了“照样显示”，没等取完就走开的，回到只写说明的样子
+        if !whole { for i in marked where shots[i].image == nil && !shots[i].missing { shots[i].missing = true } }
         for b in body.blocks where !b.pictures.isEmpty {
             for (p, r) in zip(b.pictures, b.rooms(card, inner)) where shots[p.id].image == nil {
-                let o = Self.order(p, r, scale)
-                switch p.source { case .web: web.append(o); case .part(let part): own.append((o, part)); case .cid: break }
+                switch p.source {
+                case .web(let url): if let from = !marked.contains(p.id) ? p.common : whole ? url : nil { web.append(Self.order(p, r, scale, from: from.absoluteString)) }
+                case .part(let part): own.append((Self.order(p, r, scale), part))
+                case .cid: break
+                }
             }
         }
+        if lost > 0 { lost = 0 }
         guard !web.isEmpty || !own.isEmpty else { return }
         for o in web.map(\.id) + own.map(\.0.id) { shots[o].missing = false }
-        lost = 0
         let courier = await Courier.hire()
         guard !Task.isCancelled else { courier?.stop(); return }
-        guard let courier else { return finish() }
+        guard let courier else { return finish(whole) }
         let sending = Task { [web, own] in await send(web, own, to: courier, attached) }
         await withTaskCancellationHandler { for await (r, image) in courier.replies { if !Task.isCancelled { place(r, image) } } } onCancel: { sending.cancel(); courier.stop() }
         sending.cancel(); courier.stop()
-        if !Task.isCancelled { finish() }
+        if !Task.isCancelled { finish(whole) }
     }
 
     /// 网上的一起说，信里带着的取到一张说一张，一次最多取这么多字节，剩下的点“再试一次”接着取。都说完了，小进程做完就自己走
@@ -88,10 +103,10 @@ import MioMail
         if !started, telling.contains(r.id) { started = true }
     }
 
-    private func finish() {
+    private func finish(_ whole: Bool) {
         Motion.run {
             for s in shots where s.image == nil && !s.missing { s.missing = true }
-            lost = telling.count { let s = shots[$0]; return s.image == nil && s.size.map { min($0.width, $0.height) > 2 } != false }
+            lost = telling.count { let s = shots[$0]; return (whole || !marked.contains($0)) && s.image == nil && s.size.map { min($0.width, $0.height) > 2 } != false }
         }
     }
 }

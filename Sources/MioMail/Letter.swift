@@ -21,6 +21,9 @@ public struct Letter: Identifiable, Hashable, Codable, Sendable {
 }
 
 extension Letter {
+    /// 从谁都能注册的邮箱寄来，多半是人写的，只寄给你
+    public var personal: Bool { Brands.personal(address.split(separator: "@").last?.lowercased() ?? "") }
+
     /// 说的是不是付款的事。页脚里的不算；正文没取到就只看标题和摘要
     public func isAboutPaying(_ body: MailBody?) -> Bool {
         let text = ([subject] + (body?.blocks.lazy.filter { !$0.small }.map(\.text) ?? [snippet])).joined(separator: "\n").lowercased()

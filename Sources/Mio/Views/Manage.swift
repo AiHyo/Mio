@@ -534,7 +534,7 @@ private struct MailPane: View {
             }
         }
         Title(T("看信"))
-        Rows { Line(T("显示图片"), note: T("点开信才去取。发信人可能因此知道你看过，专门用来追踪的小图不取")) { Switch(T("显示图片"), s.pictures) { v in model.set { $0.pictures = v } } } }
+        Rows { Line(T("显示图片"), note: T("可能认得出你的图先问你，用来追踪的一律不取。关掉后，每封信点一下才取")) { Switch(T("显示图片"), s.pictures) { v in model.set { $0.pictures = v } } } }
         Title(T("通知"))
         Rows {
             Line(T("显示内容"), note: T("发件人、标题和一行摘要")) { Segments(options: [(true, T("完整显示")), (false, T("只说有新邮件"))], value: s.mailDetails) { v in model.set { $0.mailDetails = v } } }

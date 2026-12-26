@@ -15,7 +15,7 @@ log=$(swift build $flags --product Mio 2>&1 && swift build $flags --product MioR
 bin=$(swift build $flags --show-bin-path)
 rm -rf $out && mkdir -p $out/Contents/{MacOS,Resources}
 cp $bin/{Mio,MioRead,MioPic} $out/Contents/MacOS/; cp Resources/Info.plist $out/Contents/
-cp Resources/brands.json $out/Contents/Resources/; [[ -d Resources/Languages ]] && cp -R Resources/Languages $out/Contents/Resources/
+/usr/bin/python3 -c 'import sys, zlib; z = zlib.compressobj(9, zlib.DEFLATED, -15); sys.stdout.buffer.write(z.compress(sys.stdin.buffer.read()) + z.flush())' < Resources/brands.json > $out/Contents/Resources/brands.z; [[ -d Resources/Languages ]] && cp -R Resources/Languages $out/Contents/Resources/
 [[ -f Resources/AppIcon.icns ]] && cp Resources/AppIcon.icns $out/Contents/Resources/
 [[ $mode == debug ]] || strip -rSTx $out/Contents/MacOS/{Mio,MioRead,MioPic} 2>/dev/null
 # 开发版用另一个标识，不和正式版抢设置、通知和钥匙串
