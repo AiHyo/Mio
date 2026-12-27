@@ -1,0 +1,138 @@
+//! 向系统打听的事：深浅、强调色、时区、语言、数据放哪；还有请系统开网页、开文件夹。
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::os::windows::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
+use mio_core::T;
+use mio_core::day::{Moment, Zone};
+use mio_core::store::Source;
+use windows::Win32::Foundation::*;
+use windows::Win32::Globalization::{GetUserPreferredUILanguages, MUI_LANGUAGE_NAME};
+use windows::Win32::Graphics::Dxgi::*;
+use windows::Win32::System::Com::CoTaskMemFree;
+use windows::Win32::System::Registry::*;
+use windows::Win32::System::Time::*;
+use windows::Win32::UI::Controls::*;
+use windows::Win32::UI::Shell::Common::ITEMIDLIST;
+use windows::Win32::UI::Shell::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::*;
+
+use crate::ui::node::Color;
+use crate::ui::{ACCENT, Look};
+
+/// 数据放在当前用户自己的文件夹里
+pub fn folder() -> PathBuf {
+    #[cfg(feature = "rehearse")]
+    if let Some(p) = std::env::var_os("MIO_HOME") { return p.into(); }
+    known(&FOLDERID_RoamingAppData).join("Mio")
+}
+fn known(id: &GUID) -> PathBuf {
+    unsafe {
+        let Ok(p) = SHGetKnownFolderPath(id, KNOWN_FOLDER_FLAG(0), None) else { return PathBuf::new() };
+        let path = p.to_hstring().to_os_string().into();
+        CoTaskMemFree(Some(p.0 as _));
+        path
+    }
+}
+
+/// 演练时假装现在是别的时候
+pub fn shift() -> i64 {
+    #[cfg(feature = "rehearse")]
+    if let Some(at) = std::env::var("MIO_NOW").ok().and_then(|s| s.parse::<i64>().ok()) { return at - std::time::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_secs() as i64); }
+    0
+}
+
+/// 当地的钟比格林尼治快几秒。夏令时只在整刻上换，所以一刻钟记一个就够；系统改了时区，要重新拿一份
+pub fn zone() -> Rc<dyn Zone> {
+    let known = RefCell::new(BTreeMap::new());
+    Rc::new(move |at: Moment| *known.borrow_mut().entry(at.div_euclid(900)).or_insert_with(|| offset(at).unwrap_or(0)))
+}
+fn offset(at: Moment) -> Result<i64> {
+    // 系统从 1601 年数起，每一格是千万分之一秒
+    let ticks = (at + 11_644_473_600) * 10_000_000;
+    let (utc, mut a, mut b, mut local) = (FILETIME { dwLowDateTime: ticks as u32, dwHighDateTime: (ticks >> 32) as u32 }, SYSTEMTIME::default(), SYSTEMTIME::default(), FILETIME::default());
+    unsafe {
+        FileTimeToSystemTime(&utc, &mut a)?;
+        SystemTimeToTzSpecificLocalTimeEx(None, &a, &mut b)?;
+        SystemTimeToFileTime(&b, &mut local)?;
+    }
+    let there = i64::from(local.dwHighDateTime) << 32 | i64::from(local.dwLowDateTime);
+    Ok((there.div_euclid(10_000_000)) - at - 11_644_473_600)
+}
+
+/// 系统的显示语言，按用户排的先后
+pub fn languages() -> Vec<String> {
+    let (mut count, mut size) = (0, 0);
+    unsafe {
+        if GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut count, None, &mut size).is_err() { return vec![]; }
+        let mut words = vec![0u16; size as usize];
+        if GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut count, Some(PWSTR(words.as_mut_ptr())), &mut size).is_err() { return vec![]; }
+        words.split(|c| *c == 0).filter(|w| !w.is_empty()).map(String::from_utf16_lossy).collect()
+    }
+}
+
+/// 用浏览器打开网页，或者打开系统设置里的一页
+pub fn visit(link: &str) { let _ = unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(link), None, None, SW_SHOWNORMAL) }; }
+
+/// 打开文件夹并选中这个文件
+pub fn reveal(file: &Path) {
+    let wide: Vec<u16> = file.as_os_str().encode_wide().chain([0]).collect();
+    unsafe {
+        let mut item: *mut ITEMIDLIST = std::ptr::null_mut();
+        if SHParseDisplayName(PCWSTR(wide.as_ptr()), None, &mut item, 0, None).is_ok() {
+            let _ = SHOpenFolderAndSelectItems(item, None, 0);
+            ILFree(Some(item));
+        }
+    }
+}
+
+/// 数据动不得时说清楚就退出，不冒险覆盖
+pub fn refuse(why: &Source, file: &Path) {
+    let (title, text) = if *why == Source::Newer {
+        (T!("数据来自更新版本的 Mio"), T!("这一版读不全，怕弄丢内容，所以没有动它。请打开新版的 Mio。"))
+    } else {
+        (T!("数据文件读不出来"), T!("文件坏了，又没法改名保留，所以没有动它。检查一下这个文件夹的权限，再打开 Mio。"))
+    };
+    let (title, text, quit, show) = (HSTRING::from(title), HSTRING::from(text), HSTRING::from(T!("退出")), HSTRING::from(T!("在文件夹中显示")));
+    let buttons = [TASKDIALOG_BUTTON { nButtonID: 1, pszButtonText: PCWSTR(quit.as_ptr()) }, TASKDIALOG_BUTTON { nButtonID: 100, pszButtonText: PCWSTR(show.as_ptr()) }];
+    let ask = TASKDIALOGCONFIG { cbSize: size_of::<TASKDIALOGCONFIG>() as u32, dwFlags: TDF_ALLOW_DIALOG_CANCELLATION | TDF_SIZE_TO_CONTENT, pszWindowTitle: w!("Mio"), pszMainInstruction: PCWSTR(title.as_ptr()), pszContent: PCWSTR(text.as_ptr()), cButtons: 2, pButtons: buttons.as_ptr(), nDefaultButton: 1, ..Default::default() };
+    let mut chosen = 0;
+    if unsafe { TaskDialogIndirect(&ask, Some(&mut chosen), None, None) }.is_ok() && chosen == 100 { reveal(file); }
+}
+
+fn number(path: PCWSTR, name: PCWSTR) -> Option<u32> {
+    let (mut v, mut size) = (0u32, 4u32);
+    unsafe { RegGetValueW(HKEY_CURRENT_USER, path, name, RRF_RT_REG_DWORD, None, Some(&raw mut v as _), Some(&mut size)) }.ok().ok().map(|()| v)
+}
+
+/// 系统按强调色配好的八个颜色，从最浅到最深，每个四个字节
+fn accent() -> Option<(Color, Color)> {
+    let (mut v, mut size) = ([0u8; 32], 32u32);
+    unsafe { RegGetValueW(HKEY_CURRENT_USER, w!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\Accent"), w!("AccentPalette"), RRF_RT_REG_BINARY, None, Some(v.as_mut_ptr().cast()), Some(&mut size)) }.ok().ok()?;
+    let one = |i: usize| Color::rgb(u32::from(v[i * 4]) << 16 | u32::from(v[i * 4 + 1]) << 8 | u32::from(v[i * 4 + 2]));
+    Some((one(4), one(1)))
+}
+
+/// 没有真的显卡时（比如虚拟机），系统不画毛玻璃
+fn soft() -> bool {
+    let first = || -> Result<bool> {
+        unsafe {
+            let f: IDXGIFactory1 = CreateDXGIFactory1()?;
+            let d = f.EnumAdapters1(0)?.GetDesc1()?;
+            // 排在第一的是微软自带的“基本呈现驱动”
+            Ok((d.VendorId, d.DeviceId) == (0x1414, 0x8C))
+        }
+    };
+    first().unwrap_or(true)
+}
+
+pub fn look() -> Look {
+    let path = w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+    let on = |name| number(path, name).unwrap_or(1) != 0;
+    let mut moving = BOOL(1);
+    let _ = unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&raw mut moving as _), Default::default()) };
+    Look { dark: !on(w!("AppsUseLightTheme")), bar: !on(w!("SystemUsesLightTheme")), calm: !moving.as_bool(), glass: on(w!("EnableTransparency")) && !soft(), accent: accent().unwrap_or(ACCENT) }
+}

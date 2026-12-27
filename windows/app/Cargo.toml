@@ -1,0 +1,50 @@
+[package]
+name = "mio"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Mio 的 Windows 版"
+
+[[bin]]
+name = "Mio"
+path = "src/main.rs"
+
+[features]
+# 演练用的命令通道，正式的程序里没有
+rehearse = []
+
+[dependencies]
+mio-core = { path = "../core" }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.101", features = [
+    "Foundation_Numerics",
+    "Graphics_DirectX",
+    "System",
+    "UI_Composition_Desktop",
+    "Win32_Graphics_Direct2D_Common",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_DirectWrite",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Globalization",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_System_Com",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_System_Time",
+    "Win32_System_WinRT_Composition",
+    "Win32_UI_Accessibility",
+    "Win32_UI_Controls",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell_Common",
+    "Win32_UI_WindowsAndMessaging",
+] }
+windows-numerics = "0.101"

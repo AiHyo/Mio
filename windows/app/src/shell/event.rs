@@ -1,0 +1,80 @@
+//! 窗口收到的事先排队，等手上的做完了再一件件做。这样系统在中途又发来消息，也不会打断正在改的数据。
+use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
+
+use windows::Win32::Foundation::*;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Keys {
+    pub ctrl: bool,
+    pub shift: bool,
+    pub alt: bool,
+    pub win: bool,
+}
+impl Keys {
+    pub fn now() -> Self {
+        let down = |k: VIRTUAL_KEY| unsafe { GetKeyState(i32::from(k.0)) } < 0;
+        Self { ctrl: down(VK_CONTROL), shift: down(VK_SHIFT), alt: down(VK_MENU), win: down(VK_LWIN) || down(VK_RWIN) }
+    }
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub enum Event {
+    Move(HWND, i32, i32),
+    Leave(HWND),
+    Down(HWND, i32, i32, bool),
+    Up(HWND, i32, i32, bool),
+    /// 滚轮转了多少，120 是一格；位置是屏幕上的
+    Wheel(HWND, i32, i32, i32),
+    Key(HWND, VIRTUAL_KEY, Keys),
+    /// 输入框里的字变了
+    Typed(HWND),
+    /// 输入框丢了焦点
+    Left(HWND, HWND),
+    Active(HWND, bool),
+    /// 窗口大小变了，后面是收没收成最小化
+    Size(HWND, bool),
+    Scale(HWND, u32),
+    Beat(HWND),
+    Timer(HWND, usize),
+    Close(HWND),
+    Tray(u32, i32, i32),
+    /// 任务栏重新启动了，图标要再放一次
+    Taskbar,
+    /// 深浅、强调色、动画、屏幕这些系统设置变了
+    Look,
+    /// 改了时间或时区
+    Clock,
+    Woke,
+    /// 又开了一个 Mio
+    Again,
+    #[cfg(feature = "rehearse")]
+    Line(String),
+}
+
+pub const WM_PUMP: u32 = WM_APP;
+pub const WM_BEAT: u32 = WM_APP + 1;
+pub const WM_TRAY: u32 = WM_APP + 2;
+pub const WM_LEFT: u32 = WM_APP + 3;
+#[cfg(feature = "rehearse")]
+pub const WM_LINE: u32 = WM_APP + 4;
+
+thread_local! {
+    static QUEUE: RefCell<VecDeque<Event>> = const { RefCell::new(VecDeque::new()) };
+    /// 收消息的那个看不见的窗口
+    pub static HOME: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
+}
+
+pub fn post(e: Event) {
+    let first = QUEUE.with_borrow_mut(|q| {
+        // 鼠标一路划过来的，只留最后一个位置
+        if let (Some(Event::Move(a, ..)), Event::Move(b, ..)) = (q.back(), &e) && a == b { q.pop_back(); }
+        q.push_back(e);
+        q.len() == 1
+    });
+    if first { let _ = unsafe { PostMessageW(Some(HOME.get()), WM_PUMP, WPARAM(0), LPARAM(0)) }; }
+}
+
+pub fn next() -> Option<Event> { QUEUE.with_borrow_mut(VecDeque::pop_front) }

@@ -1,0 +1,391 @@
+//! 外壳：收系统的事，交给应用去改数据，再把窗口重新摆一遍；应用要系统办的事也在这里办。
+pub mod event;
+mod manager;
+pub mod panel;
+#[cfg(feature = "rehearse")]
+pub mod rehearse;
+pub mod system;
+pub mod tray;
+pub mod window;
+
+use std::cell::RefCell;
+
+use mio_core::T;
+use mio_core::store::Store;
+use windows::Win32::Foundation::*;
+use windows::Win32::System::Threading::CreateMutexW;
+use windows::Win32::System::WinRT::*;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::*;
+
+use crate::App;
+use crate::art::motion::now;
+use crate::art::tray::Dot;
+use crate::model::keys::{self, Combo};
+use crate::model::nav::{Where, key};
+use crate::model::{Order, Pane};
+use crate::ui::host::{Do, Host};
+use crate::ui::{self, Look, Palette};
+use crate::views;
+use event::{Event, HOME, Keys};
+use manager::Manager;
+use panel::Panel;
+use tray::Tray;
+
+/// 样子上用到的设置。变了才重新摆
+#[derive(Clone, PartialEq)]
+struct Worn {
+    palette: Palette,
+    look: Look,
+    language: String,
+}
+
+pub struct Shell {
+    pub app: App,
+    tray: Tray,
+    panel: Option<Panel>,
+    window: Option<Manager>,
+    worn: Option<Worn>,
+    /// 点图标之前面板刚因为失去焦点收起，这一下就不该再弹开
+    left: f64,
+    /// 数据动过，窗口要重新摆
+    stale: bool,
+    queue: Option<windows::System::DispatcherQueueController>,
+}
+
+/// 应用自己排的事，到点了
+const TICK: usize = 2;
+
+thread_local! { static SHELL: RefCell<Option<Shell>> = const { RefCell::new(None) }; }
+
+/// 把排着队的事做完。手上正忙时先不管，忙完的那一趟会接着做
+pub fn pump() {
+    SHELL.with(|s| {
+        let Ok(mut shell) = s.try_borrow_mut() else { return };
+        let Some(shell) = shell.as_mut() else { return };
+        while let Some(e) = event::next() { if let Err(e) = shell.take(e) { log(&e); } }
+    });
+}
+
+fn log(e: &Error) {
+    #[cfg(feature = "rehearse")]
+    println!("error {e:?}");
+    let _ = e;
+}
+
+pub fn run() {
+    if let Err(e) = start() { log(&e); }
+}
+
+fn start() -> Result<()> {
+    unsafe {
+        let _one = CreateMutexW(None, true, w!("Mio.Running"))?;
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            AllowSetForegroundWindow(ASFW_ANY)?;
+            return PostMessageW(Some(HWND_BROADCAST), window::again_message(), WPARAM(0), LPARAM(0));
+        }
+        window::register()?;
+        let folder = system::folder();
+        let app = match App::load(Store::new(&folder), system::zone(), system::shift(), system::languages()) {
+            Ok(a) => a,
+            Err(why) => {
+                system::refuse(&why, &folder.join("mio.json"));
+                return Ok(());
+            }
+        };
+        let mut shell = Shell { app, tray: Tray::default(), panel: None, window: None, worn: None, left: -1.0, stale: false, queue: None };
+        shell.app.look = system::look();
+        shell.settle()?;
+        SHELL.set(Some(shell));
+        #[cfg(feature = "rehearse")]
+        rehearse::listen();
+        let mut m = MSG::default();
+        while GetMessageW(&mut m, None, 0, 0).as_bool() {
+            let _ = TranslateMessage(&m);
+            DispatchMessageW(&m);
+        }
+        SHELL.set(None);
+    }
+    Ok(())
+}
+
+impl Shell {
+    fn take(&mut self, e: Event) -> Result<()> {
+        self.handle(e)?;
+        self.settle()
+    }
+
+    fn handle(&mut self, e: Event) -> Result<()> {
+        match e {
+            Event::Move(h, x, y) => self.host(h, |a| a.moved(x, y)),
+            Event::Leave(h) => self.host(h, Host::gone),
+            Event::Down(h, x, y, right) => self.host(h, |a| a.down(x, y, right)),
+            Event::Up(h, x, y, right) => {
+                let act = self.host(h, |a| a.up(x, y, right))?;
+                self.act(act);
+                Ok(())
+            }
+            Event::Wheel(h, turn, x, y) => self.host(h, |a| a.wheel(turn, x, y)),
+            Event::Key(h, key, keys) => self.key(h, key, keys),
+            Event::Typed(h) => {
+                let act = self.host(h, |a| Ok(a.typed()))?;
+                self.act(act);
+                Ok(())
+            }
+            Event::Left(h, edit) => self.host(h, |a| a.left(edit)),
+            Event::Active(h, on) => {
+                if !on && self.panel.as_ref().is_some_and(|p| p.host.hwnd == h && !p.is_closing()) {
+                    self.left = now();
+                    self.close()?;
+                }
+                if !on && self.is_window(h) { self.stale |= std::mem::take(&mut self.app.manage.recording); }
+                Ok(())
+            }
+            Event::Size(h, away) => match &mut self.window {
+                Some(w) if w.host.hwnd == h => w.fit(&self.app, away),
+                _ => Ok(()),
+            },
+            Event::Beat(h) => {
+                if let Some(w) = self.window.as_mut().filter(|w| w.host.hwnd == h) { return if w.away { Ok(()) } else { w.host.pulsed() }; }
+                let done = self.panel.as_mut().filter(|p| p.host.hwnd == h).map_or(Ok(false), Panel::pulsed)?;
+                if done { self.panel = None; }
+                Ok(())
+            }
+            Event::Timer(h, TICK) if h == HOME.get() => {
+                self.stale |= self.app.tick(now());
+                Ok(())
+            }
+            Event::Timer(h, _) => self.host(h, Host::beat),
+            Event::Scale(h, _) => {
+                if let Some(w) = self.window.as_mut().filter(|w| w.host.hwnd == h) { return w.rescale(&self.app); }
+                self.panel = None;
+                self.app.rest();
+                Ok(())
+            }
+            Event::Close(h) => if self.is_window(h) { self.shut() } else { self.close() },
+            Event::Tray(m, ..) => self.touched(m),
+            Event::Taskbar => {
+                self.tray.again();
+                Ok(())
+            }
+            Event::Look => {
+                let look = system::look();
+                self.stale |= look != self.app.look;
+                self.app.look = look;
+                Ok(())
+            }
+            Event::Clock | Event::Woke => {
+                self.app.zone = system::zone();
+                self.app.refresh_day();
+                self.stale = true;
+                Ok(())
+            }
+            Event::Again => self.open(),
+            #[cfg(feature = "rehearse")]
+            Event::Line(l) => rehearse::line(self, &l),
+        }
+    }
+
+    fn hosts(&mut self) -> impl Iterator<Item = &mut Host> {
+        let panel = self.panel.as_mut().filter(|p| !p.is_closing()).map(|p| &mut p.host);
+        panel.into_iter().chain(self.window.as_mut().map(|w| &mut w.host))
+    }
+    fn host<T: Default>(&mut self, h: HWND, f: impl FnOnce(&mut Host) -> Result<T>) -> Result<T> { self.hosts().find(|x| x.hwnd == h).map_or(Ok(T::default()), f) }
+    /// 演练时看的是最前面的那个
+    #[cfg(feature = "rehearse")]
+    pub fn top(&mut self) -> Option<&mut Host> { self.hosts().next() }
+    fn is_window(&self, h: HWND) -> bool { self.window.as_ref().is_some_and(|w| w.host.hwnd == h) }
+
+    /// 先把输入框收尾的事做了，再做点的这一件
+    fn act(&mut self, d: Option<Do>) {
+        self.owed();
+        match d {
+            Some(Do::Act(f)) => f(&mut self.app),
+            Some(Do::Type(f, words)) => f(&mut self.app, words),
+            None => return,
+        }
+        self.stale = true;
+    }
+
+    fn owed(&mut self) {
+        let owed: Vec<_> = self.hosts().flat_map(|h| std::mem::take(&mut h.owed)).collect();
+        self.stale |= !owed.is_empty();
+        for f in owed { f(&mut self.app); }
+    }
+
+    /// 每件事做完：办应用吩咐的事，数据动过就把窗口重新摆一遍。重新摆又可能带出新的事
+    fn settle(&mut self) -> Result<()> {
+        for _ in 0..5 {
+            self.owed();
+            for o in std::mem::take(&mut self.app.orders) { self.obey(o)?; }
+            self.dress();
+            if !std::mem::take(&mut self.stale) { break; }
+            self.render()?;
+        }
+        unsafe {
+            if let Some(at) = self.app.soonest() { SetTimer(Some(HOME.get()), TICK, ((at - now()) * 1000.0).max(0.0) as u32 + 10, None); } else { let _ = KillTimer(Some(HOME.get()), TICK); }
+        }
+        Ok(())
+    }
+
+    /// 托盘图标、颜色、语言跟上现在的设置
+    fn dress(&mut self) {
+        let now = Worn { palette: Palette::new(self.app.dark(), self.app.look.accent), look: self.app.look, language: self.app.settings().language.clone() };
+        if self.worn.as_ref() != Some(&now) {
+            ui::set_palette(now.palette);
+            let words = self.worn.as_ref().is_some_and(|w| w.language != now.language);
+            for h in self.hosts() {
+                if words { h.stage.gfx.forget_texts(); }
+                window::dress(h.hwnd, now.look);
+            }
+            self.stale = true;
+            self.worn = Some(now);
+        }
+        let a = &self.app;
+        let due = a.due_count();
+        let look = crate::art::tray::Look { coat: a.settings().coat, dot: if due > 0 { Dot::Red } else { Dot::None }, count: if a.settings().show_count { due as u32 } else { 0 }, size: tray::size() };
+        let tip = if due == 0 { "Mio".into() } else { T!("Mio，%d 项快扣款", due) };
+        if self.tray.show(look, &tip) && let Some(w) = &mut self.window { w.wear(&self.app); }
+    }
+
+    fn render(&mut self) -> Result<()> {
+        let shown = [(Where::Panel, self.panel.as_mut().filter(|p| !p.is_closing()).map(|p| &mut p.host)), (Where::Window, self.window.as_mut().filter(|w| !w.away).map(|w| &mut w.host))];
+        for (at, host) in shown {
+            let Some(host) = host else { continue };
+            host.render(&self.app, true)?;
+            let nav = self.app.nav_mut(at);
+            if let Some(id) = nav.focus.take().and_then(|k| host.tagged(k)) { host.write(id)?; }
+            if let Some(id) = nav.reveal.take().and_then(|k| host.tagged(k)) { host.reveal(id)?; }
+        }
+        Ok(())
+    }
+
+    fn key(&mut self, h: HWND, code: VIRTUAL_KEY, keys: Keys) -> Result<()> {
+        let window = self.is_window(h);
+        if window && self.app.manage.recording { return self.record(code, keys); }
+        let Some(host) = self.hosts().find(|x| x.hwnd == h) else { return Ok(()) };
+        let (used, act) = host.key(code, keys)?;
+        if used {
+            self.act(act);
+            return Ok(());
+        }
+        let at = if window { Where::Window } else { Where::Panel };
+        self.owed();
+        self.stale = true;
+        match code {
+            VK_ESCAPE | VK_BROWSER_BACK => if !self.app.back(at) && !window { return self.close(); },
+            VK_LEFT if keys.alt => { self.app.back(at); }
+            VK_N if keys.ctrl => if window && self.app.manage.pane == Pane::Cards { self.app.add_card(at) } else { self.app.add(at) },
+            VK_OEM_COMMA if keys.ctrl => self.app.orders.push(Order::Manage(None)),
+            VK_F if keys.ctrl && window && self.app.manage.pane == Pane::Subs && self.app.window.pages.is_empty() => self.app.window.focus = Some(key("search")),
+            VK_Z if keys.ctrl => { self.app.undo_last(at); }
+            VK_W if keys.ctrl => return if window { self.shut() } else { self.close() },
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// 正在录快捷键：Esc 不改了，退格清掉，只按着 Ctrl、Alt 还没按别的时接着等
+    fn record(&mut self, code: VIRTUAL_KEY, keys: Keys) -> Result<()> {
+        let held = [(keys.alt, keys::ALT), (keys.ctrl, keys::CTRL), (keys.shift, keys::SHIFT), (keys.win, keys::WIN)].into_iter().filter(|x| x.0).map(|x| x.1).sum();
+        let new = match code {
+            VK_ESCAPE => None,
+            VK_BACK | VK_DELETE if held == 0 => Some(None),
+            _ => match Combo::new(held, u32::from(code.0)) {
+                Some(c) => Some(Some(c.save())),
+                None => return Ok(()),
+            },
+        };
+        self.app.manage.recording = false;
+        self.app.orders.extend(new.map(Order::Hotkey));
+        self.stale = true;
+        Ok(())
+    }
+
+    fn touched(&mut self, m: u32) -> Result<()> {
+        match m {
+            // 系统把单击和回车都变成了这两个
+            NIN_SELECT | NIN_KEYSELECT => {
+                if self.panel.as_ref().is_some_and(|p| !p.is_closing()) { self.close() } else if now() - self.left > 0.35 { self.open() } else { Ok(()) }
+            }
+            WM_CONTEXTMENU => {
+                self.app.orders.push(Order::Quit);
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// 系统合成画面要用的队列，第一次开窗口时才建
+    fn ready(&mut self) -> Result<()> {
+        if self.queue.is_none() {
+            let o = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA };
+            self.queue = Some(unsafe { CreateDispatcherQueueController(o)? });
+        }
+        Ok(())
+    }
+
+    pub fn open(&mut self) -> Result<()> {
+        if self.panel.as_ref().is_some_and(|p| !p.is_closing()) { return Ok(()); }
+        self.panel = None;
+        self.ready()?;
+        self.app.refresh_day();
+        self.app.panel.resume();
+        self.panel = Some(Panel::open(&self.app, views::panel, self.app.look)?);
+        self.stale = true;
+        Ok(())
+    }
+
+    pub fn close(&mut self) -> Result<()> {
+        let Some(p) = self.panel.as_mut().filter(|p| !p.is_closing()) else { return Ok(()) };
+        p.host.leave_edit()?;
+        self.owed();
+        self.app.rest();
+        self.panel.as_mut().map_or(Ok(()), Panel::close)
+    }
+
+    /// 打开管理窗口
+    fn manage(&mut self, pane: Option<Pane>) -> Result<()> {
+        if let Some(x) = pane { self.app.show_pane(x); }
+        self.stale = true;
+        if let Some(w) = &self.window {
+            w.front();
+            return Ok(());
+        }
+        self.app.refresh_day();
+        self.ready()?;
+        self.window = Some(Manager::open(&self.app)?);
+        Ok(())
+    }
+    /// 关掉管理窗口
+    fn shut(&mut self) -> Result<()> {
+        let Some(w) = &mut self.window else { return Ok(()) };
+        w.host.leave_edit()?;
+        self.owed();
+        self.app.leave_window();
+        self.window = None;
+        Ok(())
+    }
+
+    /// 应用吩咐的事
+    fn obey(&mut self, o: Order) -> Result<()> {
+        match o {
+            Order::Open => self.open(),
+            Order::Close => self.close(),
+            Order::Manage(pane) => self.manage(pane),
+            Order::Visit(link) => {
+                system::visit(link);
+                Ok(())
+            }
+            Order::Quit => {
+                unsafe { PostQuitMessage(0) };
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
+const NIN_SELECT: u32 = WM_USER;
+const NIN_KEYSELECT: u32 = WM_USER + 1;

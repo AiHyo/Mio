@@ -1,0 +1,79 @@
+//! 演练：从标准输入收命令，回答现在画面上有什么。只在测试时编进来。
+use std::io::BufRead;
+
+use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Gdi::ClientToScreen;
+use windows::Win32::System::ProcessStatus::*;
+use windows::Win32::System::Threading::GetCurrentProcess;
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::*;
+
+use super::Shell;
+use super::event::{HOME, WM_LINE};
+use crate::ui::node::{Kind, Role};
+
+pub fn listen() {
+    let home = HOME.get().0 as isize;
+    std::thread::spawn(move || {
+        for l in std::io::stdin().lock().lines().map_while(std::result::Result::ok) {
+            let _ = unsafe { PostMessageW(Some(HWND(home as _)), WM_LINE, WPARAM(0), LPARAM(Box::into_raw(Box::new(l)) as isize)) };
+        }
+        let _ = unsafe { PostMessageW(Some(HWND(home as _)), WM_LINE, WPARAM(0), LPARAM(Box::into_raw(Box::new("quit".to_string())) as isize)) };
+    });
+}
+
+fn memory() -> (f64, f64) {
+    let mut m = PROCESS_MEMORY_COUNTERS_EX2 { cb: size_of::<PROCESS_MEMORY_COUNTERS_EX2>() as u32, ..Default::default() };
+    let _ = unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &raw mut m as _, m.cb) };
+    (m.PrivateUsage as f64 / 1048576.0, m.PrivateWorkingSetSize as f64 / 1048576.0)
+}
+
+pub fn line(app: &mut Shell, l: &str) -> Result<()> {
+    let (word, rest) = l.split_once(' ').unwrap_or((l, ""));
+    match word {
+        "open" => {
+            let t = crate::art::motion::now();
+            app.open()?;
+            println!("opened {:.1}", (crate::art::motion::now() - t) * 1000.0);
+        }
+        "close" => app.close()?,
+        "manage" => {
+            let t = crate::art::motion::now();
+            app.manage(None)?;
+            println!("managed {:.1}", (crate::art::motion::now() - t) * 1000.0);
+        }
+        "mem" => {
+            let (private, set) = memory();
+            println!("mem {private:.2} {set:.2}");
+        }
+        "tree" => {
+            if let Some(h) = app.top() {
+                let k = h.stage.scale;
+                let mut p = POINT::default();
+                let _ = unsafe { ClientToScreen(h.hwnd, &mut p) };
+                let mut all = vec![];
+                h.tree.seen(&mut |n| if n.act.is_some() || n.role != Role::None || matches!(n.kind, Kind::Field(_) | Kind::Scroll) { all.push(n); });
+                for n in all {
+                    let Some((at, clip)) = h.place(n.id) else { continue };
+                    let value = if let Kind::Field(f) = &n.kind { f.value.clone() } else { String::new() };
+                    let whole = clip.y <= at.y && clip.y + clip.h >= at.y + at.h - 0.5;
+                    println!("node {:?}\t{}\t{value}\t{:.0}\t{:.0}\t{:.0}\t{:.0}\t{}\t{}", n.role, n.spoken(), p.x as f32 + at.x * k, p.y as f32 + at.y * k, at.w * k, at.h * k, n.enabled, whole);
+                }
+            }
+            println!("end");
+        }
+        "hit" => {
+            let (x, y) = rest.split_once(' ').unwrap_or(("0", "0"));
+            let (x, y): (i32, i32) = (x.parse().unwrap_or(0), y.parse().unwrap_or(0));
+            if let Some(h) = app.top().map(|h| h.hwnd) {
+                let mut r = RECT::default();
+                let _ = unsafe { GetWindowRect(h, &mut r) };
+                println!("hit {} {r:?}", unsafe { SendMessageW(h, WM_NCHITTEST, None, Some(LPARAM((y << 16 | x & 0xFFFF) as isize))).0 });
+            }
+        }
+        "look" => println!("look {:?}", app.app.look),
+        "quit" => unsafe { PostQuitMessage(0) },
+        _ => println!("unknown {l}"),
+    }
+    Ok(())
+}
