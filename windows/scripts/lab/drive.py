@@ -1,10 +1,28 @@
 """在虚拟机里打开演练版的 Mio，用真的鼠标键盘去点，读回画面上有什么。"""
-import os, queue, sys, threading, time
+import datetime, json, os, queue, sys, threading, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent)); import vm
 
 SCREEN = (1920, 1200)
 EXE = Path(os.environ.get('CARGO_TARGET_DIR', Path.home() / 'Library/Developer/Mio/target')) / 'aarch64-pc-windows-gnullvm/release/Mio.exe'
+
+DATA = 'C:\\mio\\data'
+
+def sample(settings=None, extra=()):
+    """样稿里的那几条订阅，配 2026-12-24 用"""
+    cards = {'visa': ('visa', 'credit', '1234', ''), 'mc': ('mastercard', 'debit', '5678', '家里')}; ids = {k: f'00000000-0000-0000-0001-00000000000{i}' for i, k in enumerate(cards)}
+    rows = [('Claude Pro', '20', 'USD', 'month', '2026-12-25', 'visa', 'AI', [1, 3]), ('YouTube Premium', '79.99', 'TRY', 'month', '2026-12-26', 'mc', '娱乐', [1, 3]), ('ChatGPT Plus', '20', 'USD', 'month', '2026-12-30', 'visa', 'AI', [1]),
+            ('1Password', '35.88', 'USD', 'year', '2027-01-09', 'visa', '工具', [7, 3]), ('iCloud+', '9.99', 'USD', 'month', '2027-01-14', None, '工具', [1]), ('DMIT', '36.90', 'USD', 'quarter', '2027-01-18', 'mc', '服务器', [7, 3]), ('GitHub Copilot', '10', 'USD', 'month', '2027-01-21', 'visa', 'AI', [1]), *extra]
+    cycles = {'month': (1, 'month'), 'quarter': (3, 'month'), 'half': (6, 'month'), 'year': (1, 'year'), 'week': (1, 'week')}; subs = []
+    for i, (name, amount, currency, cycle, day, card, group, leads) in enumerate(rows):
+        n, u = cycles[cycle]; s = dict(id=f'00000000-0000-0000-0000-0000000000{i:02}', name=name, amount=amount, currency=currency, cycle=dict(count=n, unit=u), anchor=day, leads=leads, group=group, trial=False)
+        subs.append(s | ({'card': ids[card]} if card else {}))
+    subs.append(dict(id='00000000-0000-0000-0000-000000000099', name='Adobe', amount='54.99', currency='USD', cycle=dict(count=1, unit='month'), anchor='2026-12-10', leads=[1], group='工具', trial=False, ended='2026-11-30'))
+    return dict(version=2, subscriptions=subs, cards=[dict(id=ids[k], brand=b, kind=t, last4=n, group=g) for k, (b, t, n, g) in cards.items()], settings=settings or {})
+
+def moment(text):
+    """北京时间的某一刻，从 1970 年数起的秒数"""
+    return int(datetime.datetime.fromisoformat(text + '+08:00').timestamp())
 
 class Spot:
     def __init__(self, line):
@@ -14,10 +32,13 @@ class Spot:
     def __repr__(self): return f"{self.role} {self.name!r}{' = ' + repr(self.value) if self.value else ''} @{self.x:.0f},{self.y:.0f} {self.w:.0f}×{self.h:.0f}{'' if self.on else ' 灰的'}{'' if self.whole else ' 露不全'}"
 
 class Mio:
-    def __init__(self, *args, put=True, exe=EXE, at='C:\\mio\\Mio.exe'):
-        self.q = vm.running() or sys.exit('虚拟机没开')
+    home = DATA
+    def __init__(self, *args, put=True, exe=EXE, at='C:\\mio\\Mio.exe', data=None, now='2026-12-24T11:45'):
+        """data 是开始时有的数据；None 接着用上次的，{} 是什么都没有"""
+        self.q = vm.running() or sys.exit('虚拟机没开'); home = f'{DATA}-{time.time_ns()}' if data is not None else Mio.home; Mio.home = home
         if put: vm.Lab.put(str(exe), at)
-        self.p = vm.Lab.Program(at, *args); self.out = queue.Queue(); self.log = []
+        if data: vm.Lab.put(json.dumps(data, ensure_ascii=False).encode(), home + '\\mio.json')
+        self.p = vm.Lab.Program(f'MIO_HOME={home}', *([f'MIO_NOW={moment(now)}'] if now else []), '--', at, *args); self.out = queue.Queue(); self.log = []
         threading.Thread(target=self._read, daemon=True).start()
     def _read(self):
         rest = ''
