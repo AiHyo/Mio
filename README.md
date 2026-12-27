@@ -85,3 +85,7 @@ scripts/icon.sh           # 重新生成应用图标
 - `Resources/Languages`：各语言的文字，以简体中文为准。
 
 没有用任何第三方代码。服务图标和 Visa、美国运通、JCB、Discover 标志的形状来自 [Simple Icons](https://simpleicons.org)（CC0），万事达和银联的是自己画的。商标归各自的公司所有。
+
+## 许可证
+
+代码用 [MIT 许可证](LICENSE)，可以自由使用、修改和分发，保留版权声明就行。上面提到的商标不在其中。
