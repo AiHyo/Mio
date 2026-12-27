@@ -112,7 +112,7 @@ def main():
         # 正式版也编一遍：大小以它为准，也免得只有演练版能编过
         for p in [subprocess.Popen([ROOT / 'scripts/build.sh', kind], stdout=subprocess.DEVNULL) for kind in ('check', 'release')]:
             if p.wait(): sys.exit('没有编译成功')
-    got = {'安装大小': sum(f.stat().st_size for f in (ROOT / 'build/Mio.app').rglob('*') if f.is_file()) / 1e6}
+    got = {'安装大小': sum(f.stat().st_size for f in (ROOT / 'build/Mio.app').rglob('*') if f.is_file() and not f.is_symlink()) / 1e6}
 
     # 刚编译完第一次运行，系统要先检查签名，不算数
     warm = rehearse.Mio(wait=0); warm.do('state'); warm.quit(); subprocess.run([app / 'Contents/MacOS/MioPic'], stdin=subprocess.DEVNULL)
