@@ -1,0 +1,32 @@
+//! 图标表和各语言的文字和 Mac 版共用一份，编译时变成只读的表：运行时不用读文件、不用解析，也不占内存。
+use std::fmt::Write;
+use std::{env, fs, path::Path};
+
+use serde_json::Value;
+
+fn main() {
+    let out = env::var("OUT_DIR").unwrap();
+    let shared = Path::new(&env::var("CARGO_MANIFEST_DIR").unwrap()).join("../../Resources");
+    let read = |name: &str| -> Value {
+        let file = shared.join(name);
+        println!("cargo::rerun-if-changed={}", file.display());
+        serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap()
+    };
+
+    let mut code = String::from("&[\n");
+    for b in read("brands.json").as_array().unwrap() {
+        let list = |k: &str| format!("&{:?}", b[k].as_array().map(|a| a.iter().map(|x| x.as_str().unwrap()).collect::<Vec<_>>()).unwrap_or_default());
+        let color = u32::from_str_radix(&b["color"].as_str().unwrap()[1..], 16).unwrap();
+        writeln!(code, "Brand {{ key: {:?}, title: {:?}, color: {color:#x}, names: {}, path: {:?}, manage: {:?}, mail: {} }},", b["key"].as_str().unwrap(), b["title"].as_str().unwrap(), list("names"), b["path"].as_str(), b["manage"].as_str(), list("mail")).unwrap();
+    }
+    fs::write(Path::new(&out).join("brands.rs"), code + "]").unwrap();
+
+    for lang in ["zh-Hant", "en-US", "en-GB", "ja"] {
+        let table = read(&format!("Languages/{lang}.json"));
+        let mut rows: Vec<_> = table.as_object().unwrap().iter().map(|(k, v)| (k.clone(), v.as_str().unwrap().to_owned())).collect();
+        rows.sort();
+        let mut code = String::from("&[\n");
+        for (k, v) in rows { writeln!(code, "({k:?}, {v:?}),").unwrap(); }
+        fs::write(Path::new(&out).join(format!("{lang}.rs")), code + "]").unwrap();
+    }
+}

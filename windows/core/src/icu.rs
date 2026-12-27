@@ -1,0 +1,181 @@
+//! 文字规则用系统自带的 ICU：Windows 的 icu.dll 和 macOS 的 libicucore 是同一套，正则的写法和 Mac 版逐字一样。
+//! Windows 上第一次用到才载入，平时不占内存。
+use std::ffi::c_void;
+use std::sync::{LazyLock, Mutex};
+
+type Code = i32;
+type Unit = u16;
+
+macro_rules! icu {
+    ($($name:ident($($arg:ident: $ty:ty),*) $(-> $ret:ty)?;)*) => {
+        #[cfg(not(windows))]
+        mod link {
+            use super::*;
+            #[link(name = "icucore")]
+            unsafe extern "C" { $(pub fn $name($($arg: $ty),*) $(-> $ret)?;)* }
+        }
+        #[cfg(not(windows))]
+        use link::*;
+
+        #[cfg(windows)]
+        #[allow(non_snake_case)]
+        struct Table { $($name: unsafe extern "C" fn($($ty),*) $(-> $ret)?),* }
+        #[cfg(windows)]
+        static TABLE: LazyLock<Table> = LazyLock::new(|| unsafe {
+            unsafe extern "system" {
+                fn LoadLibraryExW(name: *const u16, file: *mut c_void, flags: u32) -> *mut c_void;
+                fn GetProcAddress(module: *mut c_void, name: *const u8) -> *const c_void;
+            }
+            let name: Vec<u16> = "icu.dll\0".encode_utf16().collect();
+            let module = LoadLibraryExW(name.as_ptr(), std::ptr::null_mut(), 0x800);
+            Table { $($name: {
+                let f = GetProcAddress(module, concat!(stringify!($name), "\0").as_ptr());
+                assert!(!f.is_null(), "这个 Windows 没有 {}", stringify!($name));
+                std::mem::transmute::<*const c_void, unsafe extern "C" fn($($ty),*) $(-> $ret)?>(f)
+            }),* }
+        });
+        $(#[cfg(windows)] #[allow(non_snake_case)] unsafe fn $name($($arg: $ty),*) $(-> $ret)? { unsafe { (TABLE.$name)($($arg),*) } })*
+    };
+}
+
+icu! {
+    uregex_open(pattern: *const Unit, length: i32, flags: u32, error: *mut c_void, code: *mut Code) -> *mut c_void;
+    uregex_setText(re: *mut c_void, text: *const Unit, length: i32, code: *mut Code);
+    uregex_findNext(re: *mut c_void, code: *mut Code) -> i8;
+    uregex_groupCount(re: *mut c_void, code: *mut Code) -> i32;
+    uregex_start(re: *mut c_void, group: i32, code: *mut Code) -> i32;
+    uregex_end(re: *mut c_void, group: i32, code: *mut Code) -> i32;
+    uregex_close(re: *mut c_void);
+    u_charDigitValue(c: i32) -> i32;
+    unorm2_getNFKCInstance(code: *mut Code) -> *const c_void;
+    unorm2_getNFDInstance(code: *mut Code) -> *const c_void;
+    unorm2_getNFCInstance(code: *mut Code) -> *const c_void;
+    unorm2_normalize(form: *const c_void, src: *const Unit, length: i32, dest: *mut Unit, capacity: i32, code: *mut Code) -> i32;
+    utrans_openU(id: *const Unit, length: i32, direction: i32, rules: *const Unit, count: i32, error: *mut c_void, code: *mut Code) -> *mut c_void;
+    utrans_transUChars(t: *const c_void, text: *mut Unit, length: *mut i32, capacity: i32, start: i32, limit: *mut i32, code: *mut Code);
+}
+
+fn wide(s: &str) -> Vec<Unit> { s.encode_utf16().collect() }
+
+/// 别的文字里的数字，例如全角、阿拉伯文的，是几
+pub fn digit(c: char) -> Option<u8> {
+    if c.is_ascii() { return c.to_digit(10).map(|d| d as u8); }
+    u8::try_from(unsafe { u_charDigitValue(c as i32) }).ok()
+}
+
+#[derive(Clone, Copy)]
+pub enum Form {
+    Nfkc,
+    Nfd,
+    Nfc,
+}
+
+pub fn normalize(s: &str, form: Form) -> String {
+    if s.is_ascii() { return s.into(); }
+    let src = wide(s);
+    let mut out = vec![0; src.len() * 4 + 16];
+    let mut code = 0;
+    let n = unsafe {
+        let f = match form {
+            Form::Nfkc => unorm2_getNFKCInstance(&mut code),
+            Form::Nfd => unorm2_getNFDInstance(&mut code),
+            Form::Nfc => unorm2_getNFCInstance(&mut code),
+        };
+        unorm2_normalize(f, src.as_ptr(), src.len() as i32, out.as_mut_ptr(), out.len() as i32, &mut code)
+    };
+    if code > 0 { s.into() } else { String::from_utf16_lossy(&out[..n as usize]) }
+}
+
+struct Handle(*mut c_void);
+unsafe impl Send for Handle {}
+
+/// 繁体换成简体
+pub fn simplified(s: &str) -> String {
+    static HANT: LazyLock<Mutex<Handle>> = LazyLock::new(|| {
+        let (id, mut code) = (wide("Hant-Hans"), 0);
+        Mutex::new(Handle(unsafe { utrans_openU(id.as_ptr(), id.len() as i32, 0, std::ptr::null(), 0, std::ptr::null_mut(), &mut code) }))
+    });
+    let t = HANT.lock().unwrap();
+    if t.0.is_null() { return s.into(); }
+    let mut text = wide(s);
+    let (mut length, mut code) = (text.len() as i32, 0);
+    let mut limit = length;
+    text.resize(text.len() * 2 + 16, 0);
+    unsafe { utrans_transUChars(t.0, text.as_mut_ptr(), &mut length, text.len() as i32, 0, &mut limit, &mut code) };
+    if code > 0 { s.into() } else { String::from_utf16_lossy(&text[..length as usize]) }
+}
+
+/// 一条写法
+pub struct Pattern(Mutex<Handle>);
+
+/// 找到的一处。start 和 end 是字节位置，groups[0] 是整段
+#[derive(Clone, Debug)]
+pub struct Match {
+    pub start: usize,
+    pub end: usize,
+    pub groups: Vec<String>,
+}
+
+impl Pattern {
+    pub fn new(source: &str) -> Self { Self::with(source, 0) }
+    /// 不分大小写
+    pub fn loose(source: &str) -> Self { Self::with(source, 2) }
+
+    fn with(source: &str, flags: u32) -> Self {
+        let (src, mut code) = (wide(source), 0);
+        let re = unsafe { uregex_open(src.as_ptr(), src.len() as i32, flags, std::ptr::null_mut(), &mut code) };
+        assert!(code <= 0, "写法不对（{code}）：{source}");
+        Self(Mutex::new(Handle(re)))
+    }
+
+    fn find(&self, s: &str, limit: usize) -> Vec<Match> {
+        let text = wide(s);
+        // 每个 UTF-16 单元对应的字节位置
+        let mut place = Vec::with_capacity(text.len() + 1);
+        for (i, c) in s.char_indices() { place.extend(std::iter::repeat_n(i, c.len_utf16())); }
+        place.push(s.len());
+        let re = self.0.lock().unwrap();
+        let (mut code, mut out) = (0, vec![]);
+        unsafe {
+            uregex_setText(re.0, text.as_ptr(), text.len() as i32, &mut code);
+            let count = uregex_groupCount(re.0, &mut code);
+            while out.len() < limit && uregex_findNext(re.0, &mut code) != 0 && code <= 0 {
+                let span = |g| (uregex_start(re.0, g, &mut 0), uregex_end(re.0, g, &mut 0));
+                let part = |g| {
+                    let (a, b) = span(g);
+                    if a < 0 { String::new() } else { s[place[a as usize]..place[b as usize]].to_owned() }
+                };
+                let (a, b) = span(0);
+                out.push(Match { start: place[a as usize], end: place[b as usize], groups: (0..=count).map(part).collect() });
+            }
+            // 不留着指向 text 的指针
+            uregex_setText(re.0, [0].as_ptr(), 0, &mut 0);
+        }
+        out
+    }
+
+    pub fn all(&self, s: &str) -> Vec<Match> { self.find(s, usize::MAX) }
+    pub fn first(&self, s: &str) -> Option<Match> { self.find(s, 1).pop() }
+    pub fn hits(&self, s: &str) -> bool { !self.find(s, 1).is_empty() }
+}
+
+impl Drop for Pattern {
+    fn drop(&mut self) { unsafe { uregex_close(self.0.lock().unwrap().0) } }
+}
+
+/// 全角变半角、繁体变简体、去掉重音、全部小写。页面上的字和规则里的字都这样整理过再比
+pub fn plain(s: &str) -> String {
+    let mut t = normalize(s, Form::Nfkc);
+    if t.chars().any(|c| c as u32 > 0x2E7F) { t = simplified(&t); }
+    let lower: String = t.chars().flat_map(char::to_lowercase).collect();
+    let bare: String = normalize(&lower, Form::Nfd).chars().filter(|c| !('\u{300}'..='\u{36F}').contains(c)).collect();
+    let mut t = normalize(&bare, Form::Nfc);
+    for (a, b) in [("ı", "i"), ("ß", "ss"), ("ø", "o"), ("’", "'"), ("−", "-"), ("–", "-"), ("—", "-"), ("\u{A0}", " "), ("\u{202F}", " ")] { t = t.replace(a, b); }
+    words(&t)
+}
+
+/// 去掉头尾的空白，网页上带来的零宽空格也算
+pub fn trim(s: &str) -> &str { s.trim_matches(|c: char| c.is_whitespace() || c == '\u{200B}') }
+
+/// 连着的空白并成一个空格，头尾的去掉
+pub fn words(s: &str) -> String { s.split_whitespace().collect::<Vec<_>>().join(" ") }
