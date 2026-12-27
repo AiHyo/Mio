@@ -1,6 +1,7 @@
 //! Mio 的规则，和 Mac 版的 MioCore 一一对应。只算，不碰系统。
 pub mod brands;
 pub mod card;
+pub mod currencies;
 pub mod database;
 pub mod day;
 pub mod icu;
