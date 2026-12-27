@@ -130,6 +130,7 @@ struct SubsList: View {
                 Button { nav.add() } label: { HStack(spacing: 5) { GlyphView(glyph: .plus, size: 13, weight: 2); Text(T("添加订阅")) } }.buttonStyle(Pill(kind: .primary, wide: true)).padding(12).panelCard()
             } else {
                 ForEach(due) { DueCard(sub: $0, space: space).id($0.id).transition(.asymmetric(insertion: .offset(y: -10).combined(with: .scale(scale: 0.97)).combined(with: .opacity), removal: .scale(scale: 0.95).combined(with: .opacity))) }
+                if UpdateCard.needed(model) { UpdateCard().transition(.offset(y: -10).combined(with: .opacity)) }
                 if SetupCard.needed(model) { SetupCard().transition(.offset(y: -10).combined(with: .opacity)) }
                 if !near.isEmpty { Listing(title: T("接下来"), items: near, space: space) }
                 if !far.isEmpty { Listing(title: T("30 天以后"), items: far, space: space) }
@@ -168,6 +169,44 @@ struct SubsList: View {
         private static let slide = Animation.spring(response: 0.26, dampingFraction: 0.9)
         /// 键盘选中的优先，动了鼠标就听鼠标的
         private var lit: UUID? { model.cursor ?? hover }
+    }
+}
+
+/// 有新版了。点了叉，这一版就不再提，设置里还能更新
+private struct UpdateCard: View {
+    @Environment(Model.self) private var model
+    @Environment(Nav.self) private var nav
+
+    static func needed(_ m: Model) -> Bool { m.updater.found != nil && m.updater.found != m.updater.hushed }
+
+    var body: some View {
+        HStack(spacing: 11) {
+            GlyphView(glyph: .load, size: 18).foregroundStyle(Ink.second).frame(width: 34, height: 34).background(Ink.fill, in: .rect(cornerRadius: 10, style: .continuous))
+            VStack(alignment: .leading, spacing: 1) { Text(T("Mio 有新版 %@", model.updater.found ?? "")).body13(.semibold); Text(T("装好后自己重新打开")).note12().fixedSize(horizontal: false, vertical: true) }
+            Spacer(minLength: 0)
+            UpdateButton(kind: .card)
+            if model.updater.state == .idle { Button { Motion.run { model.updater.hush() } } label: { GlyphView(glyph: .close, size: 12) }.buttonStyle(RoundButton(size: 22)).accessibilityLabel(T("这一版不再提示")) }
+        }
+        .padding(.init(top: 11, leading: 14, bottom: 11, trailing: 10)).frame(maxWidth: .infinity, alignment: .leading).panelCard()
+    }
+}
+
+/// 没新版时是“检查更新”，有新版时是“更新”，装的时候写着百分之几
+struct UpdateButton: View {
+    @Environment(Model.self) private var model
+    @Environment(Nav.self) private var nav
+    var kind = Pill.Kind.plain
+
+    var body: some View {
+        let u = model.updater
+        Button { Task { if let word = await u.found == nil ? u.check() : u.install() { nav.say(word) } } } label: {
+            switch u.state {
+            case .idle: Text(u.found == nil ? T("检查更新") : T("更新"))
+            case .checking: Text(T("正在检查…"))
+            case .working(let part): Text(T("正在更新 %d%%", Int(part * 100))).monospacedDigit()
+            }
+        }
+        .buttonStyle(Pill(kind: kind)).disabled(u.state != .idle)
     }
 }
 

@@ -147,7 +147,7 @@ enum Access: String { case allowed, denied, unasked }
     /// 去打开系统通知、登录时打开。返回给用户看的问题，没问题就是空
     @ObservationIgnored var openNotes: () -> Void = {}
     @ObservationIgnored var openLogin: () -> String? = { nil }
-    let scanner = Scanner()
+    let scanner = Scanner(), updater: Updater
     /// 打开系统的选窗口界面，看选中的那个窗口
     @ObservationIgnored var pickWindow: (Nav) -> Void = { _ in }
 
@@ -155,7 +155,7 @@ enum Access: String { case allowed, denied, unasked }
         self.store = store; db = saved; fresh = from == .fresh
         today = Day(Now.date, in: .current)
         brands = Brands(contentsOf: Bundle.main.url(forResource: "brands", withExtension: "z") ?? URL(filePath: "/dev/null"))
-        mail = MailBox(folder: store.folder)
+        mail = MailBox(folder: store.folder); updater = Updater(folder: store.folder)
         Words.use(db.settings.language)
         for nav in [panel, window] { nav.onLeave = { [weak self, weak nav] in if let self, let nav, scanner.target === nav { scanner.cancel() } } }
         // 下次打开面板时告诉用户，数据是从备份里找回来的

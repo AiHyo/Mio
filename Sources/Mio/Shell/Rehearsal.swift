@@ -21,6 +21,8 @@ enum Rehearsal {
                 Task { @MainActor in stage.play(line); done.signal() }
                 done.wait(); print("好 \(line)"); fflush(stdout)
             }
+            // 更新完由系统打开的那份没人递指令，留着给人看
+            if ProcessInfo.processInfo.environment["MIO_STAY"] != nil { return }
             // 和点菜单退出一样，由事件循环来调；放在 Task 里调的话，退出前要等的事都等不到
             RunLoop.main.perform { MainActor.assumeIsolated { NSApp.terminate(nil) } }; CFRunLoopWakeUp(CFRunLoopGetMain())
         }
@@ -57,6 +59,7 @@ enum Rehearsal {
             case "edit": if let id = pick() { model.panel.push(.edit(id)) }
             case "card": if arg.isEmpty { model.panel.addCard() } else if let c = model.cards.first(where: { Say.spoken($0).contains(arg) }) { model.panel.push(.card(c.id)) }
             case "calm": Rehearsal.calm = arg == "on"
+            case "update": Task { if arg == "check" || model.updater.found == nil { _ = await model.updater.check() }; if arg != "check" { _ = await model.updater.install() } }
             case "coat": model.set { $0.coat = Coat(rawValue: arg) ?? .patch }
             case "theme": model.set { $0.theme = MioTheme(rawValue: arg) ?? .auto }
             case "mail": Demo.mail(model, arg)
@@ -299,6 +302,14 @@ enum Shelf {
     static var reader: URL? {
         #if DEBUG || REHEARSAL
         ProcessInfo.processInfo.environment["MIO_READER"].map { URL(filePath: $0) }
+        #else
+        nil
+        #endif
+    }
+    /// 演练时照剧本回答的更新小进程
+    static var updater: URL? {
+        #if DEBUG || REHEARSAL
+        ProcessInfo.processInfo.environment["MIO_UPDATER"].map { URL(filePath: $0) }
         #else
         nil
         #endif

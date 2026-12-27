@@ -415,7 +415,15 @@ private struct GeneralPane: View {
             }
             Title(T("数据"))
             Rows { Line(T("备份订阅"), note: T("不包含邮箱密码")) { Button(T("导出")) { service.export(nav) }.buttonStyle(Pill()); Button(T("导入")) { service.restore(nav) }.buttonStyle(Pill()) } }
-            Text(T("Mio %@，现在占用内存 %d MB", service.version, Int(memory.rounded()))).note12().monospacedDigit().padding(.horizontal, 14).padding(.top, 4)
+            Title(T("更新"))
+            Rows {
+                Line(T("自动检查更新"), note: T("每天最多一次，只连 GitHub")) { Switch(T("自动检查更新"), s.autoUpdate) { v in model.set { $0.autoUpdate = v } } }
+                Line(model.updater.found.map { T("有新版 %@", $0) } ?? T("现在是 %@", service.version)) {
+                    if model.updater.found != nil { Button(T("看看改了什么")) { Web.open(Updater.page) }.buttonStyle(Pill()) }
+                    UpdateButton()
+                }
+            }
+            Text(T("现在占用内存 %d MB", Int(memory.rounded()))).note12().monospacedDigit().padding(.horizontal, 14).padding(.top, 4)
         }
         .onAppear { memory = Memory.footprint }
     }

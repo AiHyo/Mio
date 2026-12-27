@@ -28,13 +28,14 @@ def told(due, on): return {'told': {'due': due, 'on': on}}
 class Mio:
     """启动一份 Mio，now 是假装的当前时间"""
 
-    def __init__(self, subs=(), now=None, settings=None, home=None, zone='Asia/Shanghai', gmail=None, wait=0.5, mode='quiet', notes=False, locked=False, reader=None, site=None):
+    def __init__(self, subs=(), now=None, settings=None, home=None, zone='Asia/Shanghai', gmail=None, wait=0.5, mode='quiet', notes=False, locked=False, reader=None, site=None, update=None):
         self.home = home or tempfile.mkdtemp(prefix='mio-')
         if home is None:
             Path(self.home, 'mio.json').write_text(json.dumps({'subscriptions': list(subs), 'settings': {'theme': 'light', **(settings or {})}}))
         if reader is not None: Path(self.home, 'reader.json').write_text(json.dumps(reader))
+        if update is not None: Path(self.home, 'update.json').write_text(json.dumps(update))
         # 从终端直接开的，系统不会带上 Info.plist 里写的环境，这里补上，和平时双击打开的一样
-        env = {**os.environ, **plistlib.loads((Path(APP).parent.parent / 'Info.plist').read_bytes()).get('LSEnvironment', {}), **({'MIO_READER': str(ROOT / 'scripts/reader.py')} if reader is not None else {}), 'MIO_HOME': self.home, 'MIO_PICS': str(site.port if site else 9), 'MIO_REHEARSE': mode, 'TZ': zone, **({'MIO_NOW': now} if now else {}), **({'MIO_MAIL': str(gmail.port), 'MIO_PASS': gmail.password} if gmail else {}), **({'MIO_LOCKED': str(locked)} if locked else {}), **({'MIO_NOTES': '1' if notes == 'slow' else '0.02'} if notes else {})}
+        env = {**os.environ, **plistlib.loads((Path(APP).parent.parent / 'Info.plist').read_bytes()).get('LSEnvironment', {}), **({'MIO_READER': str(ROOT / 'scripts/reader.py')} if reader is not None else {}), **({'MIO_UPDATER': str(ROOT / 'scripts/updater.py')} if update is not None else {}), 'MIO_HOME': self.home, 'MIO_PICS': str(site.port if site else 9), 'MIO_REHEARSE': mode, 'TZ': zone, **({'MIO_NOW': now} if now else {}), **({'MIO_MAIL': str(gmail.port), 'MIO_PASS': gmail.password} if gmail else {}), **({'MIO_LOCKED': str(locked)} if locked else {}), **({'MIO_NOTES': '1' if notes == 'slow' else '0.02'} if notes else {})}
         self.p = subprocess.Popen([APP], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
         time.sleep(wait)
         # 电脑忙的时候，半秒不够它把后备交给系统。想在它没准备好时动手的，自己写 wait
@@ -248,6 +249,7 @@ def 正收起面板时到点_照样弹():
 # ---- 系统通知，用的是假的通知中心 ----
 
 SYS = {'noteStyle': 'system'}
+SEEN = {'setupSeen': True}
 def claude(**more): return [sub('Claude', '2026-12-30', **{**told('2026-12-30', '2026-12-27'), **more})]
 
 @scene
@@ -657,6 +659,33 @@ def 没开系统通知就引导一次_开了马上消失():
     m.press('去打开 允许系统通知'); assert '去系统设置' in m.do('state')
     m.do('close', 0.6, 'access allowed', 'open', 0.9); same(m.state()['许可'], 'allowed'); assert '让提醒更可靠' not in m.text()
     m.do('login off', 0.4); assert '登录时打开 Mio' in m.text(); m.press('去打开 登录时打开 Mio'); assert '让提醒更可靠' not in m.text(); m.do('login off', 0.4); m.press('不再提示'); same(m.saved()['settings']['setupSeen'], True); m.quit()
+
+def asked(m): p = Path(m.home, 'update.log'); return [x for x in p.read_text().split() if x != '说完'] if p.exists() else []
+
+@scene
+def 有新版时首页说一声_一天只查一次_点叉就不提():
+    m = Mio([sub('Claude', '2027-01-20')], now='2026-12-29T14:00:00', settings=SEEN, update={'check': ['found 9.9']}); time.sleep(0.4); same(asked(m), [], '刚启动不查')
+    m.do('open', 1); assert 'Mio 有新版 9.9' in m.text(); m.do('close', 0.5, 'open', 0.6, 'wake', 0.5); same(asked(m), ['check'], '同一天')
+    m.press('这一版不再提示'); assert '有新版' not in m.text(); m.do('close', 0.5, 'jump 90000', 'wake', 0.6); same(asked(m), ['check'] * 2, '第二天'); m.do('open', 0.7); assert '有新版' not in m.text(), '点过叉的'
+    m.do('close', 0.5, 'window general', 1.2); assert '有新版 9.9' in m.text(); m.press('看看改了什么'); same(m.state()['去了'], 'https://github.com/AiHyo/Mio/releases/latest')
+    m.press('自动检查更新'); same(m.saved()['settings']['autoUpdate'], False); m.do('jump 90000', 'wake', 0.6); same(asked(m), ['check'] * 2, '关掉以后'); m.press('自动检查更新'); m.do('jump -200000', 'wake', 0.6); same(asked(m), ['check'] * 3, '时钟往回拨过'); m.quit()
+
+@scene
+def 更新时看得到进度_没成也说清楚_换好后说一声():
+    m = Mio([sub('Claude', '2027-01-20')], now='2026-12-29T14:00:00', settings=SEEN, update={'check': ['found 9.9'], 'install': ['progress 0.42', 1.5, 'fail 4005']})
+    m.do('open', 1); m.press('更新'); assert '正在更新 42%' in m.text(); same(Path(m.home, 'updating.txt').read_text(), '9.9'); time.sleep(1.4); assert '没有更新成' in m.text(), m.text(); assert '有新版 9.9' in m.text(); assert not Path(m.home, 'updating.txt').exists(); home = m.quit()
+    now = plistlib.loads((Path(APP).parent.parent / 'Info.plist').read_bytes())['CFBundleShortVersionString']; Path(home, 'updating.txt').write_text(now); m = Mio(home=home, now='2026-12-29T14:05:00'); time.sleep(1.3); assert f'已更新到 {now}' in m.text(), m.text(); assert not Path(home, 'updating.txt').exists(); m.quit()
+
+@scene
+def 更新下载到一半退出就不更新了_在换的不打断():
+    def one(said, want):
+        m = Mio([sub('Claude', '2027-01-20')], now='2026-12-29T14:00:00', settings=SEEN, update={'check': ['found 9.9'], 'install': [said, 1.5]}); m.do('update go', 1); home = m.quit(); time.sleep(1.6); same(Path(home, 'update.log').read_text().split().count('说完'), want, said)
+    one('progress 0.2', 1); one('installing', 2)
+
+@scene
+def 自己点检查更新_最新和连不上说得不一样():
+    def one(word, want): m = Mio([sub('Claude', '2027-01-20')], now='2026-12-29T14:00:00', settings={**SEEN, 'autoUpdate': False}, update={'check': [word]}); m.do('window general', 1.2); m.press('检查更新'); assert want in m.text(), m.text(); m.quit()
+    one('none', '已经是最新版'); one('fail 2001', '连不上 GitHub'); one('fail 1005', '拖进“应用程序”')
 
 @scene
 def 在系统设置里一打开_设置页马上变():

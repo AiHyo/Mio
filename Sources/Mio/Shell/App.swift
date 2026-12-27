@@ -71,6 +71,8 @@ final class App: NSObject, NSApplicationDelegate {
         apply(); ready = true; updateIcon()
         // 先弄清系统替我们弹过哪些，再看有没有该提醒的，免得同一条说两遍
         Task { await alarm.start(); service.look() }
+        // 刚更新完，人还等着看，打开面板说一声
+        if let word = model.updater.landed(service.version) { DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in self?.panel.open { self?.model.panel.say(word) } } }
         // 第一次打开时直接亮出面板，让人知道它在哪；等图标先在菜单栏里站好
         if model.fresh, !Shelf.staged { DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in self?.panel.open() } }
         #if DEBUG || REHEARSAL
@@ -87,7 +89,7 @@ final class App: NSObject, NSApplicationDelegate {
         return .terminateLater
     }
 
-    func applicationWillTerminate(_ notification: Notification) { model?.scanner.cancel(); model?.save(); model?.mail.close(); Secrets.shared.finish() }
+    func applicationWillTerminate(_ notification: Notification) { model?.scanner.cancel(); model?.updater.leave(); model?.save(); model?.mail.close(); Secrets.shared.finish() }
 
     /// 已经有一份 Mio 开着（比如旧版本），让它先存好退出，免得两份抢同一个数据文件。同时打开的，后开的留下。
     /// 返回假表示旧的没退出，这一份就不开了
@@ -130,10 +132,12 @@ final class App: NSObject, NSApplicationDelegate {
 
     /// 换了一天、改了时钟、唤醒、解锁：重新算今天，再看有没有该提醒的
     private func wakeUp() {
-        alarm.check(); model.mail.check(force: true)
+        alarm.check(); model.mail.check(force: true); lookForUpdate()
         // 等三秒，让在手机上读过的先核对掉
         if !held.isEmpty, !Presence.locked { let list = held; held = []; DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.newMail(list) } }
     }
+
+    private func lookForUpdate() { if model.settings.autoUpdate { model.updater.look() } }
 
     /// 解锁动画走完再说话。系统偶尔慢一拍才承认已经解锁，所以多看几次。
     private func unlocked(_ tries: Int = 3) {
@@ -165,7 +169,7 @@ final class App: NSObject, NSApplicationDelegate {
 
     /// 打开面板，卡片就收起来。扣款要首页露出来了，才算看到
     private func seen() {
-        cards.close(all: true); service.look(); system.clear(.mail)
+        cards.close(all: true); service.look(); system.clear(.mail); lookForUpdate()
         if model.atHome { alarm.seen() }
     }
 

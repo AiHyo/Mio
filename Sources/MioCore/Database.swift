@@ -32,6 +32,8 @@ public struct Settings: Hashable, Sendable {
     public var scanKey = "6144-1"
     /// 首页那张“让提醒更可靠”已经关掉了
     public var setupSeen = false
+    /// 每天看一次有没有新版
+    public var autoUpdate = true
 
     public init() {}
 
@@ -43,7 +45,7 @@ public struct Settings: Hashable, Sendable {
 }
 
 extension Settings: Codable {
-    private enum Key: String, CodingKey { case leads, remindAt, quiet, noteStyle, coat, showCat, theme, showCount, mailDetails, primaryOnly, autoPictures, muted, mailAccount, language, hotkey, scanKey, setupSeen }
+    private enum Key: String, CodingKey { case leads, remindAt, quiet, noteStyle, coat, showCat, theme, showCount, mailDetails, primaryOnly, autoPictures, muted, mailAccount, language, hotkey, scanKey, setupSeen, autoUpdate }
 
     /// 每一项都可以缺，缺了用默认值
     public init(from decoder: Decoder) throws {
@@ -54,7 +56,7 @@ extension Settings: Codable {
         coat = read(.coat, coat); showCat = read(.showCat, showCat); theme = read(.theme, theme); showCount = read(.showCount, showCount)
         mailDetails = read(.mailDetails, mailDetails); primaryOnly = read(.primaryOnly, primaryOnly); autoPictures = read(.autoPictures, autoPictures); muted = read(.muted, muted)
         mailAccount = try? c.decodeIfPresent(String.self, forKey: .mailAccount); hotkey = try? c.decodeIfPresent(String.self, forKey: .hotkey)
-        scanKey = read(.scanKey, scanKey); setupSeen = read(.setupSeen, setupSeen); language = read(.language, language)
+        scanKey = read(.scanKey, scanKey); setupSeen = read(.setupSeen, setupSeen); autoUpdate = read(.autoUpdate, autoUpdate); language = read(.language, language)
     }
 }
 

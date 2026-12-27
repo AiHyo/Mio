@@ -29,6 +29,9 @@ let package = Package(
         .executableTarget(name: "MioRead", dependencies: ["MioCore"], swiftSettings: small + [.defaultIsolation(MainActor.self)], linkerSettings: [.unsafeFlags(["-Xlinker", "-dead_strip"], .when(configuration: .release))]),
         // 取信里图片的小进程，点开信才打开，看完就退出
         .executableTarget(name: "MioPic", dependencies: ["MioAsk"], swiftSettings: small, linkerSettings: [.unsafeFlags(["-Xlinker", "-dead_strip"], .when(configuration: .release))]),
+        // 检查和安装新版的小进程。Sparkle 只有它带着，常驻的 Mio 不加载
+        .executableTarget(name: "MioUpdate", dependencies: ["Sparkle"], swiftSettings: small + [.defaultIsolation(MainActor.self)], linkerSettings: [.unsafeFlags(["-Xlinker", "-dead_strip"], .when(configuration: .release)), .unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]),
+        .binaryTarget(name: "Sparkle", url: "https://github.com/sparkle-project/Sparkle/releases/download/2.11.1/Sparkle-for-Swift-Package-Manager.zip", checksum: "a2117a9371eae8058cee212525e16c0613b553ab068e66e70642e3b0a3ef9628"),
         // 替 Mio 读写钥匙串的小程序。编好签好就不再动，见 Sources/MioKey/main.swift
         .executableTarget(name: "MioKey", swiftSettings: small, linkerSettings: [.unsafeFlags(["-Xlinker", "-dead_strip"], .when(configuration: .release))]),
         .testTarget(name: "MioCoreTests", dependencies: ["MioCore", "MioMail", "MioAsk"], exclude: ["Bills"], swiftSettings: testing),

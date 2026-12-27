@@ -17,6 +17,12 @@
 	<!-- 让系统省着分内存：用完的马上还，占用少一半。苹果自己的后台程序都这样设 -->
 	<key>LSEnvironment</key><dict><key>MallocSpaceEfficient</key><string>1</string></dict>
 	<key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
+	<!-- 新版从哪里找、用哪把公钥核对。什么时候查由 Mio 决定，不让 Sparkle 自己定时 -->
+	<key>SUFeedURL</key><string>https://github.com/AiHyo/Mio/releases/latest/download/appcast.xml</string>
+	<key>SUPublicEDKey</key><string>9iSnC5v62GOI9ZdmRxBkUf2uJUSjnJI1Vda9cxbGyeo=</string>
+	<key>SUEnableAutomaticChecks</key><false/>
+	<key>SURequireSignedFeed</key><true/>
+	<key>SUVerifyUpdateBeforeExtraction</key><true/>
 	<key>NSPrincipalClass</key><string>NSApplication</string>
 	<key>NSSupportsAutomaticTermination</key><false/>
 	<key>NSSupportsSuddenTermination</key><false/>
