@@ -21,8 +21,8 @@
 
 需要 Apple 芯片的 Mac 和 macOS 26 或更新。
 
-1. 到 [Releases](https://github.com/AiHyo/Mio/releases) 下载最新的 `Mio-版本号.zip`，解压后把 `Mio.app` 拖进“应用程序”。
-2. 双击打开。Mio 没有经过苹果公证，macOS 第一次会拦下它。
+1. 到 [Releases](https://github.com/AiHyo/Mio/releases) 下载最新的 `Mio-版本号.dmg`，双击打开，把 Mio 拖到“应用程序”上。
+2. 到“应用程序”里打开 Mio。它没有经过苹果公证，macOS 第一次会拦下它。
 3. 到 系统设置 → 隐私与安全性，在最下面找到 Mio，点“仍要打开”。以后就能直接打开了。
 
 不放心现成的，可以照下面自己构建。
@@ -85,6 +85,7 @@ scripts/key.sh            # 更新之后还读不读得到密码、冒充的要�
 scripts/build.sh debug && scripts/rehearse.py   # 真的把应用开起来演一遍，自带假的 Gmail 和通知中心
 scripts/measure.py        # 量占用，约两分钟，超出上限就报错；加 --long 30 看连开半小时
 scripts/icon.sh           # 重新生成应用图标
+scripts/dmg.sh            # 把 build/Mio.app 打包成 dmg，需要 uv
 ```
 
 - `Sources/MioCore`：规则，没有界面。日期、周期、提醒、金额、账单页怎么看。
