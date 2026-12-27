@@ -37,6 +37,8 @@ class Mio:
         env = {**os.environ, **plistlib.loads((Path(APP).parent.parent / 'Info.plist').read_bytes()).get('LSEnvironment', {}), **({'MIO_READER': str(ROOT / 'scripts/reader.py')} if reader is not None else {}), 'MIO_HOME': self.home, 'MIO_PICS': str(site.port if site else 9), 'MIO_REHEARSE': mode, 'TZ': zone, **({'MIO_NOW': now} if now else {}), **({'MIO_MAIL': str(gmail.port), 'MIO_PASS': gmail.password} if gmail else {}), **({'MIO_LOCKED': str(locked)} if locked else {}), **({'MIO_NOTES': '1' if notes == 'slow' else '0.02'} if notes else {})}
         self.p = subprocess.Popen([APP], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
         time.sleep(wait)
+        # 电脑忙的时候，半秒不够它把后备交给系统。想在它没准备好时动手的，自己写 wait
+        if notes is True and wait == 0.5: self.until('准备好', lambda s: s['准备好'])
 
     def do(self, *lines):
         out = []
@@ -706,6 +708,25 @@ def 连摸三下小猫才笑_叼着信不张嘴():
         return m.state()['小猫']
     same(pat(2), '往右蹭'); same(pat(1), '笑开了'); m.until('笑完', lambda s: s['小猫'] == rest, 3); same(pat(1), '往右蹭', '过一会儿再摸，从头算起'); m.do('mail live', 'tab mail', 0.8); same(m.state()['小猫'], 'mail', '有信了，马上叼起来')
     same(pat(3), '往右蹭', '嘴里有信'); m.quit()
+
+@scene
+def 减弱动态效果_摸小猫只换表情_身子不动():
+    def one(job):
+        calm, subs, pose = job; m = Mio(subs, now=NOW); m.do(f'calm {"on" if calm else "off"}', 'open', 3.6); same(m.state()['姿势'], pose)
+        def pat(n, face, posture, what):
+            same(m.state()['猫在动'], 0, '静下来以后'); m.do(*['down 380 104', 0.05, 'up 380 104', 0.07] * n); s = m.state(); same((s['小猫'], s['姿势'], s['猫在动'] > 0), (face, posture, not calm), what)
+        pat(3, '眯着眼' if calm else '笑开了', pose if calm else 'joy', '摸三下'); m.until('回到原样', lambda x: x['小猫'] == pose, 3)
+        m.do('mail live', 'tab mail', 0.6 if calm else 3.4); pat(1, '眯着眼' if calm else '往右蹭', 'mail', '叼着信'); m.quit()
+    with ThreadPoolExecutor(4) as pool: list(pool.map(one, [(calm, subs, pose) for calm in (True, False) for subs, pose in ((claude(), 'sleep'), ([sub('Claude', '2026-12-25')], 'awake'))]))
+
+@scene
+def 面板里不显示猫_弹窗和管理窗口里也没有_卡片照样由猫送():
+    def one(on):
+        m = Mio(claude() + [sub('Netflix', '2027-01-12', card='招行 Visa 信用卡 1234')], now=NOW, settings={'showCat': on})
+        def seen(*steps): m.do(*steps, 0.7); return m.state()['几只猫']
+        got = [seen('open'), seen('mail live', 'tab mail'), seen('tab subs', 'edit Claude')]; m.press('退订'); got += [seen(), seen('close', 'note 1'), seen('fold', 'window subs')]
+        got += [seen('window look') - 4]; same(got, [1, 1, 1, 2, 1, 0, 0] if on else [0, 0, 0, 0, 1, 0, 0], '面板、邮件页、编辑页、弹窗、卡片、管理窗口、外观页'); m.quit()
+    with ThreadPoolExecutor(2) as pool: list(pool.map(one, (True, False)))
 
 @scene
 def 换花色_菜单栏图标的花纹跟着换():

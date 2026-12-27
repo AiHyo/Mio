@@ -127,15 +127,17 @@ final class CatNSView: NSView {
 
     /// 摸着的时候是醒着的样子，叼着的信不松口
     private var mood: Pose { switch touch { case nil: pose; case .laugh: .joy; case .lean: pose == .mail ? .mail : .awake } }
+    /// 身子和耳朵的姿势。减弱动态效果时不往哪边靠，摸着只换表情，睡着的不会突然坐起来
+    var posture: Pose { touch == .lean(0) ? pose : mood }
     private var side: CGFloat { if case .lean(let s) = touch { s } else { 0 } }
 
     private func change(_ act: () -> Void) {
-        let before = mood; act(); apply(animated: window != nil, from: before)
-        if mood == .joy { cheer() } else if (before == .sleep) != (mood == .sleep) { stir() }
+        let before = posture; act(); apply(animated: window != nil, from: before)
+        if posture == .joy { cheer() } else if (before == .sleep) != (posture == .sleep) { stir() }
     }
 
     private func apply(animated: Bool, from before: Pose = .awake) {
-        let nap = mood == .sleep, joy = mood == .joy, sad = mood == .sad, mail = mood == .mail, shut = nap || joy || touch != nil, on = animated && !Motion.calm
+        let nap = posture == .sleep, joy = mood == .joy, sad = posture == .sad, mail = mood == .mail, shut = nap || joy || touch != nil, on = animated && !Motion.calm
         if part == .whole {
             // 从趴着起来要走很远，弹过头脖子会断开
             stand(1, side != 0 ? Self.leaning : joy && before != .sleep ? Motion.pop : Motion.soft, on)
@@ -152,23 +154,23 @@ final class CatNSView: NSView {
         // 眼睛先眯成一条线，再弯起来；睁开时反过来。眯眼要快，慢了像翻白眼
         for (eye, lid) in [(eyeL, lidL), (eyeR, lidR)] {
             move(eye, "transform", shut ? Self.squint : CATransform3DIdentity, shut ? Self.wince : Motion.pop, on, after: shut ? 0 : 0.04)
-            move(lid, "path", (nap ? CatShape.Lid.doze : shut ? .smile : .flat).path, Motion.pop, on, after: shut ? 0.05 : 0)
+            move(lid, "path", (nap && touch == nil ? CatShape.Lid.doze : shut ? .smile : .flat).path, Motion.pop, on, after: shut ? 0.05 : 0)
             for (l, alpha) in [(eye, shut ? 0 : 1), (lid, shut ? 1 : 0)] as [(CALayer, Float)] { fade(l, alpha, animated, over: 0.03, after: on ? shut ? 0.08 : 0.02 : 0) }
         }
-        move(mouth, "path", (joy ? CatShape.Mouth.laugh : sad ? .frown : mail ? .bite : .calm).path, Motion.pop, on)
-        move(jaw, "transform", joy ? CATransform3DIdentity : Self.closed, joy ? Motion.pop : Motion.quick, on, after: joy ? 0.06 : 0); fade(jaw, joy ? 1 : 0, animated, over: 0.04, after: on ? joy ? 0.07 : 0.1 : 0)
-        fade(brows, sad ? 1 : 0, animated); fade(tears, sad ? 1 : 0, animated); fade(blush, shut && !nap ? 1 : 0.86, animated)
+        move(mouth, "path", (joy ? CatShape.Mouth.laugh : mood == .sad ? .frown : mail ? .bite : .calm).path, Motion.pop, on)
+        move(jaw, "transform", joy ? CATransform3DIdentity : Self.closed, joy ? Motion.pop : Motion.quick, on, after: joy ? 0.06 : 0); fade(jaw, joy ? 1 : 0, animated, over: 0.04, after: on ? joy ? 0.07 : mail ? 0 : 0.1 : 0)
+        for l in [brows, tears] { fade(l, mood == .sad ? 1 : 0, animated) }; fade(blush, joy || touch != nil ? 1 : 0.86, animated)
         move(face, "transform", CATransform3DMakeTranslation(0, sad ? 1.4 : 0, 0), Motion.quick, on)
     }
 
     /// 头、脖子、身子、尾巴用同一条弹簧一起动，差一点头就和身子分开了。amount 是往旁边靠过去几成
     private func stand(_ amount: CGFloat, _ spring: Motion.Spring, _ on: Bool) {
-        let k = side * amount, lean = CatShape.leaning(side, amount), nap = mood == .sleep, joy = mood == .joy
-        move(head, "transform", nap ? Self.place(-10, 29.2, -10, 0.92) : Self.place(2.4 * k, joy ? -1.2 : mood == .sad ? 2.6 : -0.6 * abs(k), 19 * k), spring, on)
+        let k = side * amount, lean = CatShape.leaning(side, amount), nap = posture == .sleep, joy = mood == .joy, sad = posture == .sad
+        move(head, "transform", nap ? Self.place(-10, 29.2, -10, 0.92) : Self.place(2.4 * k, joy ? -1.2 : sad ? 2.6 : -0.6 * abs(k), 19 * k), spring, on)
         // 头的线两头空出来的这一段，正好接上脖子；歪头时抬起来的那边短，压下去的那边长；趴下时下巴压在爪子上，不空
         let gap = nap ? 0 : joy ? 0.1127 : 0.1155, up = gap - 0.0244 * abs(k), down = gap + 0.0459 * abs(k)
         move(rim, "strokeStart", k > 0 ? up : down, spring, on); move(rim, "strokeEnd", 1 - (k > 0 ? down : up), spring, on)
-        let torso = nap ? CatShape.loaf : mood == .sad ? CatShape.slumped : side == 0 ? CatShape.seated : lean.torso
+        let torso = nap ? CatShape.loaf : sad ? CatShape.slumped : side == 0 ? CatShape.seated : lean.torso
         move(body, "path", torso.fill, spring, on); move(outline, "path", torso.line, spring, on)
         move(tail, "path", joy ? CatShape.tailUp : side == 0 ? CatShape.tail : lean.tail, joy ? Motion.soft : spring, on)
     }
@@ -210,7 +212,7 @@ final class CatNSView: NSView {
     /// 打开面板、睡下、醒来的时候动一下：尾巴摆一次、呼吸一次，然后完全静止
     func stir() {
         guard window != nil, !Motion.calm, part == .whole else { return }
-        let nap = mood == .sleep, d = CGFloat.pi / 180, time = nap ? 2.8 : 2.6, deep = nap ? 0.022 : 0.014
+        let nap = posture == .sleep, d = CGFloat.pi / 180, time = nap ? 2.8 : 2.6, deep = nap ? 0.022 : 0.014
         keys(body, "transform.scale.x", [1, 1 - deep / 2, 1], [0, 0.5, 1], time); keys(body, "transform.scale.y", [1, 1 + deep, 1], [0, 0.5, 1], time)
         keys(bob, "transform.translation.y", [0, nap ? -1.5 : -1, 0], [0, 0.5, 1], time)
         if !nap { keys(tail, "transform.rotation.z", [0, -9 * d, 3 * d, -5 * d, 0], [0, 0.28, 0.55, 0.8, 1], time) }
@@ -243,13 +245,13 @@ final class CatNSView: NSView {
 
     // MARK: 摸一摸
 
-    /// 整只往手这边靠，眯着眼蹭两下；连着摸就笑开。嘴里叼着信就不张嘴
+    /// 整只往手这边靠，眯着眼蹭两下；连着摸就笑开。嘴里叼着信就不张嘴，减弱动态效果时只眯眼
     func pet(from side: CGFloat = 1) {
         guard window != nil else { return }
         visit += 1; pats += 1
-        let mine = visit, laugh = pose != .mail && (pats > 2 || Motion.calm), next = laugh ? Touch.laugh : .lean(Motion.calm ? 0 : side)
+        let mine = visit, laugh = pose != .mail && pats > 2 && !Motion.calm, next = laugh ? Touch.laugh : .lean(Motion.calm ? 0 : side)
         func later(_ delay: Double, _ act: @escaping () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in if self?.visit == mine { act() } } }
-        if touch != next { change { touch = next } } else if laugh { cheer() }
+        if touch != next { change { touch = next } } else if laugh { cheer() } else { stand(1, Self.leaning, !Motion.calm) }
         later(laugh ? 1.5 : 1.75) { [weak self] in self?.pats = 0; self?.change { self?.touch = nil } }
         guard !Motion.calm else { return }
         hearts()
@@ -266,14 +268,14 @@ final class CatNSView: NSView {
         func quietly(_ act: () -> Void) { CATransaction.begin(); CATransaction.setDisableActions(true); act(); CATransaction.commit() }
         for (i, (x, size, delay)) in [(20.0, 1.0, 0.14), (-24, 0.78, 0.24), (0, 0.6, 0.4)].enumerated() {
             let h = CAShapeLayer(), float = CAKeyframeAnimation(keyPath: "transform"), glow = CAKeyframeAnimation(keyPath: "opacity"), all = CAAnimationGroup()
-            let a = Double.random(in: -4...4), b = Double.random(in: -3...3), sway = Double.random(in: -8...8)
+            let a = Double.random(in: -4...4), b = Double.random(in: -3...3), c = x + Double.random(in: -9...9), sway = Double.random(in: -8...8)
             h.path = CatShape.heart; h.fillColor = fur.heart; h.strokeColor = fur.heart; h.lineWidth = 1.6; h.lineJoin = .round; h.opacity = 0
             float.values = (0...30).map { n in
                 let p = Double(n) / 30, grow = p < 0.16 ? p * 7.5 : p < 0.32 ? 1.4 - p * 1.25 : 1.032 - p * 0.1
-                return NSValue(caTransform3D: Self.place(64 + x * (0.9 + 0.6 * sin(p * 2.6)) + a * p, 22 - 35 * (1 - pow(1 - p, 2.2)) + b * p, sway * cos(p * 5), max(0.001, 0.62 * size * grow)))
+                return NSValue(caTransform3D: Self.place(64 + c * (0.9 + 0.6 * sin(p * 2.6)) + a * p, 22 - 35 * (1 - pow(1 - p, 2.2)) + b * p, sway * cos(p * 5), max(0.001, 0.62 * size * grow)))
             }
             glow.values = [0, 1, 1, 0]; glow.keyTimes = [0, 0.1, 0.55, 1]
-            all.animations = [float, glow]; all.duration = 1.25 + Double(i) * 0.14; wait(all, delay)
+            all.animations = [float, glow]; all.duration = 1.25 + Double(i) * 0.14 + Double.random(in: -0.1...0.1); wait(all, delay)
             quietly { stage.addSublayer(h) }
             CATransaction.begin(); CATransaction.setCompletionBlock { quietly { h.removeFromSuperlayer() } }; h.add(all, forKey: nil); CATransaction.commit()
         }

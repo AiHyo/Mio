@@ -11,7 +11,7 @@ import UserNotifications
 enum Rehearsal {
     static let mode = ProcessInfo.processInfo.environment["MIO_REHEARSE"]
     static let quiet = mode == "quiet"
-    static var locked = false, blind = false
+    static var locked = false, blind = false, calm = false
 
     static func start(_ stage: Stage) {
         guard mode != nil else { return }
@@ -33,9 +33,15 @@ enum Rehearsal {
         /// 给自动检查看的：卡片标题、几条该处理、下一次几点醒、面板开着没有
         private func state() -> String {
             let f = DateFormatter(); f.locale = Money.plain; f.dateFormat = "MM-dd HH:mm:ss"
-            func find(_ v: NSView) -> CatNSView? { v as? CatNSView ?? v.subviews.lazy.compactMap(find).first }
-            let seen = NSApp.windows.lazy.filter { $0.title == "Mio" && $0.isVisible }.compactMap { $0.contentView.flatMap(find) }.first, cat = switch seen?.touch { case .lean(let s): s > 0 ? "往右蹭" : "往左蹭"; case .laugh: "笑开了"; case nil: seen.map { "\($0.pose)" } ?? "" }
-            let all: [String: Any] = ["现在": Now.date.timeIntervalSince1970, "卡片": cards.showing?.title ?? "", "内容": cards.showing?.lines ?? [], "待处理": model.due.count, "图标": ["", "蓝", "红"][status.shown?.dot ?? 0], "小猫": cat, "下次": alarm.next.map(f.string) ?? "", "面板": panel.isOpen, "许可": model.notes?.rawValue ?? "", "停在": model.panel.pages.map { if case .letter(let m) = $0 { "信 \(m.subject)" } else { "\($0)" } }, "去了": Web.last?.absoluteString ?? "", "草稿": model.panel.draft.map { "\($0.sub.name) \($0.sub.amount) \(model.card($0.sub.card).map(Say.card) ?? "")" } ?? "", "新卡": model.panel.card.map(Say.spoken) ?? "", "卡": model.cards.map { c in "\(Say.spoken(c))：\(model.subs.filter { $0.card == c.id }.map(\.name).joined(separator: "、"))" }, "搜索": model.panel.query, "问": model.panel.ask?.title ?? "", "提示": model.panel.toast?.text ?? "", "在看": model.scanner.reading, "头一次": model.scanner.first, "认到": model.panel.found.map { "\($0.bill.name)\($0.added ? "，加了" : "")" }, "订阅": model.active.count,
+            func cats(_ v: NSView) -> [CatNSView] { (v as? CatNSView).map { [$0] } ?? v.subviews.flatMap(cats) }
+            // 有几个部位眼前的位置和最后该在的位置不一样，也就是正在动
+            func moving(_ l: CALayer) -> Int {
+                guard let now = l.presentation() else { return 0 }
+                let a = l as? CAShapeLayer, b = now as? CAShapeLayer, still = CATransform3DEqualToTransform(l.transform, now.transform) && a?.path == b?.path && a?.strokeStart == b?.strokeStart && a?.strokeEnd == b?.strokeEnd
+                return (still ? 0 : 1) + (l.sublayers ?? []).reduce(0) { $0 + moving($1) }
+            }
+            let shown = NSApp.windows.filter(\.isVisible), every = shown.compactMap(\.contentView).flatMap(cats), seen = shown.lazy.filter { $0.title == "Mio" }.compactMap { $0.contentView.flatMap { cats($0).first } }.first, cat = switch seen?.touch { case .lean(let s): s > 0 ? "往右蹭" : s < 0 ? "往左蹭" : "眯着眼"; case .laugh: "笑开了"; case nil: seen.map { "\($0.pose)" } ?? "" }
+            let all: [String: Any] = ["现在": Now.date.timeIntervalSince1970, "准备好": alarm.started, "卡片": cards.showing?.title ?? "", "内容": cards.showing?.lines ?? [], "待处理": model.due.count, "图标": ["", "蓝", "红"][status.shown?.dot ?? 0], "小猫": cat, "姿势": seen.map { "\($0.posture)" } ?? "", "几只猫": every.count, "猫在动": every.reduce(0) { $0 + ($1.layer.map(moving) ?? 0) }, "下次": alarm.next.map(f.string) ?? "", "面板": panel.isOpen, "许可": model.notes?.rawValue ?? "", "停在": model.panel.pages.map { if case .letter(let m) = $0 { "信 \(m.subject)" } else { "\($0)" } }, "去了": Web.last?.absoluteString ?? "", "草稿": model.panel.draft.map { "\($0.sub.name) \($0.sub.amount) \(model.card($0.sub.card).map(Say.card) ?? "")" } ?? "", "新卡": model.panel.card.map(Say.spoken) ?? "", "卡": model.cards.map { c in "\(Say.spoken(c))：\(model.subs.filter { $0.card == c.id }.map(\.name).joined(separator: "、"))" }, "搜索": model.panel.query, "问": model.panel.ask?.title ?? "", "提示": model.panel.toast?.text ?? "", "在看": model.scanner.reading, "头一次": model.scanner.first, "认到": model.panel.found.map { "\($0.bill.name)\($0.added ? "，加了" : "")" }, "订阅": model.active.count,
                 "邮箱": "\(model.mail.state)", "钥匙串": Secrets.fakes, "未读": model.mail.unread.count, "系统弹了": FakeCenter.main?.shown.map(\.title) ?? [], "系统排着": FakeCenter.main?.waiting.map { f.string(from: $0.date) } ?? [], "取好": model.mail.letters.filter { model.mail.ready($0) != nil }.map(\.subject), "信": model.mail.letters.map { [$0.from, $0.subject, $0.snippet, $0.unread ? "未读" : "已读"] }]
             return String(decoding: (try? JSONSerialization.data(withJSONObject: all, options: .sortedKeys)) ?? Data(), as: UTF8.self)
         }
@@ -50,6 +56,7 @@ enum Rehearsal {
             case "new": model.panel.draft = model.draft(name: arg, icon: model.brands.match(arg)?.key); model.panel.push(.new)
             case "edit": if let id = pick() { model.panel.push(.edit(id)) }
             case "card": if arg.isEmpty { model.panel.addCard() } else if let c = model.cards.first(where: { Say.spoken($0).contains(arg) }) { model.panel.push(.card(c.id)) }
+            case "calm": Rehearsal.calm = arg == "on"
             case "coat": model.set { $0.coat = Coat(rawValue: arg) ?? .patch }
             case "theme": model.set { $0.theme = MioTheme(rawValue: arg) ?? .auto }
             case "mail": Demo.mail(model, arg)
@@ -80,7 +87,7 @@ enum Rehearsal {
             case "aligned": if let b = status.item.button, let l = b.layer { print("图标 \(NSStringFromRect(b.frame)) 画在 \(NSStringFromRect(l.frame))") } else { print("图标 没有图层") }
             case "where": print("图标在 \(status.frame.map { "\(Int($0.midX)) \(Int(NSScreen.screens[0].frame.maxY - $0.midY)) \(Int($0.width)) \(Int($0.height))" } ?? "没露出来")")
             case "policy": print("程序坞 \(NSApp.activationPolicy() == .regular ? "在" : "不在")")
-            case "backdrop": Backdrop.show(dark: arg == "dark")
+            case "backdrop": Backdrop.dark = arg == "dark"
             case "shot": Camera.shoot(arg)
             // 完全被别的窗口盖住时，系统不真的画，量出来的占用会小很多
             case "cover": print(NSApp.windows.contains { $0.title == "Mio" && $0.isVisible && $0.occlusionState.contains(.visible) } ? "窗口露着" : "窗口被盖住")
@@ -172,12 +179,18 @@ enum Camera {
 
     /// 弹出的日历在最上面，背景板在最下面
     private static func depth(_ w: NSWindow) -> Int { w.title == Backdrop.title ? 2 : w.parent == nil ? 1 : 0 }
+    private static var mine: [NSWindow] { NSApp.windows.filter { $0.isVisible && $0.windowNumber > 0 && $0.frame.width > 60 }.sorted { depth($0) < depth($1) } }
 
     static func shoot(_ path: String) {
-        let mine = NSApp.windows.filter { $0.isVisible && $0.windowNumber > 0 && $0.frame.width > 60 }.sorted { depth($0) < depth($1) }
-        guard let main = mine.first(where: { $0.title != Backdrop.title }), let symbol = dlsym(dlopen(nil, RTLD_LAZY), "CGWindowListCreateImageFromArray") else { print("没有窗口可拍"); return }
+        guard let main = mine.first else { print("没有窗口可拍"); return }
+        let box = mine.reduce(main.frame) { $0.union($1.frame) }
+        Backdrop.behind(box) { save(box, path) }
+    }
+
+    private static func save(_ box: CGRect, _ path: String) {
+        guard let symbol = dlsym(dlopen(nil, RTLD_LAZY), "CGWindowListCreateImageFromArray") else { print("没拍成"); return }
         var ids = mine.map { UnsafeRawPointer(bitPattern: UInt($0.windowNumber)) }
-        let top = NSScreen.screens[0].frame.maxY, box = mine.filter { $0.title != Backdrop.title }.reduce(main.frame) { $0.union($1.frame) }
+        let top = NSScreen.screens[0].frame.maxY
         let image = unsafeBitCast(symbol, to: Shoot.self)(CGRect(x: box.minX, y: top - box.maxY, width: box.width, height: box.height), CFArrayCreate(nil, &ids, ids.count, nil), 1 << 0)?.takeRetainedValue()
         guard let image, let out = CGImageDestinationCreateWithURL(URL(filePath: path) as CFURL, "public.png" as CFString, 1, nil) else { print("没拍成"); return }
         CGImageDestinationAddImage(out, image, nil); CGImageDestinationFinalize(out)
@@ -229,18 +242,20 @@ enum Demo {
     }
 }
 
-/// 垫在窗口后面的渐变背景，截图时看玻璃质感
+/// 按快门那一下垫在窗口后面的渐变背景，看玻璃质感用。和拍的窗口一样大，正好藏在它后面，有人在用电脑也不打扰
 enum Backdrop {
     static let title = "背景板"
-    private static var window: NSWindow?
+    static var dark: Bool?
 
-    static func show(dark: Bool) {
-        guard let area = NSScreen.main?.frame else { return }
-        let w = NSWindow(contentRect: area, styleMask: .borderless, backing: .buffered, defer: false), v = NSView(), g = CAGradientLayer()
+    static func behind(_ box: CGRect, _ act: () -> Void) {
+        guard let dark, let area = NSScreen.main?.frame else { return act() }
+        let w = NSWindow(contentRect: box, styleMask: .borderless, backing: .buffered, defer: false), v = NSView(), g = CAGradientLayer()
         g.colors = (dark ? [0x1B3A45, 0x12262E, 0x0A161B] : [0xA9CBDA, 0xD3E3E5, 0x5F949E, 0x2B5B67]).map { NSColor(srgbRed: CGFloat($0 >> 16 & 255) / 255, green: CGFloat($0 >> 8 & 255) / 255, blue: CGFloat($0 & 255) / 255, alpha: 1).cgColor }
-        g.startPoint = CGPoint(x: 0.4, y: 1); g.endPoint = CGPoint(x: 0.6, y: 0)
-        v.layer = g; v.wantsLayer = true; w.contentView = v; w.title = title; w.level = Shelf.behind; w.ignoresMouseEvents = true; w.isReleasedWhenClosed = false
-        w.collectionBehavior = [.canJoinAllSpaces, .ignoresCycle]; w.orderFrontRegardless(); window = w
+        g.startPoint = CGPoint(x: 0.4, y: 1); g.endPoint = CGPoint(x: 0.6, y: 0); g.frame = area.offsetBy(dx: -box.minX, dy: -box.minY)
+        v.layer = CALayer(); v.wantsLayer = true; v.layer?.masksToBounds = true; v.layer?.addSublayer(g); w.contentView = v
+        w.title = title; w.level = Shelf.behind; w.ignoresMouseEvents = true; w.isReleasedWhenClosed = false; w.collectionBehavior = [.canJoinAllSpaces, .ignoresCycle]
+        if let front = NSApp.windows.first(where: { $0.isVisible && $0.frame.intersects(box) && $0.level == Shelf.behind }) { w.order(.below, relativeTo: front.windowNumber) } else { w.orderFrontRegardless() }
+        RunLoop.current.run(until: Date() + 0.35); act(); w.orderOut(nil)
     }
 }
 #endif
@@ -300,6 +315,15 @@ enum Shelf {
     static var locked: Bool? {
         #if DEBUG || REHEARSAL
         Rehearsal.quiet ? Rehearsal.locked : nil
+        #else
+        nil
+        #endif
+    }
+
+    /// 演练时动画减不减弱听剧本的，不看这台电脑的设置
+    static var calm: Bool? {
+        #if DEBUG || REHEARSAL
+        staged ? Rehearsal.calm : nil
         #else
         nil
         #endif

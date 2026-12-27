@@ -18,7 +18,7 @@ enum Motion {
     static let base = Spring(response: 0.36, damping: 0.84), pop = Spring(response: 0.42, damping: 0.56), soft = Spring(response: 0.6, damping: 0.9), quick = Spring(response: 0.22, damping: 1)
 
     /// 系统打开了“减弱动态效果”
-    static var calm: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    static var calm: Bool { Shelf.calm ?? NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
     /// 执行一次带弹簧的改动；减弱动态效果时只淡入淡出
     static func run<T>(_ spring: Spring = base, _ change: () -> T) -> T { withAnimation(calm ? .easeOut(duration: 0.12) : spring.swiftUI, change) }
