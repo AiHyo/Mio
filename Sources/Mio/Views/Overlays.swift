@@ -42,8 +42,8 @@ struct AskView: View {
             .padding(.init(top: 22, leading: 18, bottom: 16, trailing: 18)).frame(maxWidth: 340)
             .background(Ink.window, in: .rect(cornerRadius: 24, style: .continuous)).overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(Ink.line, lineWidth: 0.5))
             .shadow(color: .black.opacity(0.3), radius: 20, y: 14)
-            .overlay(alignment: .top) { if cat { Paws(coat: model.settings.coat).offset(y: -9) } }
-            .background(alignment: .top) { if cat { Cat(coat: model.settings.coat, pose: .awake, part: .head).frame(width: 104, height: 84).offset(y: up ? -67 : 8).onAppear { withAnimation(Motion.pop.swiftUI.delay(0.12)) { up = true } } } }
+            .overlay(alignment: .top) { if cat { Paws(coat: model.settings.coat) } }
+            .background(alignment: .top) { if cat { Cat(coat: model.settings.coat, pose: .awake, part: .head).frame(width: Paws.head.width, height: Paws.head.height).offset(y: up ? -Paws.rise : 8).onAppear { withAnimation(Motion.pop.swiftUI.delay(0.12)) { up = true } } } }
             .padding(12)
             .transition(.offset(y: 60).combined(with: .scale(scale: 0.96)).combined(with: .opacity))
         }
@@ -57,13 +57,14 @@ struct AskView: View {
     private func close() { Motion.run { nav.ask = nil } }
 }
 
-/// 搭在卡片边上的两只爪子
+/// 猫从卡片后面探头：头露到下巴，两只爪子搭在边上
 struct Paws: View {
-    @Environment(\.colorScheme) private var scheme
+    static let head = CGSize(width: 88, height: 71), rise: CGFloat = 68
     let coat: Coat
+
     var body: some View {
-        let c: (UInt32, UInt32) = switch coat { case .orange: (0xFFF1DE, 0x7A3D17); case .black: scheme == .dark ? (0x5B6072, 0x12141A) : (0x4A4F5E, 0x1B1D25); case .white: (0xFFFFFF, 0x81787F); case .calico: (0xFFFFFF, 0x6D5A52) }
-        let shape = Path(SVG.path("M4 9C4 1.5 22 1.5 22 9v3c0 7-18 7-18 0ZM60 9c0-7.5 18-7.5 18 0v3c0 7-18 7-18 0Z")), toes = Path(SVG.path("M10.2 12v4M15.8 12v4M66.2 12v4M71.8 12v4"))
-        ZStack { shape.fill(Color(hex: c.0)); shape.stroke(Color(hex: c.1), lineWidth: 2); toes.stroke(Color(hex: c.1), style: StrokeStyle(lineWidth: 1.5, lineCap: .round)) }.frame(width: 82, height: 20).accessibilityHidden(true)
+        let fur = Fur(coat), k = Self.head.width / 104
+        Path { p in for x in [-19.8, 19.8] { p.addPath(Path(CatShape.paw), transform: .init(a: k, b: 0, c: 0, d: k, tx: 26 + x * k, ty: 8)) } }
+            .fill(Color(cgColor: fur.fur)).stroke(Color(cgColor: fur.line), lineWidth: CatShape.line * k).frame(width: 52, height: 16).offset(y: -8).accessibilityHidden(true)
     }
 }

@@ -48,9 +48,7 @@ struct HomePage: View {
 struct Hero: View {
     @Environment(Model.self) private var model
     @State private var cat = CatLink()
-    @State private var hearts: [Heart] = []
-
-    struct Heart: Identifiable { let id = UUID(); let x: CGFloat; let delay: Double }
+    @GestureState private var touch: CGFloat?
 
     var body: some View {
         let t = text
@@ -67,21 +65,13 @@ struct Hero: View {
         .overlay(alignment: .bottomTrailing) {
             if model.settings.showCat {
                 Cat(coat: model.settings.coat, pose: pose, link: cat).frame(width: 104, height: CatNSView.height(width: 104)).contentShape(.rect)
-                    .overlay(alignment: .top) { ZStack { ForEach(hearts) { HeartView(heart: $0) } } }
-                    .onTapGesture(perform: pet).onHover { if $0 { cat.view?.peek() } }.offset(y: 4)
-                    .accessibilityElement().accessibilityLabel(T("摸摸猫")).accessibilityAddTraits(.isButton).accessibilityAction(.default, pet)
+                    .gesture(DragGesture(minimumDistance: 0).updating($touch) { drag, x, _ in x = drag.startLocation.x }).onChange(of: touch) { _, x in if let x { cat.view?.pet(from: x < 48 ? -1 : 1) } }
+                    .onHover { if $0 { cat.view?.peek() } }.offset(y: 4)
+                    .accessibilityElement().accessibilityLabel(T("摸摸猫")).accessibilityAddTraits(.isButton).accessibilityAction { cat.view?.pet() }
             }
         }
         .onContinuousHover(coordinateSpace: .named("stage")) { phase in if case .active(let p) = phase { cat.look(p) } }
         .onChange(of: model.gaze) { _, p in if let p { cat.look(p) } }
-    }
-
-    private func pet() {
-        model.smile(1.7); cat.view?.squash(); cat.view?.stir()
-        guard !Motion.calm else { return }
-        let new = [(-24.0, 0.0), (0, 0.11), (22, 0.22)].map { Heart(x: $0.0, delay: $0.1) }
-        hearts += new
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { hearts.removeAll { h in new.contains { $0.id == h.id } } }
     }
 
     private var pose: Pose {
@@ -106,19 +96,6 @@ struct Hero: View {
         case .connecting: return ("Gmail", n > 0 ? T("%d 封未读", n) : T("都看完了"), Text(T("正在连接…")))
         case .offline: return ("Gmail", n > 0 ? T("%d 封未读", n) : T("都看完了"), Text(T("网络断开了，恢复后自动补上")))
         case .live: return ("Gmail", n > 0 ? T("%d 封未读", n) : T("都看完了"), Text(T("实时接收中")))
-        }
-    }
-
-    private struct HeartView: View {
-        let heart: Heart
-        @State private var t = 0
-        var body: some View {
-            Path(SVG.path("M8 14C3.5 10.8 1.5 8.3 1.5 5.7 1.5 3.7 3 2.3 4.8 2.3c1.3 0 2.5.7 3.200 1.900.7-1.200 1.900-1.900 3.200-1.900 1.800 0 3.300 1.400 3.300 3.400 0 2.600-2 5.100-6.500 8.300Z")).fill(Color(hex: 0xF0566A)).frame(width: 16, height: 16)
-                .scaleEffect(t == 0 ? 0.2 : t == 1 ? 1.1 : 0.8).opacity(t == 1 ? 1 : 0).offset(x: heart.x * (t == 2 ? 1.5 : 1), y: t == 0 ? 16 : t == 1 ? -4 : -42).allowsHitTesting(false)
-                .onAppear {
-                    withAnimation(.easeOut(duration: 0.32).delay(heart.delay)) { t = 1 }
-                    withAnimation(.easeIn(duration: 0.7).delay(heart.delay + 0.34)) { t = 2 }
-                }
         }
     }
 }

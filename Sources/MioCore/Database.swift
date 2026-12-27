@@ -1,7 +1,8 @@
 import Foundation
 
 public enum NoteStyle: String, Codable, Sendable { case cat, system }
-public enum Coat: String, Codable, Sendable, CaseIterable { case orange, black, white, calico }
+/// 花色：小灰耳、奶油、杏色虎斑、蓝灰
+public enum Coat: String, Codable, Sendable, CaseIterable { case patch, cream, apricot, grey }
 public enum Theme: String, Codable, Sendable, CaseIterable { case light, dark, auto }
 
 public struct Settings: Hashable, Sendable {
@@ -11,7 +12,7 @@ public struct Settings: Hashable, Sendable {
     public var remindAt = 9 * 60
     public var quiet = true
     public var noteStyle = NoteStyle.cat
-    public var coat = Coat.orange
+    public var coat = Coat.patch
     public var showCat = true
     public var theme = Theme.auto
     public var showCount = false

@@ -298,9 +298,9 @@ struct Stand: View {
         let cat = model.settings.showCat, height = Self.width / CardFace.ratio
         CardFace(card: card, width: Self.width).modifier(Landing(id: card.id)).onGeometryChange(for: CGRect.self) { $0.frame(in: .named("stage")) } action: { flights?.stand = $0 }
             .overlay { RadialGradient(colors: [.white.opacity(0.28), .clear], center: UnitPoint(x: 0.5 + lean.x / 2, y: 0.5 + lean.y / 2), startRadius: 0, endRadius: 120).opacity(lean == .zero ? 0 : 1).clipShape(.rect(cornerRadius: 15, style: .continuous)).allowsHitTesting(false) }
-            .overlay(alignment: .top) { if cat { Paws(coat: model.settings.coat).offset(y: up ? -9 : 6).opacity(up ? 1 : 0) } }
+            .overlay(alignment: .top) { if cat { Paws(coat: model.settings.coat).offset(y: up ? 0 : 14).opacity(up ? 1 : 0) } }
             .rotation3DEffect(.degrees(lean.y * -8), axis: (x: 1, y: 0, z: 0), perspective: 0.5).rotation3DEffect(.degrees(lean.x * 9), axis: (x: 0, y: 1, z: 0), perspective: 0.5)
-            .background(alignment: .top) { if cat { Cat(coat: model.settings.coat, pose: card.isComplete ? .joy : .awake, part: .head).frame(width: 104, height: 84).offset(y: up ? -66 : 10).opacity(up ? 1 : 0) } }
+            .background(alignment: .top) { if cat { Cat(coat: model.settings.coat, pose: card.isComplete ? .joy : .awake, part: .head).frame(width: Paws.head.width, height: Paws.head.height).offset(y: up ? -Paws.rise : 10).opacity(up ? 1 : 0) } }
             .onContinuousHover { phase in
                 guard !Motion.calm else { return }
                 withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { if case .active(let p) = phase { lean = CGPoint(x: p.x / Self.width * 2 - 1, y: p.y / height * 2 - 1) } else { lean = .zero } }

@@ -349,7 +349,7 @@ private struct LookPane: View {
         Sheet(title: T("外观")) {
             Title(T("选一只猫"))
             HStack(spacing: 8) {
-                ForEach([(Coat.orange, T("橘猫")), (.black, T("黑猫")), (.white, T("白猫")), (.calico, T("三花"))], id: \.0) { coat, name in
+                ForEach([(Coat.patch, T("小灰耳")), (.cream, T("奶油")), (.apricot, T("杏色虎斑")), (.grey, T("蓝灰"))], id: \.0) { coat, name in
                     let on = s.coat == coat
                     Button { Motion.run { model.set { $0.coat = coat } } } label: {
                         VStack(spacing: 9) { Cat(coat: coat, pose: on ? .awake : .sleep).frame(width: 100, height: CatNSView.height(width: 100)); Text(name).body13(.medium) }

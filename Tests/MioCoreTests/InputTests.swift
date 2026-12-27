@@ -113,7 +113,7 @@ let brands = Brands(contentsOf: URL(filePath: #filePath).deletingLastPathCompone
     @Test func 存了再读完全一样() throws {
         let store = temporary(); defer { try? FileManager.default.removeItem(at: store.folder) }
         var db = sample(3); db.subscriptions[0].handled = Day(2026, 12, 25); db.subscriptions[1].snooze = .init(due: Day(2026, 12, 25), until: Date(timeIntervalSince1970: 1_800_000_000))
-        db.settings.hotkey = "768-46"; db.settings.setupSeen = true; db.settings.coat = .calico; db.settings.muted = ["a@example.com"]; db.subscriptions[2].told = .init(due: Day(2026, 12, 25), on: Day(2026, 12, 24))
+        db.settings.hotkey = "768-46"; db.settings.setupSeen = true; db.settings.coat = .apricot; db.settings.muted = ["a@example.com"]; db.subscriptions[2].told = .init(due: Day(2026, 12, 25), on: Day(2026, 12, 24))
         try store.save(db, today: Day(2026, 12, 24))
         #expect(store.load().0 == db && store.load().1 == .file)
         let mode = try FileManager.default.attributesOfItem(atPath: store.file.path)[.posixPermissions] as? Int
@@ -173,9 +173,9 @@ let brands = Brands(contentsOf: URL(filePath: #filePath).deletingLastPathCompone
     }
 
     @Test func 缺了字段的旧文件也能读() throws {
-        let old = #"{"subscriptions":[{"anchor":"2026-12-25","name":"旧","amount":"9.99"}],"settings":{"coat":"不存在的颜色","quiet":false,"pictures":true}}"#
+        let old = #"{"subscriptions":[{"anchor":"2026-12-25","name":"旧","amount":"9.99"}],"settings":{"coat":"calico","quiet":false,"pictures":true}}"#
         let db = try Store.decode(Data(old.utf8))
-        #expect(db.subscriptions[0].amount == Decimal(string: "9.99")! && db.subscriptions[0].cycle == .monthly && db.settings.coat == .orange && !db.settings.quiet && db.settings.remindAt == 540)
+        #expect(db.subscriptions[0].amount == Decimal(string: "9.99")! && db.subscriptions[0].cycle == .monthly && db.settings.coat == .patch && !db.settings.quiet && db.settings.remindAt == 540)
         #expect(!db.settings.autoPictures, "以前默认取图，存下的那一项不算数")
     }
 }

@@ -685,6 +685,33 @@ def 弹过通知后图标还在原位():
     m.do('letter 1', 1.2); same(m.do('aligned'), before, '弹一次之后'); m.do('fold', 0.5, 'note 1', 1.2); same(m.do('aligned'), before, '再弹一次之后'); m.quit()
 
 @scene
+def 菜单栏深浅一变_图标跟着换():
+    for subs in ([], [sub('Claude', '2026-12-30')]):
+        m = Mio(subs, now='2026-12-29T14:00:00')
+        for look, face in (('light', '描边'), ('dark', '实心'), ('light', '描边')): same(m.do(f'bar {look}', 0.2, 'bar')[0].split()[1], face, look)
+        m.quit()
+
+@scene
+def 摸小猫_按下就往手这边靠_蹭完回去():
+    m = Mio(claude(), now=NOW); m.do('open', 0.7); rest = m.state()['小猫']
+    for x, way in ((340, '往左蹭'), (380, '往右蹭')):
+        m.do(f'down {x} 104', 0.05); same(m.state()['小猫'], way, '按着的时候'); m.do(f'up {x} 104'); m.until('蹭完', lambda s: s['小猫'] == rest, 3)
+    m.press('摸摸猫'); same(m.state()['小猫'], '往右蹭', '用旁白按'); m.quit()
+
+@scene
+def 连摸三下小猫才笑_叼着信不张嘴():
+    m = Mio(claude(), now=NOW); m.do('open', 0.7); rest = m.state()['小猫']
+    def pat(n):
+        for _ in range(n): m.do('down 380 104', 0.05, 'up 380 104', 0.15)
+        return m.state()['小猫']
+    same(pat(2), '往右蹭'); same(pat(1), '笑开了'); m.until('笑完', lambda s: s['小猫'] == rest, 3); same(pat(1), '往右蹭', '过一会儿再摸，从头算起'); m.do('mail live', 'tab mail', 0.8); same(m.state()['小猫'], 'mail', '有信了，马上叼起来')
+    same(pat(3), '往右蹭', '嘴里有信'); m.quit()
+
+@scene
+def 换花色_菜单栏图标的花纹跟着换():
+    m = Mio(now=NOW); looks = [(m.do(f'coat {c}', 0.1), m.do('bar'))[1][0] for c in ('patch', 'cream', 'apricot', 'grey')]; same(len(set(looks)), 4, str(looks)); m.quit()
+
+@scene
 def 点图标添加_没填完不能点():
     m = Mio(now=NOW); m.do('open', 0.7); m.press('添加订阅', 'DMIT'); m.do(0.5, 'type 36.9', 0.3)
     m.press('选择日期', '下个月', '1月2日 周六'); m.do(0.3); m.press('季', '添加'); m.do(0.5)
@@ -732,7 +759,7 @@ def 窗口里搜索和分组():
     m.do('group 人工智能', 0.4); assert '没分组' in m.text(); same(one(m, 'Claude')['group'], ''); m.press('撤销'); same(one(m, 'Claude')['group'], '人工智能', '撤销解散')
     for word in ('万事达', '5678', 'mastercard'): m.fill('搜索订阅', word); t = m.text(); assert '没有找到' not in t and 'Claude' not in t and 'DMIT' in t, t
     m.fill('搜索订阅', '')
-    m.press('外观', '黑猫', '深色'); s = m.saved()['settings']; same((s['coat'], s['theme']), ('black', 'dark')); m.press('提醒', '夜间不打扰'); same(m.saved()['settings']['quiet'], False); m.quit()
+    m.press('外观', '蓝灰', '深色'); s = m.saved()['settings']; same((s['coat'], s['theme']), ('grey', 'dark')); m.press('提醒', '夜间不打扰'); same(m.saved()['settings']['quiet'], False); m.quit()
 
 @scene
 def 备份能导出和导入():

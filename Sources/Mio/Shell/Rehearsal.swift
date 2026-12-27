@@ -33,7 +33,9 @@ enum Rehearsal {
         /// 给自动检查看的：卡片标题、几条该处理、下一次几点醒、面板开着没有
         private func state() -> String {
             let f = DateFormatter(); f.locale = Money.plain; f.dateFormat = "MM-dd HH:mm:ss"
-            let all: [String: Any] = ["现在": Now.date.timeIntervalSince1970, "卡片": cards.showing?.title ?? "", "内容": cards.showing?.lines ?? [], "待处理": model.due.count, "图标": ["", "蓝", "红"][status.shown?.dot ?? 0], "下次": alarm.next.map(f.string) ?? "", "面板": panel.isOpen, "许可": model.notes?.rawValue ?? "", "停在": model.panel.pages.map { if case .letter(let m) = $0 { "信 \(m.subject)" } else { "\($0)" } }, "去了": Web.last?.absoluteString ?? "", "草稿": model.panel.draft.map { "\($0.sub.name) \($0.sub.amount) \(model.card($0.sub.card).map(Say.card) ?? "")" } ?? "", "新卡": model.panel.card.map(Say.spoken) ?? "", "卡": model.cards.map { c in "\(Say.spoken(c))：\(model.subs.filter { $0.card == c.id }.map(\.name).joined(separator: "、"))" }, "搜索": model.panel.query, "问": model.panel.ask?.title ?? "", "提示": model.panel.toast?.text ?? "", "在看": model.scanner.reading, "头一次": model.scanner.first, "认到": model.panel.found.map { "\($0.bill.name)\($0.added ? "，加了" : "")" }, "订阅": model.active.count,
+            func find(_ v: NSView) -> CatNSView? { v as? CatNSView ?? v.subviews.lazy.compactMap(find).first }
+            let seen = NSApp.windows.lazy.filter { $0.title == "Mio" && $0.isVisible }.compactMap { $0.contentView.flatMap(find) }.first, cat = switch seen?.touch { case .lean(let s): s > 0 ? "往右蹭" : "往左蹭"; case .laugh: "笑开了"; case nil: seen.map { "\($0.pose)" } ?? "" }
+            let all: [String: Any] = ["现在": Now.date.timeIntervalSince1970, "卡片": cards.showing?.title ?? "", "内容": cards.showing?.lines ?? [], "待处理": model.due.count, "图标": ["", "蓝", "红"][status.shown?.dot ?? 0], "小猫": cat, "下次": alarm.next.map(f.string) ?? "", "面板": panel.isOpen, "许可": model.notes?.rawValue ?? "", "停在": model.panel.pages.map { if case .letter(let m) = $0 { "信 \(m.subject)" } else { "\($0)" } }, "去了": Web.last?.absoluteString ?? "", "草稿": model.panel.draft.map { "\($0.sub.name) \($0.sub.amount) \(model.card($0.sub.card).map(Say.card) ?? "")" } ?? "", "新卡": model.panel.card.map(Say.spoken) ?? "", "卡": model.cards.map { c in "\(Say.spoken(c))：\(model.subs.filter { $0.card == c.id }.map(\.name).joined(separator: "、"))" }, "搜索": model.panel.query, "问": model.panel.ask?.title ?? "", "提示": model.panel.toast?.text ?? "", "在看": model.scanner.reading, "头一次": model.scanner.first, "认到": model.panel.found.map { "\($0.bill.name)\($0.added ? "，加了" : "")" }, "订阅": model.active.count,
                 "邮箱": "\(model.mail.state)", "钥匙串": Secrets.fakes, "未读": model.mail.unread.count, "系统弹了": FakeCenter.main?.shown.map(\.title) ?? [], "系统排着": FakeCenter.main?.waiting.map { f.string(from: $0.date) } ?? [], "取好": model.mail.letters.filter { model.mail.ready($0) != nil }.map(\.subject), "信": model.mail.letters.map { [$0.from, $0.subject, $0.snippet, $0.unread ? "未读" : "已读"] }]
             return String(decoding: (try? JSONSerialization.data(withJSONObject: all, options: .sortedKeys)) ?? Data(), as: UTF8.self)
         }
@@ -48,7 +50,7 @@ enum Rehearsal {
             case "new": model.panel.draft = model.draft(name: arg, icon: model.brands.match(arg)?.key); model.panel.push(.new)
             case "edit": if let id = pick() { model.panel.push(.edit(id)) }
             case "card": if arg.isEmpty { model.panel.addCard() } else if let c = model.cards.first(where: { Say.spoken($0).contains(arg) }) { model.panel.push(.card(c.id)) }
-            case "coat": model.set { $0.coat = Coat(rawValue: arg) ?? .orange }
+            case "coat": model.set { $0.coat = Coat(rawValue: arg) ?? .patch }
             case "theme": model.set { $0.theme = MioTheme(rawValue: arg) ?? .auto }
             case "mail": Demo.mail(model, arg)
             case "note": _ = cards.show(Note(charges: model.active.prefix(Int(arg) ?? 1).map { Reminder(subscription: $0.id, charge: $0.next(from: model.today), date: Now.date) }, model: model, on: model.today))
@@ -64,11 +66,16 @@ enum Rehearsal {
                 if let w = NSApp.windows.first(where: { $0.title == "Mio" && $0.isVisible && $0.firstResponder is NSTextView }) ?? NSApp.windows.first(where: { $0.title == "Mio" && $0.isVisible }), let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: arg == "esc" ? [] : .command, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code) { if arg != "esc" { _ = w.performKeyEquivalent(with: e) } else if !panel.key(e) { w.sendEvent(e) } }
             case "icon": if let b = status.item.button, let rep = b.bitmapImageRepForCachingDisplay(in: b.bounds) { b.cacheDisplay(in: b.bounds, to: rep); try? rep.representation(using: .png, properties: [:])?.write(to: URL(filePath: arg)) }
             case "lang": model.set { $0.language = arg }
-            case "appicon": IconArt.stage()
+            case "appicon": IconArt.save(to: arg)
             case "icons":
                 let all = model.brands.all, grid = LazyVGrid(columns: Array(repeating: GridItem(.fixed(74)), count: 18), spacing: 10) { ForEach(all, id: \.key) { b in VStack(spacing: 4) { BrandIcon(b, name: b.title, size: 46); Text(b.title).font(.system(size: 10)).lineLimit(1) } } }.padding(16).background(.white)
                 let r = ImageRenderer(content: grid); r.scale = 1.4
                 if let image = r.cgImage, let out = CGImageDestinationCreateWithURL(URL(filePath: arg) as CFURL, "public.png" as CFString, 1, nil) { CGImageDestinationAddImage(out, image, nil); CGImageDestinationFinalize(out) }
+            // 菜单栏换成深色或浅色；什么都不写，就说出图标现在的样子：两眼之间填了色是实心的脸，后面的数是一共涂了多少，花纹不同数就不同
+            case "bar":
+                guard let b = status.item.button else { break }
+                if !arg.isEmpty { b.appearance = NSAppearance(named: arg == "dark" ? .vibrantDark : .vibrantLight) }
+                else if let rep = b.bitmapImageRepForCachingDisplay(in: b.bounds) { b.cacheDisplay(in: b.bounds, to: rep); func ink(_ x: Int, _ y: Int) -> CGFloat { rep.colorAt(x: x, y: y)?.alphaComponent ?? 0 }; print("脸", ink(rep.pixelsWide / 2, rep.pixelsHigh * 10 / 22) > 0.5 ? "实心" : "描边", Int((0..<rep.pixelsHigh).reduce(0) { sum, y in (0..<rep.pixelsWide).reduce(sum) { $0 + ink($1, y) } } * 10)) }
             // 图标该在哪、实际画在哪，两个应当一样
             case "aligned": if let b = status.item.button, let l = b.layer { print("图标 \(NSStringFromRect(b.frame)) 画在 \(NSStringFromRect(l.frame))") } else { print("图标 没有图层") }
             case "where": print("图标在 \(status.frame.map { "\(Int($0.midX)) \(Int(NSScreen.screens[0].frame.maxY - $0.midY)) \(Int($0.width)) \(Int($0.height))" } ?? "没露出来")")
@@ -142,6 +149,10 @@ enum Rehearsal {
             case "hit":
                 let n = arg.split(separator: " ").compactMap { Double($0) }
                 if let w = NSApp.windows.first(where: { $0.title == "Mio" && $0.isVisible }), let root = w.contentView?.superview { print("点到", root.hitTest(NSPoint(x: n[0], y: w.frame.height - n[1])).map { String(describing: type(of: $0)) } ?? "空") }
+            // 在窗口的这个位置按下、松开鼠标。窗口没在最前面，系统不会转发，直接递过去
+            case "down", "up":
+                let n = arg.split(separator: " ").compactMap { Double($0) }
+                if let w = NSApp.windows.first(where: { $0.title == "Mio" && $0.isVisible }), let e = NSEvent.mouseEvent(with: p[0] == "down" ? .leftMouseDown : .leftMouseUp, location: NSPoint(x: n[0], y: w.frame.height - n[1]), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) { w.sendEvent(e) }
             case "clock":
                 // 从点下去到第一帧画完用了多少毫秒
                 let t = ContinuousClock.now

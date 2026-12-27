@@ -222,7 +222,7 @@ final class App: NSObject, NSApplicationDelegate {
         if new.primaryOnly != old.primaryOnly { model.mail.show(primaryOnly: new.primaryOnly) }
     }
 
-    private func updateIcon() { status.update(due: model.due.count, unread: model.mail.unread.count, stuck: model.mail.stuck, count: model.settings.showCount) }
+    private func updateIcon() { status.update(due: model.due.count, unread: model.mail.unread.count, stuck: model.mail.stuck, count: model.settings.showCount, coat: model.settings.coat) }
 
     private func menu() -> NSMenu {
         let m = NSMenu()
