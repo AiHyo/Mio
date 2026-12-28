@@ -16,6 +16,7 @@ VM = DEV / 'vm'; QEMU = next((DEV / 'qemu/root/qemu').iterdir()); ISO = DEV / 'd
 
 class Qmp:
     """和虚拟机的显示器、鼠标、键盘说话。"""
+    one = None
     def __init__(self):
         self.s = socket.socket(socket.AF_UNIX); self.s.settimeout(30); here = os.getcwd(); os.chdir(VM)  # 套接字的路径不能太长
         try: self.s.connect('qmp.sock')
@@ -101,8 +102,11 @@ class Lab:
 
 
 def running():
-    try: return Qmp()
-    except OSError: return None
+    """虚拟机只接一条线，一个脚本里大家共用"""
+    try:
+        Qmp.one = Qmp.one or Qmp(); Qmp.one('query-status')
+        return Qmp.one
+    except (OSError, ValueError): Qmp.one = None
 
 def boot(*extra):
     if running(): raise SystemExit('已经开着')

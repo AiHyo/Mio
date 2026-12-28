@@ -36,9 +36,11 @@ class Mio:
     def __init__(self, *args, put=True, exe=EXE, at='C:\\mio\\Mio.exe', data=None, now='2026-12-24T11:45', env=()):
         """data 是开始时有的数据；None 接着用上次的，{} 是什么都没有"""
         self.q = vm.running() or sys.exit('虚拟机没开'); home = f'{DATA}-{time.time_ns()}' if data is not None else Mio.home; Mio.home = home
-        if put: vm.Lab.put(str(exe), at)
+        if put:
+            vm.Lab.ps('Stop-Process -Name Mio -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 300')  # 上一轮留下的占着文件，换不了
+            vm.Lab.put(str(exe), at)
         if data: vm.Lab.put(json.dumps(data, ensure_ascii=False).encode(), home + '\\mio.json')
-        self.p = vm.Lab.Program(f'MIO_HOME={home}', *([f'MIO_NOW={moment(now)}'] if now else []), *env, '--', at, *args); self.out = queue.Queue(); self.log = []
+        self.p = vm.Lab.Program(f'MIO_HOME={home}', *([f'MIO_NOW={moment(now)}'] if now else []), *env, '--', at, *(args or ['--background'])); self.out = queue.Queue(); self.log = []
         threading.Thread(target=self._read, daemon=True).start()
     def _read(self):
         rest = ''
