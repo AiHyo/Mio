@@ -14,7 +14,7 @@ use crate::shell::window::{attribute, turn};
 pub struct Tip {
     hwnd: HWND,
     owner: HWND,
-    node: Option<Id>,
+    now: Option<(Id, String, RECT)>,
 }
 
 impl Tip {
@@ -33,7 +33,7 @@ impl Tip {
             send(TTM_SETTIPBKCOLOR, turn(back).0 as usize, 0);
             send(TTM_SETTIPTEXTCOLOR, turn(p.fg.mix(back, p.fg.a())).0 as usize, 0);
             send(TTM_SETMARGIN, 0, &raw const *&RECT { left: edge(6.0), top: edge(4.0), right: edge(6.0), bottom: edge(4.0) } as isize);
-            Ok(Self { hwnd, owner, node: None })
+            Ok(Self { hwnd, owner, now: None })
         }
     }
 
@@ -41,19 +41,19 @@ impl Tip {
 
     /// 鼠标现在指着谁。at 是它在窗口里的位置，像素
     pub fn point(&mut self, to: Option<(Id, &str, Rect)>) {
-        if to.map(|t| t.0) == self.node { return; }
+        let to = to.map(|(id, words, at)| (id, words, RECT { left: at.x as i32, top: at.y as i32, right: (at.x + at.w) as i32, bottom: (at.y + at.h) as i32 }));
+        if to == self.now.as_ref().map(|(id, words, at)| (*id, &**words, *at)) { return; }
         let tool = TTTOOLINFOW { cbSize: size_of::<TTTOOLINFOW>() as u32, hwnd: self.owner, uId: 1, ..Default::default() };
-        if self.node.is_some() { self.tell(TTM_DELTOOLW, &tool); }
-        self.node = to.map(|t| t.0);
-        let Some((_, words, at)) = to else { return };
+        if self.now.is_some() { self.tell(TTM_DELTOOLW, &tool); }
+        self.now = to.map(|(id, words, at)| (id, words.into(), at));
+        let Some((_, words, rect)) = to else { return };
         let mut words: Vec<u16> = words.encode_utf16().chain([0]).collect();
-        let rect = RECT { left: at.x as i32, top: at.y as i32, right: (at.x + at.w) as i32, bottom: (at.y + at.h) as i32 };
         self.tell(TTM_ADDTOOLW, &TTTOOLINFOW { rect, lpszText: PWSTR(words.as_mut_ptr()), ..tool });
     }
 
     /// 鼠标动了、按下了，都要转告它，它才知道停了多久、什么时候该收
     pub fn relay(&self, message: u32, x: i32, y: i32) {
-        if self.node.is_none() { return; }
+        if self.now.is_none() { return; }
         let m = MSG { hwnd: self.owner, message, lParam: LPARAM(((y as isize & 0xFFFF) << 16) | (x as isize & 0xFFFF)), ..Default::default() };
         unsafe { SendMessageW(self.hwnd, TTM_RELAYEVENT, None, Some(LPARAM(&raw const m as isize))) };
     }
