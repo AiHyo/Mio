@@ -78,6 +78,8 @@ pub struct Shell {
     worn: Option<Worn>,
     /// 点图标之前面板刚因为失去焦点收起，这一下就不该再弹开
     left: f64,
+    /// 应用自己排的事，已经约好的下一次
+    next: Option<f64>,
     /// 数据动过，窗口要重新摆
     stale: bool,
     /// 读屏软件已经念过的提示条、卡片
@@ -146,7 +148,7 @@ fn start() -> Result<()> {
                 return Ok(());
             }
         };
-        let mut shell = Shell { app, tray: Tray::default(), panel: None, window: None, card: None, menu: None, hooked: None, sight: Sight::Closed, locked: false, schedule: Schedule::default(), toasts: Toasts::default(), brief, called, held: false, worn: None, left: -1.0, stale: false, said: (0, 0), queue: None };
+        let mut shell = Shell { app, tray: Tray::default(), panel: None, window: None, card: None, menu: None, hooked: None, sight: Sight::Closed, locked: false, schedule: Schedule::default(), toasts: Toasts::default(), brief, called, held: false, worn: None, left: -1.0, next: None, stale: false, said: (0, 0), queue: None };
         shell.app.look = system::look();
         if !quiet { shell.app.orders.push(Order::Open); }
         if !brief { service::follow(); }
@@ -156,6 +158,7 @@ fn start() -> Result<()> {
             SetTimer(Some(HOME.get()), SILENT, 10_000, None);
         }
         shell.settle()?;
+        shell.arm();
         SHELL.set(Some(shell));
         #[cfg(feature = "rehearse")]
         rehearse::listen();
@@ -174,10 +177,21 @@ fn start() -> Result<()> {
 impl Shell {
     fn take(&mut self, e: Event) -> Result<()> {
         let quiet = matches!(e, Event::Move(..) | Event::Leave(_) | Event::Beat(_));
-        self.handle(e)?;
-        self.settle()?;
+        // 鼠标动个不停时，系统的定时器一直轮不上
+        if self.app.soonest().is_some_and(|t| t <= now()) { self.stale |= self.app.tick(now()); }
+        let done = self.handle(e).and_then(|()| self.settle());
+        self.arm();
+        done?;
         if !quiet { self.speak(None); }
         Ok(())
+    }
+
+    /// 应用自己排的事，约好下一次。没变就不动，反复重设会一直往后推
+    fn arm(&mut self) {
+        let next = self.app.soonest();
+        if next == self.next { return; }
+        self.next = next;
+        unsafe { if let Some(at) = next { SetTimer(Some(HOME.get()), TICK, ((at - now()) * 1000.0).max(0.0) as u32 + 10, None); } else { let _ = KillTimer(Some(HOME.get()), TICK); } }
     }
 
     /// 有读屏软件在听的话，把画面上有什么告诉它。fresh 是刚来问的那个窗口
@@ -242,7 +256,8 @@ impl Shell {
                 Ok(())
             }
             Event::Timer(h, TICK) if h == HOME.get() => {
-                self.stale |= self.app.tick(now());
+                // 可能早到了一点点，那就重新约
+                self.next = None;
                 Ok(())
             }
             Event::Timer(h, tray::MISSING) if h == HOME.get() => {
