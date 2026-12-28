@@ -125,6 +125,11 @@ def 全都不给时_问几封就停_下次再问():
     m = Man(g).live(); g.settle(); n = g.count('UID FETCH'); assert n <= 20, n; g.refuse = None; m.say('check'); m.until('能问了就都列出来', lambda: m.unread() == 30); m.quit()
 
 @scene
+def 前面几封一直不给_后面的也收得到():
+    g = Gmail(); m = Man(g).live(); g.settle(); g.refuse = tuple(f'UID FETCH {n}' for n in ['101', '102', '103', '104', '105', '106,']); [g.put(subject=f'不给的 {i}', quiet=True) for i in range(5)]; g.put('Chase <bank@example.com>', '账单', quiet=True); m.say('check'); g.settle(); m.say('check'); m.until('后面那封到了', lambda: m.fresh == [['账单']], 9)
+    g.refuse = None; m.say('check'); m.until('肯给了就补上', lambda: len(m.names()) == 6, 9); same(len(m.fresh), 2); m.quit()
+
+@scene
 def 有一封大得收不下_跳过它():
     g = Gmail(); g.put(subject='甲'); g.put(subject='长' * 1_000_000); g.put(subject='乙'); m = Man(g).live(); m.until('别的照样列出来', lambda: sorted(m.names()) == ['乙', '甲'] and m.state == 'live', 20); g.settle(); n = g.count('AUTHENTICATE'); assert n <= 4, n
     g.put('Chase <bank@example.com>', '账单'); m.until('照常收信', lambda: m.fresh == [['账单']]); same(g.count('AUTHENTICATE'), n); m.quit()

@@ -224,6 +224,8 @@ pub struct Mailman<W: Wire> {
     flooded: bool,
     single: bool,
     giants: HashSet<u32>,
+    /// Gmail 单独也不给的，下次排到最后再问，别挡着后面的
+    denied: HashSet<u32>,
 }
 
 struct Photo {
@@ -256,7 +258,7 @@ impl<W: Wire> Mailman<W> {
         Self {
             wire, line, tell: Box::new(tell), clock, pace: 1, account: account.into(), password: password.into(), trusted, shelf, primary_only,
             replies: VecDeque::new(), reader: Reader::default(), linked: false, shaky: None, tag: 0, intake: 0, asks: VecDeque::new(), shapes: HashMap::new(), photos: VecDeque::new(), bite: 200_000, bodies: HashMap::new(), order: vec![], eyed: None, missing: HashSet::new(), slips: 0,
-            inside: false, serving: false, arrived: false, changed: false, stale: true, count: 0, upcoming: 0, looks: vec![], waited: None, era: 0, noted: HashMap::new(), dirty: false, state: None, rounds: vec![], flooded: false, single: false, giants: HashSet::new(),
+            inside: false, serving: false, arrived: false, changed: false, stale: true, count: 0, upcoming: 0, looks: vec![], waited: None, era: 0, noted: HashMap::new(), dirty: false, state: None, rounds: vec![], flooded: false, single: false, giants: HashSet::new(), denied: HashSet::new(),
         }
     }
 
@@ -522,6 +524,7 @@ impl<W: Wire> Mailman<W> {
             self.line.desk.lock().unwrap().marks.clear();
             self.shapes.clear();
             self.giants.clear();
+            self.denied.clear();
             self.bodies.clear();
             self.order.clear();
             self.missing.clear();
@@ -764,14 +767,16 @@ impl<W: Wire> Mailman<W> {
         let mut heads = vec![];
         // 有一封取不了，就改成一封封取，别让它拖累其他的。连着几封都不给，是嫌我们问得多，下次再说
         let mut turned = 0;
-        for some in ids.chunks(if self.single { 1 } else { 100 }) {
+        let mut queue = ids.to_vec();
+        queue.sort_by_key(|id| self.denied.contains(id));
+        for some in queue.chunks(if self.single { 1 } else { 100 }) {
             if turned >= 5 { break; }
             match allowed(self.headers(some))? {
                 Some(r) => { heads.extend(r); turned = 0; }
-                None if some.len() == 1 => turned += 1,
+                None if some.len() == 1 => { self.denied.insert(some[0]); turned += 1; }
                 None => for id in some {
                     if turned >= 5 { break; }
-                    if let Some(r) = allowed(self.headers(&[*id]))? { heads.extend(r); turned = 0; } else { turned += 1; }
+                    if let Some(r) = allowed(self.headers(&[*id]))? { heads.extend(r); turned = 0; } else { self.denied.insert(*id); turned += 1; }
                 },
             }
         }
