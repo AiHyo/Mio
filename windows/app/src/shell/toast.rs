@@ -25,25 +25,31 @@ const GROUP: &HSTRING = h!("due");
 #[derive(Default)]
 pub struct Toasts {
     door: Option<u32>,
+    /// 登记不上。等用户换一次设置再试，不要每件事都试一遍
+    refused: bool,
     /// 通知中心里可能还留着几条
     left: bool,
 }
 
 impl Toasts {
     pub fn is_ready(&self) -> bool { self.door.is_some() }
+    pub fn is_settled(&self) -> bool { self.is_ready() || self.refused }
 
     /// 选了“系统通知”才登记，用猫的时候什么都不留
     pub fn begin(&mut self) -> Result<()> {
         if self.is_ready() { return Ok(()); }
+        self.refused = true;
         enroll()?;
         unsafe {
             CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
-            self.door = Some(CoRegisterClassObject(&CLASS, &IClassFactory::from(Factory), CLSCTX_LOCAL_SERVER, REGCLS_MULTIPLEUSE)?);
+            self.door = Some(CoRegisterClassObject(&CLASS, &IClassFactory::from(Factory), CLSCTX_LOCAL_SERVER, REGCLS_MULTIPLEUSE).inspect_err(|_| CoUninitialize())?);
         }
+        self.refused = false;
         self.left = true;
         Ok(())
     }
     pub fn end(&mut self) {
+        self.refused = false;
         let Some(door) = self.door else { return };
         self.clear();
         self.door = None;

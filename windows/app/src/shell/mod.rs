@@ -427,7 +427,7 @@ impl Shell {
     /// 跟上“谁来通知”：选了系统通知才去登记
     fn style(&mut self) {
         let want = self.app.settings().note_style == NoteStyle::System;
-        if want == self.toasts.is_ready() || self.called { return; }
+        if want == self.toasts.is_settled() || self.called { return; }
         if !want { return self.toasts.end(); }
         if let Err(e) = self.toasts.begin() { log(&e); }
         self.ask();
