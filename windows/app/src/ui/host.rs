@@ -355,9 +355,12 @@ impl Host {
         out
     }
 
+    /// 露在外面、能用的才找得到
+    fn reach(&self, id: Id) -> Option<&Node> { Some(self.tree.trail(id)).filter(|t| t.iter().all(|n| n.enabled))?.last().copied() }
+
     /// 不用鼠标点这一样
     pub fn press(&mut self, id: Id) -> Result<Option<Do>> {
-        let n = self.tree.find(id).filter(|n| n.enabled);
+        let n = self.reach(id);
         if let Some(id) = n.filter(|n| n.is_pet()).map(|n| n.id) {
             self.stage.tease(id, |c, t| c.pet(1.0, t));
             self.beat()?;
@@ -371,11 +374,11 @@ impl Host {
     }
     /// 不经过输入框，直接填好
     pub fn fill(&self, id: Id, words: String) -> Option<Do> {
-        let Kind::Field(f) = &self.tree.find(id).filter(|n| n.enabled)?.kind else { return None };
+        let Kind::Field(f) = &self.reach(id)?.kind else { return None };
         Some(Do::Type(f.change.clone(), words))
     }
     /// 键盘选在哪
-    pub fn focused(&self) -> Option<Id> { self.focus.filter(|_| self.ring) }
+    pub fn focused(&self) -> Option<Id> { self.focus.filter(|id| self.ring && self.reach(*id).is_some()) }
     /// 正在打字的是哪一格
     pub fn editing(&self) -> Option<Id> { self.edit.as_ref().map(|e| e.node) }
 
@@ -386,7 +389,7 @@ impl Host {
             VK_TAB if !keys.ctrl => if keys.shift { -1 } else { 1 },
             VK_DOWN | VK_RIGHT if arrows => 1,
             VK_UP | VK_LEFT if arrows && !keys.alt => -1,
-            VK_RETURN | VK_SPACE if self.edit.is_none() && self.ring && self.focus.is_some() => return Ok((true, self.press(self.focus.unwrap())?)),
+            VK_RETURN | VK_SPACE if self.edit.is_none() && self.focused().is_some() => return Ok((true, self.press(self.focus.unwrap())?)),
             VK_RETURN if self.edit.is_some() => {
                 let act = self.field().and_then(|f| f.enter.clone());
                 // 没有专门的事要做，就算打完了
@@ -394,8 +397,7 @@ impl Host {
                 return Ok((true, act.map(Do::Act)));
             }
             VK_RETURN => {
-                let mut act = None;
-                self.tree.trapped().unwrap_or(&self.tree).walk(&mut |n| if n.main && n.enabled { act.clone_from(&n.act); });
+                let act = self.stops().into_iter().filter_map(|id| self.reach(id)).rfind(|n| n.main).and_then(|n| n.act.clone());
                 return Ok((act.is_some(), act.map(Do::Act)));
             }
             VK_ESCAPE if self.edit.is_some() => {
