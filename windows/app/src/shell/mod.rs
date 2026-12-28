@@ -29,7 +29,7 @@ pub mod worker;
 mod wire;
 
 use std::cell::RefCell;
-use std::os::windows::io::OwnedHandle;
+use std::io::Write;
 
 use mio_core::T;
 use mio_core::database::NoteStyle;
@@ -98,7 +98,7 @@ pub struct Shell {
     /// 等系统的截图：看见过它的界面没有、又有几次没看见了
     snip: (bool, u32),
     /// 正在查新版、装新版的小进程
-    updater: Option<OwnedHandle>,
+    updater: Option<update::Worker>,
     /// 是系统叫起来的：不放图标，办完事就走
     brief: bool,
     /// 因为点了通知被叫起来，还没听到点的是什么
@@ -772,7 +772,11 @@ impl Shell {
     fn far(&mut self, f: Far) {
         let a = &mut self.app;
         match f {
-            Far::Update(line) => self.app.hear_update(&line),
+            Far::Update(line) => {
+                self.app.hear_update(&line);
+                // 点了头，它才动手换；从这里起，要走也不拦它
+                if line == "installing" && let Some((_, pen)) = &mut self.updater { let _ = pen.write_all(b"\n"); }
+            }
             Far::Seen(turn, seen) => a.seen(turn, seen),
             #[cfg(feature = "rehearse")]
             Far::Snipped(_) => {}

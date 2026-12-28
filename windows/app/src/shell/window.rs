@@ -33,6 +33,13 @@ thread_local! {
     static LEAVING: Cell<bool> = const { Cell::new(false) };
 }
 
+/// 开着的那个 Mio 的进程号
+pub fn home() -> Option<u32> {
+    let mut id = 0;
+    unsafe { GetWindowThreadProcessId(FindWindowW(w!("Mio"), w!("Mio.Home")).ok()?, Some(&mut id)) };
+    Some(id)
+}
+
 fn again_message() -> u32 { unsafe { RegisterWindowMessageW(w!("Mio.Again")) } }
 /// 告诉已经开着的那个 Mio：又有人点开了。它收下了才返回真
 pub fn knock() -> bool {

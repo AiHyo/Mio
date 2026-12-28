@@ -1,9 +1,9 @@
 //! 查新版、装新版。另开一个小进程去办，办完就走；它一行一行地说，Mio 听着：
 //!   check    found 版本号 | none | fail 几号
-//!   install  progress 0～1 | installing | swapped | none | fail 几号
+//!   install  progress 0～1 | installing | swapped | none | fail 几号。说完 installing，等 Mio 点了头才动手换
 //! 换好以后等 Mio 退出，再打开新的那份；新的开不起来，就把旧的换回来。
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader, Write, pipe};
+use std::io::{BufRead, BufReader, PipeWriter, Read, Write, pipe};
 use std::os::windows::io::{AsRawHandle, OwnedHandle};
 use std::os::windows::process::CommandExt;
 use std::path::Path;
@@ -22,6 +22,7 @@ use windows::core::*;
 use super::event::{Far, send};
 use super::system::home_words;
 use super::web::{self, Line, Miss, Want};
+use super::window;
 use super::worker::{end, late, launch};
 use crate::model::update::VERSION;
 
@@ -41,19 +42,25 @@ late! { "bcrypt.dll";
 
 // ---- Mio 这边 ----
 
+/// 去办的那个，和对它点头用的
+pub type Worker = (OwnedHandle, PipeWriter);
+
 /// 开一个去办，它说的话送回主线程
-pub fn start(install: bool) -> Result<OwnedHandle> {
+pub fn start(install: bool) -> Result<Worker> {
     let ((theirs, mine), (from, out)) = (pipe()?, pipe()?);
-    drop(mine);
     let worker = launch(&if install { format!("{UPDATE} install {}", std::process::id()) } else { format!("{UPDATE} check") }, &theirs, &out, None, false)?;
     drop((theirs, out));
     thread::spawn(move || {
         for l in BufReader::new(from).lines().map_while(std::io::Result::ok) { send(Far::Update(l)); }
         send(Far::Update(String::new()));
     });
-    Ok(worker)
+    Ok((worker, mine))
 }
-pub fn halt(worker: &OwnedHandle) { let _ = unsafe { TerminateProcess(HANDLE(worker.as_raw_handle()), 0) }; }
+/// 让它停下。没点过头的，还没动手，停在哪都不会坏
+pub fn halt((worker, _): &Worker) { let _ = unsafe { TerminateProcess(HANDLE(worker.as_raw_handle()), 0) }; }
+
+/// 装、换、卸，一次只办一样。等这么多毫秒还轮不到，回答假
+pub fn alone(patience: u32) -> bool { unsafe { CreateMutexW(None, false, w!("Mio.Changing")).is_ok_and(|m| WaitForSingleObject(m, patience) != WAIT_TIMEOUT) } }
 
 /// 收拾上次换下来的、下载到一半的。刚换好时旧的还没走干净，删不掉就回答假
 pub fn tidy() -> bool {
@@ -108,6 +115,8 @@ fn look() -> std::result::Result<(Line, Release), Word> {
 fn renew(owner: Option<u32>) -> std::result::Result<(), Word> {
     // 先拿住这个进程，它走了以后，号码会给别人用
     let boss = owner.and_then(|id| unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, id) }.ok());
+    // 正在装别的，或者 Mio 已经走了，就不换了：现在放在那儿的不一定还是这一版
+    if !alone(0) || boss.is_none_or(|b| unsafe { WaitForSingleObject(b, 0) } != WAIT_TIMEOUT) { return Err(BAD); }
     let (net, new) = look()?;
     let here = std::env::current_exe().map_err(|_| BAD)?;
     let (fresh, old) = (here.with_file_name(FRESH), here.with_file_name(OLD));
@@ -116,7 +125,7 @@ fn renew(owner: Option<u32>) -> std::result::Result<(), Word> {
     let done = download(&net, &new).and_then(|data| {
         file.write_all(&data).and_then(|()| file.sync_all()).map_err(|_| STUCK)?;
         drop(file);
-        if !say("installing") { return Err(BAD); }
+        if !say("installing") || end(STD_INPUT_HANDLE).read(&mut [0]).unwrap_or(0) == 0 { return Err(BAD); }
         swap(&here, &fresh).map_err(|_| BAD)
     });
     if let Err(w) = done {
@@ -124,10 +133,11 @@ fn renew(owner: Option<u32>) -> std::result::Result<(), Word> {
         return Err(w);
     }
     say("swapped");
-    if let Some(b) = boss { unsafe { WaitForSingleObject(b, 60_000) }; }
+    // 它卡住了走不掉。新的已经放好，下次打开就是
+    if boss.is_some_and(|b| unsafe { WaitForSingleObject(b, 60_000) } == WAIT_TIMEOUT) { return Ok(()); }
     if !stands(&here) {
-        let _ = fs::remove_file(&here).or_else(|_| fs::rename(&here, &fresh));
-        let _ = fs::rename(&old, &here);
+        let _ = patient(200, || fs::remove_file(&here).or_else(|_| fs::rename(&here, &fresh)));
+        let _ = patient(200, || fs::rename(&old, &here));
         let _ = wake(&here);
     }
     Ok(())
@@ -153,11 +163,11 @@ fn download(net: &Line, new: &Release) -> std::result::Result<Vec<u8>, Word> {
 pub fn swap(here: &Path, fresh: &Path) -> std::io::Result<()> {
     let old = here.with_file_name(OLD);
     let _ = fs::remove_file(&old);
-    patient(|| fs::rename(here, &old))?;
-    patient(|| fs::rename(fresh, here)).inspect_err(|_| { let _ = fs::rename(&old, here); })
+    patient(20, || fs::rename(here, &old))?;
+    patient(20, || fs::rename(fresh, here)).inspect_err(|_| { let _ = patient(200, || fs::rename(&old, here)); })
 }
-fn patient(act: impl Fn() -> std::io::Result<()>) -> std::io::Result<()> {
-    for _ in 0..20 {
+fn patient(times: usize, act: impl Fn() -> std::io::Result<()>) -> std::io::Result<()> {
+    for _ in 0..times {
         if act().is_ok() { return Ok(()); }
         thread::sleep(Duration::from_millis(150));
     }
@@ -166,14 +176,21 @@ fn patient(act: impl Fn() -> std::io::Result<()>) -> std::io::Result<()> {
 
 fn wake(exe: &Path) -> std::io::Result<Child> { Command::new(exe).raw_arg(home_words()).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() }
 
-/// 打开新的，看它三秒：被系统拦下的、一开就倒的，都不算
+/// 打开新的，看它三秒：被系统拦下的、一开就倒的、半天没准备好的，都不算
 fn stands(exe: &Path) -> bool {
     let Ok(mut new) = wake(exe) else { return false };
-    for _ in 0..30 {
-        if let Ok(Some(done)) = new.try_wait() { return done.success(); }
+    let start = Instant::now();
+    loop {
         thread::sleep(Duration::from_millis(100));
+        let gone = matches!(new.try_wait(), Ok(Some(_)));
+        if !gone && start.elapsed() < Duration::from_secs(3) { continue; }
+        // 人自己先点开了一份，这份会让给它，自己走掉
+        if window::home().is_some() { return true; }
+        if gone || start.elapsed() > Duration::from_secs(30) {
+            let _ = new.kill();
+            return false;
+        }
     }
-    true
 }
 
 fn hash(data: &[u8]) -> Option<[u8; 32]> {

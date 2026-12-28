@@ -8,6 +8,7 @@ use mio_core::T;
 use mio_core::database::Settings;
 use mio_core::language as say;
 use mio_core::update::{PAGE, is_newer};
+use windows::Win32::Foundation::ERROR_BUSY;
 use windows::Win32::System::Com::*;
 use windows::Win32::System::Registry::*;
 use windows::Win32::System::Threading::CREATE_NO_WINDOW;
@@ -52,8 +53,23 @@ pub fn greet() -> bool {
     true
 }
 
-fn install(mine: &[u8]) -> Result<()> {
+/// 请开着的退出，再等正在更新的办完。更新完会打开新的，也请它退出
+fn clear() -> Result<()> {
     window::dismiss(5_000);
+    if !update::alone(40_000) { return Err(ERROR_BUSY.to_hresult().into()); }
+    window::dismiss(5_000);
+    Ok(())
+}
+
+/// 打开装好的那份，让它的面板能到最前面来
+fn open(exe: &Path) -> Result<()> {
+    let new = Command::new(exe).spawn()?;
+    let _ = unsafe { AllowSetForegroundWindow(new.id()) };
+    Ok(())
+}
+
+fn install(mine: &[u8]) -> Result<()> {
+    clear()?;
     let (exe, fresh) = (place(), place().with_file_name(update::FRESH));
     if let Some(p) = exe.parent() { fs::create_dir_all(p)?; }
     // 照内容写一份，不照文件复制：复制会把“从网上下载”的记号也带过去，每次打开都要问
@@ -61,10 +77,7 @@ fn install(mine: &[u8]) -> Result<()> {
     if exe.exists() { update::swap(&exe, &fresh)?; } else { fs::rename(&fresh, &exe)?; }
     register(&exe, mine.len())?;
     service::rehome(&exe);
-    let new = Command::new(&exe).spawn()?;
-    // 让它的面板能到最前面来
-    let _ = unsafe { AllowSetForegroundWindow(new.id()) };
-    Ok(())
+    open(&exe)
 }
 
 /// 让“已安装的应用”和开始菜单里有它
@@ -96,7 +109,10 @@ pub fn follow() {
 pub fn remove() {
     say::choose(&Settings::default(), &languages());
     let Some((0, all)) = ask(&Ask { title: T!("卸载 Mio？"), text: T!("以后不再提醒，也不再收新邮件。存着的 Gmail 密码会一起删掉。"), buttons: &[T!("卸载"), T!("取消")], tick: Some(T!("订阅和设置也一起删掉")) }) else { return };
-    window::dismiss(5_000);
+    if let Err(e) = clear() {
+        ask(&Ask { title: T!("没有卸载成"), text: &e.to_string(), buttons: &[T!("知道了")], tick: None });
+        return;
+    }
     toast::erase();
     schedule::erase();
     secrets::erase();

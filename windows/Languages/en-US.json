@@ -55,6 +55,7 @@
  "更新到 %@？": "Update to version %@?",
  "现在装着的是 %@。": "Version %@ is installed now. ",
  "没有装成": "Mio couldn’t be installed",
+ "没有卸载成": "Couldn’t uninstall",
  "卸载 Mio？": "Uninstall Mio?",
  "以后不再提醒，也不再收新邮件。存着的 Gmail 密码会一起删掉。": "Reminders and new mail notices will stop. The saved Gmail password is deleted too.",
  "卸载": "Uninstall",

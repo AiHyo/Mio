@@ -58,11 +58,15 @@ def checks():
     same(ask('check', env=['MIO_PICS=10.0.2.2:9', ENV[1]]), ['fail 2001'], '连不上')
 
 def refusals():
-    put(OLD); before = [f'Mio.exe={size(OLD)}']; last = lambda: ask('install', '0')[-1]
+    put(OLD); before = [f'Mio.exe={size(OLD)}']; boss = vm.Lab.ps('(Get-Process explorer)[0].Id').strip(); last = lambda who=boss: ask('install', who)[-1]
     shelf(give=lambda d: d[:5000] + bytes([d[5000] ^ 1]) + d[5001:]); same((last(), files()), ('fail 4005', before), '安装包改过一个字节')
     shelf(give=lambda d: d[:-1000]); same((last(), files()), ('fail 4005', before), '安装包少一截')
     shelf(give=lambda d: d + b'0' * 1000); same((last()[:4], files()), ('fail', before), '安装包多一截')
     shelf(host='example.com'); same((last(), files(), any('example.com' in a for a in Hub.asked)), ('fail 2001', before, False), '安装包被转去别的网站')
+    shelf(); same((last('0'), files(), fetched()), ('fail 4005', before, False), 'Mio 已经走了，就不下载')
+    p = vm.Lab.Program(*ENV, '--', LAB + '\\Mio.exe', '--update', 'install', boss); p.s.settimeout(60); out = b''
+    while b'installing' not in out: out += p.read()[1]
+    time.sleep(1); ready = files(); p.close(); time.sleep(2); same((ready, files()), ([*before, f'Mio.new.exe={size(NEW)}'], before), 'Mio 没点头，下载好了也不换；它走了，就收拾干净')
     vm.Lab.ps(f"icacls '{LAB}' /deny 'mio:(WD,AD)' | Out-Null"); shelf(); got = last(); vm.Lab.ps(f"icacls '{LAB}' /remove:d mio | Out-Null"); same((got, files()), ('fail 1005', before), '文件夹不让改')
 
 def version(): return vm.Lab.ps(f"(Get-Process Mio -ErrorAction SilentlyContinue | ? {{$_.Path -eq '{LAB}\\Mio.exe'}} | % {{ $_.MainModule.FileVersionInfo.FileVersion }}) -join ','").strip()
