@@ -412,7 +412,7 @@ impl Host {
                 return Ok((true, act.map(Do::Act)));
             }
             VK_PRIOR | VK_NEXT | VK_HOME | VK_END if self.edit.is_none() => {
-                if let Some((id, r)) = self.rolls.iter().find(|(id, r)| r.most > 0.0 && !self.tree.trail(**id).iter().any(|n| n.covered)).map(|(id, r)| (*id, *r)) {
+                if let Some((id, r)) = self.rolls.iter().find(|(id, r)| r.most > 0.0 && !self.tree.trail(**id).is_empty()).map(|(id, r)| (*id, *r)) {
                     let page = self.tree.find(id).map_or(0.0, |n| n.rect.h * 0.85);
                     self.roll(id, match key { VK_PRIOR => r.y - page, VK_NEXT => r.y + page, VK_HOME => 0.0, _ => r.most }, true)?;
                 }
@@ -429,6 +429,7 @@ impl Host {
     }
 
     pub fn focus_on(&mut self, id: Id) -> Result<()> {
+        if self.reach(id).is_none() { return Ok(()); }
         self.leave_edit()?;
         (self.focus, self.ring) = (Some(id), true);
         self.reveal(id)?;

@@ -132,21 +132,23 @@ struct Voice {
 impl Voice {
     fn other(&self, id: u64) -> IRawElementProviderFragment { Self { list: self.list.clone(), id }.into() }
     /// 已经不在画面上的，照系统的规矩回答“没有了”
-    fn item(&self) -> Result<Item> { self.list.lock().unwrap().items.iter().find(|i| i.id == self.id).cloned().ok_or_else(|| HRESULT(UIA_E_ELEMENTNOTAVAILABLE as i32).into()) }
-    fn hwnd(&self) -> isize { self.list.lock().unwrap().hwnd }
+    fn item(&self) -> Result<Item> { self.list.lock().unwrap().items.iter().find(|i| i.id == self.id).cloned().ok_or_else(lost) }
+    /// 窗口没了也一样
+    fn hwnd(&self) -> Result<isize> { Some(self.list.lock().unwrap().hwnd).filter(|h| *h != 0).ok_or_else(lost) }
     /// 窗口里的左上角在屏幕上的哪里
-    fn origin(&self) -> (f64, f64) {
+    fn origin(&self) -> Result<(f64, f64)> {
         let mut at = POINT::default();
-        let _ = unsafe { ClientToScreen(HWND(self.hwnd() as _), &mut at) };
-        (f64::from(at.x), f64::from(at.y))
+        let _ = unsafe { ClientToScreen(HWND(self.hwnd()? as _), &mut at) };
+        Ok((f64::from(at.x), f64::from(at.y)))
     }
     fn press(&self) -> Result<()> {
         self.item()?;
-        send(Far::Press(self.hwnd(), self.id));
+        send(Far::Press(self.hwnd()?, self.id));
         Ok(())
     }
 }
 
+fn lost() -> Error { HRESULT(UIA_E_ELEMENTNOTAVAILABLE as i32).into() }
 /// 没有就回答“没有”，不算出错
 fn none<T>() -> Result<T> { Err(Error::empty()) }
 
@@ -166,6 +168,7 @@ impl IRawElementProviderSimple_Impl for Voice_Impl {
     }
     fn GetPropertyValue(&self, property: UIA_PROPERTY_ID) -> Result<VARIANT> {
         if self.id == 0 {
+            self.hwnd()?;
             return Ok(match property {
                 UIA_NamePropertyId => self.list.lock().unwrap().name.as_str().into(),
                 UIA_ControlTypePropertyId => UIA_WindowControlTypeId.0.into(),
@@ -195,11 +198,12 @@ impl IRawElementProviderSimple_Impl for Voice_Impl {
             _ => VARIANT::default(),
         })
     }
-    fn HostRawElementProvider(&self) -> Result<IRawElementProviderSimple> { if self.id == 0 { unsafe { UiaHostProviderFromHwnd(HWND(self.hwnd() as _)) } } else { none() } }
+    fn HostRawElementProvider(&self) -> Result<IRawElementProviderSimple> { if self.id == 0 { unsafe { UiaHostProviderFromHwnd(HWND(self.hwnd()? as _)) } } else { none() } }
 }
 
 impl IRawElementProviderFragment_Impl for Voice_Impl {
     fn Navigate(&self, to: NavigateDirection) -> Result<IRawElementProviderFragment> {
+        self.hwnd()?;
         let next = {
             let l = self.list.lock().unwrap();
             let id = |i: Option<usize>| i.and_then(|i| l.items.get(i)).map(|i| i.id);
@@ -226,12 +230,12 @@ impl IRawElementProviderFragment_Impl for Voice_Impl {
     fn BoundingRectangle(&self) -> Result<UiaRect> {
         // 整个窗口有多大，系统自己知道
         if self.id == 0 { return Ok(UiaRect::default()); }
-        let ([x, y, width, height], (left, top)) = (self.item()?.at, self.origin());
+        let ([x, y, width, height], (left, top)) = (self.item()?.at, self.origin()?);
         Ok(UiaRect { left: left + x, top: top + y, width, height })
     }
     fn GetEmbeddedFragmentRoots(&self) -> Result<*mut SAFEARRAY> { Ok(std::ptr::null_mut()) }
     fn SetFocus(&self) -> Result<()> {
-        if self.id != 0 { send(Far::Focus(self.hwnd(), self.id)); }
+        if self.id != 0 { send(Far::Focus(self.hwnd()?, self.id)); }
         Ok(())
     }
     fn FragmentRoot(&self) -> Result<IRawElementProviderFragmentRoot> { self.other(0).cast() }
@@ -239,7 +243,7 @@ impl IRawElementProviderFragment_Impl for Voice_Impl {
 
 impl IRawElementProviderFragmentRoot_Impl for Voice_Impl {
     fn ElementProviderFromPoint(&self, x: f64, y: f64) -> Result<IRawElementProviderFragment> {
-        let (left, top) = self.origin();
+        let (left, top) = self.origin()?;
         let (x, y) = (x - left, y - top);
         let found = self.list.lock().unwrap().items.iter().rev().find(|i| x >= i.at[0] && y >= i.at[1] && x < i.at[0] + i.at[2] && y < i.at[1] + i.at[3]).map_or(0, |i| i.id);
         Ok(self.other(found))
@@ -267,7 +271,7 @@ impl ISelectionItemProvider_Impl for Voice_Impl {
 impl IValueProvider_Impl for Voice_Impl {
     fn SetValue(&self, words: &PCWSTR) -> Result<()> {
         self.item()?;
-        send(Far::Fill(self.hwnd(), self.id, unsafe { words.to_string()? }));
+        send(Far::Fill(self.hwnd()?, self.id, unsafe { words.to_string()? }));
         Ok(())
     }
     fn Value(&self) -> Result<BSTR> { Ok(self.item()?.value.unwrap_or_default().into()) }
