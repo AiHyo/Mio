@@ -77,8 +77,12 @@ fn pass(orders: Receiver<Parcel>, mut to: PipeWriter) { for p in orders { if p.w
 
 fn listen(id: usize, mut from: PipeReader) {
     let mut head = [0; Answer::SIZE];
+    // 小进程要是被坏图片搞乱了，说个不停，也不跟着往内存里装
+    let mut room = 400_000_000usize;
     while from.read_exact(&mut head).is_ok() {
         let Some(a) = Answer::read(&head) else { return };
+        let Some(left) = room.checked_sub(a.across as usize * a.down as usize * 4 + 1000) else { return };
+        room = left;
         let mut pixels = vec![0; a.across as usize * a.down as usize * 4];
         if from.read_exact(&mut pixels).is_err() { return; }
         send(Far::Picture(id, a, pixels));
