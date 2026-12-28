@@ -207,6 +207,7 @@ impl App {
         self.refresh_day();
         let (what, list) = words.split_once('|').unwrap_or((words, ""));
         let list: Vec<_> = list.split(';').filter_map(|x| x.split_once('|').and_then(|(id, day)| Some((Id::parse(id)?, Day::parse(day)?)))).collect();
+        if !matches!(what, "ok" | "paid" | "two" | "tomorrow") { return self.orders.push(Order::Home); }
         for &(id, day) in &list {
             let day = Some(day);
             match what {
