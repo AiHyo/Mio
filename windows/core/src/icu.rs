@@ -1,10 +1,12 @@
 //! 文字规则用系统自带的 ICU：Windows 的 icu.dll 和 macOS 的 libicucore 是同一套，正则的写法和 Mac 版逐字一样。
 //! Windows 上第一次用到才载入，平时不占内存。
-use std::ffi::c_void;
+use std::ffi::{c_char, c_void};
 use std::sync::{LazyLock, Mutex};
 
 type Code = i32;
 type Unit = u16;
+/// 遇到解不了的字节时问一声
+type Stop = unsafe extern "C" fn(*const c_void, *mut c_void, *const c_char, i32, i32, *mut Code);
 
 macro_rules! icu {
     ($($name:ident($($arg:ident: $ty:ty),*) $(-> $ret:ty)?;)*) => {
@@ -53,6 +55,13 @@ icu! {
     unorm2_normalize(form: *const c_void, src: *const Unit, length: i32, dest: *mut Unit, capacity: i32, code: *mut Code) -> i32;
     utrans_openU(id: *const Unit, length: i32, direction: i32, rules: *const Unit, count: i32, error: *mut c_void, code: *mut Code) -> *mut c_void;
     utrans_transUChars(t: *const c_void, text: *mut Unit, length: *mut i32, capacity: i32, start: i32, limit: *mut i32, code: *mut Code);
+    ucnv_open(name: *const c_char, code: *mut Code) -> *mut c_void;
+    ucnv_setToUCallBack(c: *mut c_void, new: Stop, context: *const c_void, old: *mut Stop, before: *mut *const c_void, code: *mut Code);
+    ucnv_toUChars(c: *mut c_void, dest: *mut Unit, capacity: i32, src: *const c_char, length: i32, code: *mut Code) -> i32;
+    ucnv_close(c: *mut c_void);
+    uidna_openUTS46(options: u32, code: *mut Code) -> *mut c_void;
+    uidna_nameToASCII(idna: *const c_void, name: *const Unit, length: i32, dest: *mut Unit, capacity: i32, info: *mut c_void, code: *mut Code) -> i32;
+    uidna_close(idna: *mut c_void);
 }
 
 fn wide(s: &str) -> Vec<Unit> { s.encode_utf16().collect() }
@@ -179,3 +188,35 @@ pub fn trim(s: &str) -> &str { s.trim_matches(|c: char| c.is_whitespace() || c =
 
 /// 连着的空白并成一个空格，头尾的去掉
 pub fn words(s: &str) -> String { s.split_whitespace().collect::<Vec<_>>().join(" ") }
+
+/// 按这种字符集还原成文字。不认识这种字符集，或者有一处对不上，返回空
+pub fn decode(bytes: &[u8], charset: &str) -> Option<String> {
+    // 日文标题分几段寄来，接在一起时中间会有一段空的，那不算错
+    unsafe extern "C" fn stop(_: *const c_void, _: *mut c_void, _: *const c_char, _: i32, reason: i32, code: *mut Code) { if reason == 2 { unsafe { *code = 0 } } }
+    let (name, mut code) = (std::ffi::CString::new(charset).ok()?, 0);
+    unsafe {
+        let c = ucnv_open(name.as_ptr(), &mut code);
+        if code > 0 || c.is_null() { return None; }
+        ucnv_setToUCallBack(c, stop, std::ptr::null(), std::ptr::null_mut(), std::ptr::null_mut(), &mut code);
+        let mut out = vec![0; bytes.len() * 2 + 16];
+        let n = ucnv_toUChars(c, out.as_mut_ptr(), out.len() as i32, bytes.as_ptr().cast(), bytes.len() as i32, &mut code);
+        ucnv_close(c);
+        // 有几种字符集里空着的位置，会变成没有意义的控制字符，那也是对不上
+        if code > 0 || out[..n as usize].iter().any(|u| (0x80..0xA0).contains(u)) { None } else { String::from_utf16(&out[..n as usize]).ok() }
+    }
+}
+
+/// 网站名里的中文、日文换成 xn-- 开头的写法
+pub fn ascii_host(host: &str) -> Option<String> {
+    #[repr(C)]
+    struct Info(i16, i8, i8, u32, i32, i32);
+    let (src, mut out, mut code, mut info) = (wide(host), [0; 256], 0, Info(16, 0, 0, 0, 0, 0));
+    unsafe {
+        // 和浏览器一样：查写法、查连接符，ß 不拆
+        let idna = uidna_openUTS46(0x3C, &mut code);
+        if code > 0 { return None; }
+        let n = uidna_nameToASCII(idna, src.as_ptr(), src.len() as i32, out.as_mut_ptr(), 256, (&raw mut info).cast(), &mut code);
+        uidna_close(idna);
+        (code <= 0 && info.3 == 0 && n > 0).then(|| String::from_utf16_lossy(&out[..n as usize]))
+    }
+}

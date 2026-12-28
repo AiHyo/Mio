@@ -7,6 +7,7 @@ pub mod day;
 pub mod icu;
 pub mod id;
 pub mod language;
+pub mod mail;
 pub mod money;
 pub mod quick;
 pub mod reminders;

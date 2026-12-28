@@ -48,3 +48,32 @@ pub fn find(text: &str) -> Option<(&'static Brand, Range<usize>)> {
 }
 
 pub fn matching(name: &str) -> Option<&'static Brand> { find(name).map(|(b, _)| b) }
+
+/// 发件人的图标，只认邮箱地址的域名，名字谁都能乱写。几个服务共用一个域名时，才按名字分
+pub fn sender(name: &str, address: &str) -> Option<&'static Brand> {
+    let host = address.rsplit('@').next().unwrap_or("").to_lowercase();
+    if is_personal(&host) { return None; }
+    let site = base(&host);
+    let label = site.split('.').next().unwrap_or("");
+    let those: Vec<_> = ALL.iter().filter(|b| b.mail.contains(&site.as_str()) || b.manage.is_some_and(|m| base(m.split('/').filter(|p| !p.is_empty()).nth(1).unwrap_or("")) == site)).collect();
+    if those.is_empty() { return None; }
+    let named = matching(name);
+    those.iter().copied().find(|b| Some(*b) == named).or_else(|| those.iter().copied().find(|b| b.names.contains(&label))).or(if those.len() == 1 { Some(those[0]) } else { None })
+}
+
+/// 谁都能注册的邮箱，说明不了是哪家公司
+pub fn is_personal(host: &str) -> bool {
+    let mut labels = host.split('.').filter(|l| !l.is_empty());
+    let first = labels.next().unwrap_or("");
+    // 后面几个是每个国家各有一个的：yahoo.co.jp、hotmail.fr
+    MAILBOXES.split(' ').any(|m| m == host) || labels.clone().count() < 3 && ["hotmail", "outlook", "live", "yahoo", "gmx", "yandex"].contains(&first) && labels.all(|l| l.chars().count() < 4)
+}
+const MAILBOXES: &str = "gmail.com googlemail.com msn.com icloud.com me.com mac.com ymail.com rocketmail.com aol.com aim.com qq.com vip.qq.com foxmail.com 163.com vip.163.com 126.com vip.126.com yeah.net sina.com vip.sina.com sina.cn sohu.com 139.com 189.cn wo.cn 21cn.com tom.com aliyun.com proton.me protonmail.com pm.me tutanota.com tutamail.com tuta.com tuta.io hey.com fastmail.com fastmail.fm zoho.com zohomail.com duck.com mail.com web.de t-online.de freenet.de laposte.net orange.fr free.fr libero.it mail.ru bk.ru list.ru inbox.ru ya.ru naver.com hanmail.net daum.net docomo.ne.jp ezweb.ne.jp au.com softbank.ne.jp i.softbank.jp rediffmail.com comcast.net verizon.net att.net";
+
+/// mail.example.co.uk → example.co.uk
+pub fn base(host: &str) -> String {
+    let host = host.to_lowercase();
+    let p: Vec<_> = host.split('.').filter(|l| !l.is_empty()).collect();
+    let n = if p.len() > 2 && p[p.len() - 1].chars().count() == 2 && ["co", "com", "net", "org", "gov", "edu", "ac"].contains(&p[p.len() - 2]) { 3 } else { 2 };
+    p[p.len().saturating_sub(n)..].join(".")
+}
