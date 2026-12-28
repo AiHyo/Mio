@@ -287,6 +287,50 @@ fn trouble_when_disk_refuses() {
     assert!(!a.saved);
     a.tick(now() + 0.01);
     assert!(toast(&a).starts_with("没有存上："), "{}", toast(&a));
+    // 磁盘好了，退出前再试一次就存上了
+    fs::rename(dir.join("Backups"), dir.join("file")).unwrap();
+    assert!(!stored(&a).settings.show_count);
+    a.flush();
+    assert!(stored(&a).settings.show_count);
+}
+
+#[test]
+fn restore_cuts_old_ties() {
+    let mut a = app();
+    let id = put(&mut a, "Claude", "20", "2026-12-29");
+    let file = a.export();
+    a.handle(id, None, Some(AT));
+    a.push(AT, Page::Edit(id));
+    a.offer(file.as_bytes(), Where::Window);
+    let ask = a.window.ask.clone().unwrap();
+    (ask.choices[1].act)(&mut a);
+    assert!(a.panel.pages.is_empty() && !a.undo_last(AT) && sub(&a, id).handled.is_none());
+}
+
+#[test]
+fn export_leaves_neighbours_alone() {
+    let (a, dir) = (app(), folder());
+    a.export_to(&dir.join("Mio.json")).unwrap();
+    a.export_to(&dir.join("Mio.json")).unwrap();
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+    assert!(a.export_to(&dir.join("没有这个文件夹").join("Mio.json")).is_err());
+}
+
+#[test]
+fn merged_note_drops_what_is_settled() {
+    let (mut a, id) = due_app(9 * 60);
+    let first = a.duty(Scene::default()).now;
+    a.present(a.note(&first, false).unwrap());
+    a.rise(0.0);
+    run(&mut a, 0.6);
+    let other = put(&mut a, "iCloud+", "9.99", "2026-12-26");
+    let more = [mio_core::reminders::Reminder { subscription: other, charge: sub(&a, other).next(a.today), date: a.now(), reached: None }];
+    a.present(a.note(&more, false).unwrap());
+    // 收起的这一会儿里，在面板上点了“知道了”
+    a.handle(id, None, None);
+    a.handle(other, None, None);
+    run(&mut a, 0.5);
+    assert!(a.show.is_none());
 }
 
 #[test]
@@ -432,7 +476,10 @@ fn toast_says_and_does() {
     // 送回来的话认不得，也只是打开面板
     let (mut a, _) = due_app(9 * 60);
     a.clicked("ok|不是编号|2026-12-28");
-    assert_eq!((a.subs().iter().all(|s| s.handled.is_none()), a.orders.len()), (true, 1));
+    let words = format!("以后才有的|{}|2026-12-28", a.subs()[0].id);
+    a.clicked(&words);
+    assert!(a.subs()[0].snooze.is_none());
+    assert_eq!((a.subs().iter().all(|s| s.handled.is_none()), a.orders.len()), (true, 2));
     // 样品不带按钮
     assert!(a.toast_acts(&a.sample().unwrap()).is_empty());
 }
