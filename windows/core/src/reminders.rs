@@ -126,6 +126,25 @@ impl Plan<'_> {
         out
     }
 
+    /// 下一次提醒在什么时候，隔多久的都算。paid 是试用转成正常扣款以后改用的提前天数
+    pub fn next(&self, all: &[Subscription], now: Moment, paid: impl Fn(&Subscription) -> Vec<i64>) -> Option<Moment> {
+        let today = Day::of(now, self.zone);
+        let first = |s: &Subscription| {
+            let mut charge = s.next(today);
+            let regular = s.trial.then(|| Subscription { trial: false, leads: paid(s), ..s.clone() });
+            let mut best: Option<Moment> = None;
+            loop {
+                let s = regular.as_ref().filter(|_| charge.index > 0).unwrap_or(s);
+                // 再往后的期次，最早的一条也比找到的晚
+                if best.is_some_and(|b| charge.day - s.longest_lead().max(0) > Day::of(b, self.zone)) { return best; }
+                best = best.into_iter().chain(self.moments(s, charge).into_iter().find(|m| *m > now)).min();
+                if best.is_none() && charge.index > 0 && s.leads.is_empty() { return None; }
+                charge = s.charge(charge.index + 1);
+            }
+        };
+        all.iter().filter(|s| s.ended.is_none()).filter_map(first).min()
+    }
+
     /// “稍后”能选的时间。只给扣款日之前的；当天扣款的，只给当天之内的。
     pub fn later(&self, charge: Charge, now: Moment) -> Vec<(Later, Moment)> {
         let today = Day::of(now, self.zone);

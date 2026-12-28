@@ -392,6 +392,40 @@ mod 提醒 {
         assert_eq!([after(23, 0), after(0, 30), after(8, 30), after(22, 59)], [at(TODAY + 1, 8, 30), at(TODAY, 8, 30), at(TODAY, 8, 30), at(TODAY, 22, 59)]);
     }
 
+    /// 只求最早一条的，和列出一年多再取第一条的，答案一样
+    #[test]
+    fn 下一次提醒_两种算法一样() {
+        let mut seed = 20_261_224u64;
+        let mut roll = |n: i64| { seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407); (seed >> 33) as i64 % n };
+        for _ in 0..20_000 {
+            let now = at(TODAY, roll(24), roll(60));
+            let all: Vec<_> = (0..1 + roll(4))
+                .map(|_| {
+                    let unit = [Unit::Week, Unit::Month, Unit::Year][roll(3) as usize];
+                    let mut s = paid_every(Cycle::new(1 + roll(if unit == Unit::Year { 1 } else { 5 }), unit), TODAY + roll(60) - 30);
+                    s.leads = [14, 7, 3, 1, 0].into_iter().filter(|_| roll(3) == 0).collect();
+                    let due = s.next(TODAY).day;
+                    match roll(5) { 0 => s.handled = Some(due), 1 => s.paid = Some(due), 2 => s.told = Some(Told { due, on: due - roll(8) }), 3 => s.snooze = Some(Snooze { due, until: now + roll(200_000) - 50_000 }), _ => {} }
+                    s
+                })
+                .collect();
+            assert_eq!(PLAN.next(&all, now, |s| s.leads.clone()), PLAN.upcoming(&all, now, 1_200, 1).first().map(|g| g.0), "{all:?} {now}");
+        }
+    }
+
+    #[test]
+    fn 下一次提醒_几年以后的也找得到() {
+        let s = Subscription { paid: Some(dec(25)), ..paid_every(Cycle::new(2, Unit::Year), dec(25)) };
+        assert_eq!(PLAN.next(&[s], at(TODAY, 12, 0), |s| s.leads.clone()), Some(at(Day::new(2028, 12, 22), 9, 0)));
+        assert_eq!(PLAN.next(&[with(dec(25), &[])], at(TODAY, 12, 0), |s| s.leads.clone()), None);
+    }
+
+    #[test]
+    fn 下一次提醒_试用转正后按正常的天数() {
+        let s = Subscription { trial: true, told: Some(Told { due: dec(25), on: TODAY }), ..paid_every(Cycle::new(1, Unit::Year), dec(25)) };
+        assert_eq!(PLAN.next(&[s], at(TODAY, 12, 0), |_| vec![14, 3, 1]), Some(at(Day::new(2027, 12, 11), 9, 0)));
+    }
+
     #[test]
     fn 提醒时间设在夜里时_挪到同一天里不打扰的时候() {
         let first = |remind_at, quiet, s, now| Plan { remind_at, quiet, ..PLAN }.upcoming(&[s], now, 400, 60)[0].0;

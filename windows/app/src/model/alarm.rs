@@ -8,8 +8,6 @@ use super::App;
 const SPARE: i64 = 45;
 /// 全屏的东西关没关，系统不会来说，隔这么久看一次。只在有提醒压着时才看
 const GLANCE: i64 = 30;
-/// 看一年多，年付的也排得进来
-const FAR: i64 = 400;
 
 /// 面板现在露出来的是什么
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -40,7 +38,10 @@ pub struct Duty {
 
 impl App {
     fn is_night(&self, now: Moment) -> bool { self.settings().quiet && is_quiet(now, &*self.zone) }
-    fn upcoming(&self, now: Moment) -> Option<Moment> { self.plan().upcoming(self.subs(), now, FAR, 1).first().map(|g| g.0) }
+    fn upcoming(&self, now: Moment) -> Option<Moment> {
+        let set = self.settings();
+        self.plan().next(self.subs(), now, |s| if s.leads == set.default_leads(s.cycle, true) { set.default_leads(s.cycle, false) } else { s.leads.clone() })
+    }
 
     /// 夜里、锁屏、全屏时先不弹；面板停在别的页面时，等它收起来
     pub fn duty(&mut self, scene: Scene) -> Duty {
