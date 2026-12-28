@@ -76,7 +76,7 @@ impl Toasts {
     pub fn show(&mut self, app: &App, note: &Note) -> Result<()> {
         *(if note.is_mail() { &mut self.mail } else { &mut self.due }) = true;
         #[cfg(feature = "rehearse")]
-        if crowd() { super::play::told(note.is_mail(), &note.title, app.toast_words(note)); return Ok(()); }
+        if crowd() { super::play::told(note.is_mail(), &note.title, app.toast_words(note), app.toast_acts(note)); return Ok(()); }
         let doc = XmlDocument::new()?;
         doc.LoadXml(&HSTRING::from(xml(app, note)))?;
         let toast = ToastNotification::CreateToastNotification(&doc)?;

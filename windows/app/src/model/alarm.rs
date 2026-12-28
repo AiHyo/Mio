@@ -5,7 +5,7 @@ use mio_core::reminders::{Reminder, after_quiet, is_quiet};
 use super::App;
 
 /// 任务计划晚这么久，Mio 没能送到时才轮到它。不满一分钟，就不会跨进夜里
-const SPARE: i64 = 45;
+pub const SPARE: i64 = 45;
 /// 全屏的东西关没关，系统不会来说，隔这么久看一次。只在有提醒压着时才看
 const GLANCE: i64 = 30;
 

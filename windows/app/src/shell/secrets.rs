@@ -18,7 +18,7 @@ pub fn read(account: &str) -> Option<String> {
         let mut tries = 0;
         while let Err(e) = CredReadW(&name(account), CRED_TYPE_GENERIC, None, &mut found) {
             if tries == 4 {
-                super::log(&e);
+                if e.code() != ERROR_NOT_FOUND.to_hresult() { super::log(&e); }
                 return None;
             }
             std::thread::sleep(std::time::Duration::from_millis(60));

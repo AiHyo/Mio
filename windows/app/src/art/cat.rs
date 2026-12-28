@@ -292,6 +292,16 @@ impl Cat {
         }
     }
     /// 身子和耳朵的姿势。减弱动态效果时不往哪边靠，摸着只换表情，睡着的不会突然坐起来
+    /// 演练用：脸上什么样、身子什么样
+    #[cfg(feature = "rehearse")]
+    pub fn told(&self) -> (String, String) {
+        let face = match self.touch {
+            Some(Touch::Laugh) => "笑开了".into(),
+            Some(Touch::Lean(s)) => if s > 0.0 { "往右蹭" } else if s < 0.0 { "往左蹭" } else { "眯着眼" }.into(),
+            None => format!("{:?}", self.pose).to_lowercase(),
+        };
+        (face, format!("{:?}", self.posture()).to_lowercase())
+    }
     fn posture(&self) -> Pose { if self.touch == Some(Touch::Lean(0.0)) { self.pose } else { self.mood() } }
     fn side(&self) -> f32 { if let Some(Touch::Lean(s)) = self.touch { s } else { 0.0 } }
 

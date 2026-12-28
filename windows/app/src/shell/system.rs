@@ -145,6 +145,8 @@ pub fn refuse(why: &Source, file: &Path) {
     } else {
         (T!("数据文件读不出来"), T!("文件坏了，又没法改名保留，所以没有动它。检查一下这个文件夹的权限，再打开 Mio。"))
     };
+    #[cfg(feature = "rehearse")]
+    if crowd() { return println!("打不开：{title}"); }
     let (title, text, quit, show) = (HSTRING::from(title), HSTRING::from(text), HSTRING::from(T!("退出")), HSTRING::from(T!("在文件夹中显示")));
     let buttons = [TASKDIALOG_BUTTON { nButtonID: 1, pszButtonText: PCWSTR(quit.as_ptr()) }, TASKDIALOG_BUTTON { nButtonID: 100, pszButtonText: PCWSTR(show.as_ptr()) }];
     let ask = TASKDIALOGCONFIG { cbSize: size_of::<TASKDIALOGCONFIG>() as u32, dwFlags: TDF_ALLOW_DIALOG_CANCELLATION | TDF_SIZE_TO_CONTENT, pszWindowTitle: w!("Mio"), pszMainInstruction: PCWSTR(title.as_ptr()), pszContent: PCWSTR(text.as_ptr()), cButtons: 2, pButtons: buttons.as_ptr(), nDefaultButton: 1, ..Default::default() };

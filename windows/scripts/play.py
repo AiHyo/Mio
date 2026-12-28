@@ -54,6 +54,12 @@ class Mio:
         out = []
         for line in lines:
             if isinstance(line, (int, float)): time.sleep(line); continue
+            if line.startswith(('import /', 'export /')):  # 剧本里写的是这台 Mac 上的路径
+                what, f = line.split(' ', 1); to = f'{self.there}\\{Path(f).name}'
+                if what == 'import': vm.Lab.put(f, to)
+                out += self.do(f'{what} {to}')
+                if what == 'export': Path(f).write_bytes(vm.Lab.get(to))
+                continue
             if line.startswith('copy image /'):  # 把图放进去。没有这个文件的，拿名字当内容，假的识别靠它分清是哪张
                 f = Path(line[11:]); to = f'{self.there}\\{f.name}'; vm.Lab.put(f if f.exists() else f.name.encode(), to); line = f'copy image {to}'
             self.p.write(line + '\n')
@@ -72,7 +78,14 @@ class Mio:
         return out
     def state(self): return json.loads(next(l for l in self.do('state') if l.startswith('状态 '))[3:])
     def press(self, *names):
-        for n in names: self._try(f'press {n}'); time.sleep(0.45)
+        for n in names:
+            try: self._try(f'press {n}')
+            except AssertionError:
+                # “已付”在卡片的菜单里
+                if n != '已付': raise
+                self._try('press 更多操作'); time.sleep(0.4); self._try(f'press {n}')
+            time.sleep(0.45)
+    def told(self, name='Claude', on='2026-12-29'): self.until(f'记下 {name}', lambda s: next(x for x in self.saved()['subscriptions'] if x['name'] == name).get('told', {}).get('on') == on, 3)
     def fill(self, name, text): self._try(f'fill {name}\t{text}')
     def typed(self, name): return json.loads(self._try(f'typed {name}')[0][3:])
     def text(self): return '\n'.join(json.loads(l[2:]) for l in self.do('text') if l.startswith('字 ')) + '\n'
@@ -120,10 +133,30 @@ def imports(tool):
 # 没填成的，Mac 版在底下弹一句，这边写在添加页最上面那一条里
 READING = {"s['提示']": "s['没填成']", "m.state()['提示']": "m.state()['没填成']", '这张图没看成，再试一次': '这张图没看成', "m.press('取消'); same(m.state()['在看']": "m.press('停下'); same(m.state()['在看']", "'选账单窗口'": "'截图'"}
 # 面板比 Mac 的宽几个点，图也就大一点；叫法不一样的几处
-WORDS = {'356×148': '360×150', '356×89': '360×90', '356×119': '360×120', '356×267': '360×270', '356×178': '360×180', '160×160': '162×162', '密码没能存进钥匙串': '密码没能存进凭据管理器', 'os.kill(p, 9)': 'kill(m, p)', "same(subprocess.run(['pgrep', '-P', str(m.p.pid)], capture_output=True, text=True).stdout, ''": 'same(helpers(m), []', "subprocess.run(['nm', '-u', Path(APP).with_name(tool)], capture_output=True, text=True, check=True).stdout": 'imports(tool)'}
+WORDS = {
+    "any(p.name.startswith('mio-damaged') for p in Path(home).iterdir())": "any(p.name.startswith('mio-damaged') for p in Path(m.home).iterdir())",
+    "assert '登录时打开' in m.text()": "assert '开机时打开 Mio' in m.text()", "'Open at login'": "'Open Mio at startup'", "'ログイン時に開く'": "'起動時に Mio を開く'", "'登入時打開'": "'開機時打開 Mio'", "'登录时打开', 'Claude 明天扣款'": "'开机时打开 Mio', 'Claude 明天扣款'",
+    "same(m.saved()['version'], 2); same(Path(home, 'Backups/format-1.json').read_text(), old); m.quit()": "same(m.saved()['version'], 2); same(Path(m.home, 'Backups/format-1.json').read_text(), old); home = m.quit()",
+    "same(Path(home, 'Backups/format-1.json').read_text(), old, '不会被盖掉')": "same(Path(m.home, 'Backups/format-1.json').read_text(), old, '不会被盖掉')",
+    "m = Mio(claude(), now='2026-12-29T08:50:00'); m.do('note 1', 0.35, 'jump 660'": "m = Mio([sub('ChatGPT', '2026-12-29', leads=()), *claude()], now='2026-12-29T08:50:00'); m.do('note 1', 0.35, 'jump 660'",  # 同一条正亮着时这边不会重送，所以先送另一条
+
+    "m.do('unlock', 0.4); same(m.state()['卡片'], 'Claude 明天扣款', '解锁')": "m.do('unlock', 1.8); same(m.state()['卡片'], 'Claude 明天扣款', '解锁')",  # 刚解锁时桌面还没露出来，等一下才弹
+    "m.do('note 2', 0.3); same(m.state()['卡片'], '2 个订阅快扣款了', '同类的并成一张')": "m.do('note 2', 1.6); same(m.state()['卡片'], '2 个订阅快扣款了', '同类的并成一张')",  # 收回去重新送，比当场换慢一点
+
+    "same(len(m.state()['系统弹了']), 2, '到点再弹')": "same(len(m.state()['系统弹了']), 1, '到点再弹')",  # 点过的那条，系统自己收走
+    "m.do('fold', 1.3); same(m.state()['卡片'], 'GitHub', '接着说邮件": "m.do('fold', 3.6); same(m.state()['卡片'], 'GitHub', '接着说邮件",  # 刚唤醒的三秒里先不说邮件
+    '356×148': '360×150', '356×89': '360×90', '356×119': '360×120', '356×267': '360×270', '356×178': '360×180', '160×160': '162×162', '密码没能存进钥匙串': '密码没能存进凭据管理器', 'os.kill(p, 9)': 'kill(m, p)', "same(subprocess.run(['pgrep', '-P', str(m.p.pid)], capture_output=True, text=True).stdout, ''": 'same(helpers(m), []', "subprocess.run(['nm', '-u', Path(APP).with_name(tool)], capture_output=True, text=True, check=True).stdout": 'imports(tool)'}
 def windows(space):
-    """Mac 上靠“密码存得慢”拖住的几个场景，这边存得快，改成让服务器答得慢"""
+    """Mac 上靠“密码存得慢”拖住的几个场景，这边存得快，改成让服务器答得慢。还有一个要看它自己退出的"""
     scene, Gmail, NOW, ME, same, linked = (space[x] for x in ('scene', 'Gmail', 'NOW', 'ME', 'same', 'linked'))
+
+    @scene
+    def 新版本的数据不碰():
+        home = tempfile.mkdtemp(prefix='mio-'); words = '{"version": 9, "items": {}}'; Path(home, 'mio.json').write_text(words)
+        try: Mio(home=home, now=NOW)
+        except AssertionError as e: same(str(e), 'Mio 在“”时退出了：0')
+        else: raise AssertionError('应该自己退出')
+        there = f'{AT}\\{Path(home).name}'; same(vm.Lab.run('cmd', '/c', f'dir /s /b /a-d {there}')[1].decode().split(), [there + '\\mio.json']); same(vm.Lab.get(there + '\\mio.json').decode(), words)
 
     def go(m, who, word): m.do('window mail', 0.9); m.fill('Gmail 地址', who); m.fill('应用专用密码', word); m.press('连接')
 
@@ -170,10 +203,20 @@ def windows(space):
         m = Mio(now=NOW, reader=[[bill('甲')], [bill('乙')]]); m.do('open', 0.7, 'drop C:\\图.png'); m.until('填好', at('add', 'new')); same(m.state()['草稿'], '甲 20 ')
         m.do('drop C:\\图.png', 1); same(m.state()['草稿'], '甲 20 ', '填到一半的不会被盖掉'); m.quit()
 
-# 凭据管理器一写就好，没有 Mac 钥匙串那种“还没存完就退出了”
-# 系统截图不说自己出没出错，没截到就当是不截了
-# 小进程不回话要重试、等系统准备，是 Mac 上才有的事；复制的是什么分不分得清，拿真的剪贴板另考
-SKIP = ('正在存密码时退出', '退出时没删完的密码', '断开后马上退出', '选窗口时点了取消', '小进程不回话', '一直不回话', '复制的是什么')
+# 只有 Mac 才有的事，或者在这边另外考的
+SKIP = (
+    '正在存密码时退出', '退出时没删完的密码', '断开后马上退出',  # 凭据管理器一写就好，没有“还没存完就退出了”
+    '选窗口时点了取消',  # 系统截图不说自己出没出错，没截到就当是不截了
+    '真的认一张图',  # 系统自带的识别认得没那么准，拿 93 道题另外考
+    '小进程不回话', '一直不回话',  # 要重试、等系统准备，是 Mac 上才有的
+    '复制的是什么',  # 拿真的剪贴板考
+    '系统通知_准点弹一条', '没开着时系统替弹', '睡醒时后备先弹了', '系统没收下', '锁屏和夜里后备', '等系统回话', '系统一声不吭', '退出时手上没送完', '后备换内容',  # Mac 的后备是预先排给通知中心的，这边是任务计划到点把 Mio 叫起来，拿真的任务考
+    '没有屏幕时',  # Windows 总有一个屏幕
+    '换个时区',  # 时区跟着系统，规则和 Mac 版逐题核对过
+    '外面的程序来监听', '没存上的不写已保存', '减弱动态效果_摸小猫', '换花色_菜单栏',  # 要用这台 Mac 上的工具看
+    '没开系统通知就引导', '在系统设置里一打开', '从没问过的', '更新后先说明再读密码', '弹过通知后图标', '菜单栏深浅一变',  # Mac 的许可、钥匙串和菜单栏
+    '有新版时首页', '更新时看得到进度', '更新下载到一半', '自己点检查更新',
+)
 
 def scenes():
     source = (MAC / 'rehearse.py').read_text()
