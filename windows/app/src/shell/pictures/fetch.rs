@@ -13,7 +13,7 @@ use windows::Win32::Networking::WinHttp::*;
 use windows::Win32::System::Console::*;
 use windows::core::*;
 
-use super::late;
+use super::super::worker::{self, late};
 
 /// 一张最多这么多字节，一封信加起来最多这么多
 const HEAVIEST: usize = 12_000_000;
@@ -51,12 +51,12 @@ fn stage(url: &Url) -> (String, u16, String, bool) {
 
 pub fn run() -> std::io::Result<()> {
     let (theirs, mine) = pipe()?;
-    let worker = super::enclose(&theirs, &*super::end(STD_OUTPUT_HANDLE))?;
+    let worker = worker::enclose(super::DRAW, &theirs, &*worker::end(STD_OUTPUT_HANDLE), None)?;
     drop(theirs);
     // 拆图的走了，Mio 才听得出来
-    drop(std::mem::ManuallyDrop::into_inner(super::end(STD_OUTPUT_HANDLE)));
+    drop(std::mem::ManuallyDrop::into_inner(worker::end(STD_OUTPUT_HANDLE)));
     let desk = Mutex::new(mine);
-    let hand = |p: Parcel| if p.write(&mut *desk.lock().unwrap()).is_err() { std::process::exit(super::result(&worker) as i32) };
+    let hand = |p: Parcel| if p.write(&mut *desk.lock().unwrap()).is_err() { std::process::exit(worker::result(&worker) as i32) };
     let session = open();
     let eaten = AtomicUsize::new(0);
     let (ask, asked) = channel();
@@ -71,12 +71,12 @@ pub fn run() -> std::io::Result<()> {
                 hand(Parcel { what: if data.is_some() { What::Whole } else { What::Lost }, order, data: data.unwrap_or_default() });
             });
         }
-        let mut from = super::end(STD_INPUT_HANDLE);
+        let mut from = worker::end(STD_INPUT_HANDLE);
         while let Ok(p) = Parcel::read(&mut *from) { if p.what == What::Ask && !(cfg!(feature = "rehearse") && p.order.from.contains(' ')) { let _ = ask.send(p.order); } else { hand(p); } }
         drop(ask);
     });
     drop(desk);
-    std::process::exit(super::result(&worker) as i32)
+    std::process::exit(worker::result(&worker) as i32)
 }
 
 fn open() -> Option<Line> {

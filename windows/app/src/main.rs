@@ -15,4 +15,11 @@ pub use model::App;
 #[cfg(not(windows))]
 fn main() {}
 #[cfg(windows)]
-fn main() { if !shell::pictures::run() { shell::run(); } }
+fn main() {
+    use shell::{pictures, worker::serve};
+    match std::env::args().nth(1).as_deref() {
+        Some(pictures::FETCH) => serve(pictures::fetch),
+        Some(pictures::DRAW) => serve(pictures::draw),
+        _ => shell::run(),
+    }
+}

@@ -1,6 +1,7 @@
 //! 外壳：收系统的事，交给应用去改数据，再把窗口重新摆一遍；应用要系统办的事也在这里办。
 pub mod event;
 mod files;
+mod imaging;
 mod manager;
 mod menu;
 mod note;
@@ -20,6 +21,7 @@ mod toast;
 pub mod tray;
 pub mod window;
 mod wire;
+pub mod worker;
 
 use std::cell::RefCell;
 
