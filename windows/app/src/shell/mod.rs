@@ -561,7 +561,7 @@ impl Shell {
                 a.say(Some(Where::Window), words, None);
             }
             Far::Press(..) | Far::Focus(..) | Far::Fill(..) => {}
-            Far::Load(path) => a.offer(&std::fs::read(path).unwrap_or_default(), Where::Window),
+            Far::Load(path) => match std::fs::read(path) { Ok(b) => a.offer(&b, Where::Window), Err(e) => a.say(Some(Where::Window), T!("没有导入成功：%@", &e.to_string()), None) },
         }
     }
 
