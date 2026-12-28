@@ -37,6 +37,15 @@ fn a_number_seen_once_is_not_vouched_for() {
 }
 
 #[test]
+fn full_width_digits_are_not_vouched_for() { assert_eq!(read(&[(true, "Total １２３"), (true, "Total １２３")]), ("Total １２３".into(), "Total ???".into())); }
+
+#[test]
+fn a_pound_next_to_a_euro_stays() {
+    assert_eq!(read(&[(true, "Next £10.00 (€12.00)"), (true, "Next £10.00 (€12.00)")]).0, "Next £10.00 (€12.00)");
+    assert_eq!(read(&[(true, "Next £10.00"), (true, "Next £10.00"), (false, "Next €10.00")]).0, "Next €10.00");
+}
+
+#[test]
 fn a_lost_digit_voids_the_number() {
     // 1 和 9 中间空出一个字的位置
     let mut words = line(20., 20., "Total 1");

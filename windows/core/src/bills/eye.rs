@@ -460,7 +460,7 @@ fn signs(s: &str, reads: &[String]) -> String {
         }
     });
     // 真的 £ 每遍都认得稳；有一遍认成 €，就是 €
-    if s.contains('£') && reads.iter().any(|r| EURO.hits(r)) { s.replace('£', "€") } else { s }
+    if s.contains('£') && !s.contains('€') && reads.iter().any(|r| EURO.hits(r)) { s.replace('£', "€") } else { s }
 }
 
 /// 几遍合成一页。没有两遍以上对得上的数字，在核对的那一份里抹掉，后面就只拿它给人选、不直接填
@@ -484,6 +484,8 @@ pub fn merge(looks: &[Look]) -> Scan {
         let known: Vec<String> = texts.iter().map(|t| mend(t)).collect();
         let check = replace(&text, &NUMBER, |s, r| {
             let own = digits(&s[r.clone()]);
+            // 全角的数字核对不了，当没看清
+            if own.is_empty() { return s[r].chars().map(|c| if c.is_numeric() { '?' } else { c }).collect(); }
             let times = known.iter().filter(|t| digits(t).windows(own.len()).any(|w| w == own)).count();
             if times >= 2 { s[r].into() } else { holes(&s[r]) }
         });
