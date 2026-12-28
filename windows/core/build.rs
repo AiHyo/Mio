@@ -1,4 +1,5 @@
 //! 图标表和各语言的文字和 Mac 版共用一份，编译时变成只读的表：运行时不用读文件、不用解析，也不占内存。
+use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::{env, fs, path::Path};
 
@@ -22,12 +23,10 @@ fn main() {
     fs::write(Path::new(&out).join("brands.rs"), code + "]").unwrap();
 
     for lang in ["zh-Hant", "en-US", "en-GB", "ja"] {
-        // 只有 Windows 版才有的话单独放，和共用的那份不能重
-        let mut tables = vec![read(&format!("Resources/Languages/{lang}.json"))];
-        if lang != "en-GB" { tables.push(read(&format!("windows/Languages/{lang}.json"))); }
-        let mut rows: Vec<_> = tables.iter().flat_map(|t| t.as_object().unwrap()).map(|(k, v)| (k.clone(), v.as_str().unwrap().to_owned())).collect();
-        rows.sort();
-        if let Some(w) = rows.windows(2).find(|w| w[0].0 == w[1].0) { panic!("{lang} 里有两份“{}”", w[0].0); }
+        let take = |t: Value| -> BTreeMap<String, String> { t.as_object().unwrap().iter().map(|(k, v)| (k.clone(), v.as_str().unwrap().to_owned())).collect() };
+        let mut rows = take(read(&format!("Resources/Languages/{lang}.json")));
+        // 只有 Windows 版才有的，和说法跟 Mac 不一样的，单独放
+        if lang != "en-GB" { rows.extend(take(read(&format!("windows/Languages/{lang}.json")))); }
         let mut code = String::from("&[\n");
         for (k, v) in rows { writeln!(code, "({k:?}, {v:?}),").unwrap(); }
         fs::write(Path::new(&out).join(format!("{lang}.rs")), code + "]").unwrap();

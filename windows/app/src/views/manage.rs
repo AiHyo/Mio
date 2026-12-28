@@ -168,7 +168,7 @@ fn spot(a: &App, c: &Card) -> Node {
     const WIDTH: f32 = 172.0;
     let id = c.id;
     let subs: Vec<Subscription> = a.subs_on(id).into_iter().cloned().collect();
-    let used = if subs.is_empty() { vec![text(T!("没有订阅在用")).small()] } else { vec![text(T!("%d 个订阅", subs.len())), text(say::ahead(&subs, a.today)).small()] };
+    let used = if subs.is_empty() { vec![text(T!("没有订阅在用")).small()] } else { vec![text(T!("%d 个订阅", subs.len())), text(say::ahead(&subs, a.today)).small().lines(2)] };
     let up = if a.over == Some(id) && !a.look.calm { 0.0 } else { 4.0 };
     let high = (WIDTH / cards::RATIO).round() + 4.0;
     let face = stack(cards::face(c, WIDTH).at(0.0, up).key("face").lively()).size(WIDTH, high);
