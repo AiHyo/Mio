@@ -610,8 +610,15 @@ impl App {
         self.db = new;
         say::choose(&self.db.settings, &self.languages);
         self.changed(false);
-        let (subs, cards): (Vec<Id>, Vec<Id>) = (self.subs().iter().map(|s| s.id).collect(), self.db.cards.iter().map(|c| c.id).collect());
-        for w in [Where::Panel, Where::Window] { self.nav_mut(w).forget(|p| match p { Page::Edit(id) => !subs.contains(&id), Page::Card(Some(id)) => !cards.contains(&id), _ => false }); }
+        // 开着的编辑页、撤销、卡片说的都是换掉之前的事，不能再动新的数据。没填完的新建留着
+        for w in [Where::Panel, Where::Window] {
+            self.hush(w);
+            self.cancel(Tag::Focus(w));
+            self.nav_mut(w).forget(|p| matches!(p, Page::Edit(_) | Page::Card(Some(_))));
+        }
+        self.cancel(Tag::Stamp);
+        (self.stamp, self.manage.renaming) = (None, None);
+        self.fold();
         self.say(Some(at), T!("已导入 %d 个订阅", self.subs().len()), None);
     }
 }
