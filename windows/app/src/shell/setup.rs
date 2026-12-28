@@ -36,8 +36,8 @@ pub fn greet() -> bool {
     let Ok(mine) = std::env::current_exe().and_then(fs::read) else { return false };
     let there = fs::read(place()).ok();
     if there.as_ref() == Some(&mine) {
-        // 上次可能装到一半就断了，补齐
-        let _ = register(&place(), mine.len());
+        // 上次可能装到一半就断了，补齐。正在更新、卸载的，不去添乱
+        if update::alone(0) { let _ = register(&place(), mine.len()); }
         let _ = open(&place());
         return true;
     }
