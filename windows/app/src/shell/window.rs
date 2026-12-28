@@ -5,7 +5,7 @@ use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::Controls::{MARGINS, WM_MOUSELEAVE};
+use windows::Win32::UI::Controls::{EM_GETCUEBANNER, EM_SETCUEBANNER, MARGINS, WM_MOUSELEAVE};
 use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
@@ -211,6 +211,12 @@ unsafe extern "system" fn edit(h: HWND, m: u32, w: WPARAM, l: LPARAM, _: usize, 
     unsafe {
         let parent = GetParent(h).unwrap_or_default();
         let key = VIRTUAL_KEY(w.0 as u16);
+        // 拼字时框里还算是空的，提示的字要先让开
+        if matches!(m, WM_IME_STARTCOMPOSITION | WM_IME_ENDCOMPOSITION) {
+            let mut hint = [0u16; 128];
+            SendMessageW(h, EM_GETCUEBANNER, Some(WPARAM(hint.as_mut_ptr() as _)), Some(LPARAM(hint.len() as _)));
+            SendMessageW(h, EM_SETCUEBANNER, Some(WPARAM(usize::from(m == WM_IME_ENDCOMPOSITION))), Some(LPARAM(hint.as_ptr() as _)));
+        }
         match m {
             WM_KEYDOWN if matches!(key, VK_RETURN | VK_TAB | VK_ESCAPE | VK_UP | VK_DOWN) || Keys::now().ctrl && !matches!(key.0 as u8, b'A' | b'C' | b'V' | b'X' | b'Z' | b'Y') && key.0 >= 0x30 => {
                 post(Event::Key(parent, key, Keys::now()));

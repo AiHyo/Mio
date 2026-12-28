@@ -520,7 +520,6 @@ impl Host {
         Ok(())
     }
 
-    pub fn is_typing(&self) -> bool { self.edit.is_some() }
 }
 
 pub fn read(h: HWND) -> String {
