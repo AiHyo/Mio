@@ -184,12 +184,23 @@ fn stands(exe: &Path) -> bool {
         thread::sleep(Duration::from_millis(100));
         let gone = matches!(new.try_wait(), Ok(Some(_)));
         if !gone && start.elapsed() < Duration::from_secs(3) { continue; }
-        // 人自己先点开了一份，这份会让给它，自己走掉
-        if window::home().is_some() { return true; }
+        // 人自己先点开了这一份，刚打开的会让给它，自己走掉。别处的旧版开着不算
+        if window::home().is_some_and(|id| id == new.id() || runs(id, exe)) { return true; }
         if gone || start.elapsed() > Duration::from_secs(30) {
             let _ = new.kill();
             return false;
         }
+    }
+}
+
+/// 这个进程跑的是不是这个文件
+fn runs(id: u32, exe: &Path) -> bool {
+    let (mut path, mut n) = ([0; 1024], 1024);
+    unsafe {
+        let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, id) else { return false };
+        let told = QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, PWSTR(path.as_mut_ptr()), &mut n);
+        let _ = CloseHandle(p);
+        told.is_ok() && fs::canonicalize(String::from_utf16_lossy(&path[..n as usize])).is_ok_and(|p| fs::canonicalize(exe).is_ok_and(|e| p == e))
     }
 }
 
