@@ -142,10 +142,10 @@ pub fn result(worker: &OwnedHandle) -> u32 {
 }
 
 /// 是来当小进程的，就办它的事。办完、办不成都不回来
-pub fn serve(work: fn() -> std::io::Result<()>) -> ! {
+pub fn serve(work: fn() -> std::io::Result<()>, seconds: u64) -> ! {
     // 平时由 Mio 来关。万一它没了、这边又卡住了，到点也得走
-    thread::spawn(|| {
-        thread::sleep(Duration::from_secs(120));
+    thread::spawn(move || {
+        thread::sleep(Duration::from_secs(seconds));
         std::process::exit(0);
     });
     // 说不出口，标准输出是交东西用的

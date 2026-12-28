@@ -21,12 +21,14 @@ pub mod speak;
 pub mod system;
 mod toast;
 pub mod tray;
+pub mod update;
 mod web;
 pub mod window;
 pub mod worker;
 mod wire;
 
 use std::cell::RefCell;
+use std::os::windows::io::OwnedHandle;
 
 use mio_core::T;
 use mio_core::database::NoteStyle;
@@ -47,7 +49,7 @@ use crate::model::nav::{Page, Where, key};
 use crate::model::alarm::{Scene, Sight};
 use crate::model::mail::{Errand, State, Tab};
 use crate::model::note::Note;
-use crate::model::{Order, Pane, Shortcut};
+use crate::model::{Order, Pane, Shortcut, Tag};
 use crate::ui::host::{Do, Host};
 use crate::ui::{self, Look, Palette};
 use crate::views;
@@ -94,6 +96,8 @@ pub struct Shell {
     looked: u32,
     /// 等系统的截图：看见过它的界面没有、又有几次没看见了
     snip: (bool, u32),
+    /// 正在查新版、装新版的小进程
+    updater: Option<OwnedHandle>,
     /// 是系统叫起来的：不放图标，办完事就走
     brief: bool,
     /// 因为点了通知被叫起来，还没听到点的是什么
@@ -190,13 +194,18 @@ fn start() -> Result<()> {
                 return Ok(());
             }
         };
-        let mut shell = Shell { app, tray: Tray::default(), panel: None, window: None, card: None, menu: None, hooked: [None; 2], sight: Sight::Closed, locked: false, schedule: Schedule::default(), toasts: Toasts::default(), post: Post::default(), couriers: vec![], reader: None, looked: 0, snip: (false, 0), stray: (HWND::default(), 0.0), brief, called, held: false, worn: None, left: -1.0, next: None, mended: f64::MIN, stale: false, said: (0, 0), queue: None };
+        let mut shell = Shell { app, tray: Tray::default(), panel: None, window: None, card: None, menu: None, hooked: [None; 2], sight: Sight::Closed, locked: false, schedule: Schedule::default(), toasts: Toasts::default(), post: Post::default(), couriers: vec![], reader: None, looked: 0, snip: (false, 0), updater: None, stray: (HWND::default(), 0.0), brief, called, held: false, worn: None, left: -1.0, next: None, mended: f64::MIN, stale: false, said: (0, 0), queue: None };
         shell.app.look = system::look();
         shell.app.mail.file = system::cache().join("mail.json");
-        if !quiet { shell.app.orders.push(Order::Open); }
+        shell.app.recall_update(system::cache().join("update.txt"));
+        // 刚更新完，打开面板说一声
+        if shell.app.land_update() || !quiet { shell.app.orders.push(Order::Open); }
         #[cfg(feature = "rehearse")]
         play::prepare(&shell.app);
-        if !brief && !system::crowd() { service::follow(); }
+        if !brief && !system::crowd() {
+            service::follow();
+            if !update::tidy() { shell.app.after(5.0, Tag::Tidy, |_| { update::tidy(); }); }
+        }
         system::watch_session(HOME.get());
         if called {
             shell.toasts.begin()?;
@@ -452,7 +461,10 @@ impl Shell {
             Event::Clock | Event::Woke => {
                 self.app.zone = system::zone();
                 (self.stale, self.app.edited) = (true, true);
-                if let Event::Woke = e { self.app.woke(); }
+                if let Event::Woke = e {
+                    self.app.woke();
+                    self.app.glance_update();
+                }
                 Ok(())
             }
             Event::Session(what) => {
@@ -570,7 +582,10 @@ impl Shell {
         // 屏保关掉时系统不会来说，和全屏一样隔一会儿看一次
         let scene = Scene { locked: self.locked, full: full || away && !self.locked, sight: self.sight };
         let duty = self.app.duty(scene);
-        self.stale |= day != self.app.today;
+        if day != self.app.today {
+            self.stale = true;
+            self.app.glance_update();
+        }
         self.wait((duty.next - self.app.now()) as f64);
         self.held = duty.held;
         if self.sight == Sight::Home && !self.locked { self.toasts.clear(); }
@@ -584,6 +599,9 @@ impl Shell {
 
     /// 要走了：刚改的写进硬盘，压着没弹的交给任务计划
     fn leave(&mut self) {
+        // 还没下载完就要走，就不更新了，免得装完又自己打开
+        if !self.app.update.sure && let Some(w) = self.updater.take() { update::halt(&w); }
+        self.app.drop_update();
         self.app.flush();
         self.app.mail.close();
         self.schedule.set(self.app.spare(true).map(|m| m - self.app.shift), &*self.app.zone, true);
@@ -745,6 +763,7 @@ impl Shell {
     fn far(&mut self, f: Far) {
         let a = &mut self.app;
         match f {
+            Far::Update(line) => self.app.hear_update(&line),
             Far::Seen(turn, seen) => a.seen(turn, seen),
             #[cfg(feature = "rehearse")]
             Far::Snipped(_) => {}
@@ -810,6 +829,7 @@ impl Shell {
         self.app.scale = f64::from(Tray::dock().scale);
         if resume { self.app.resume(); }
         self.app.check_mail(false);
+        self.app.glance_update();
         self.app.drop_fresh();
         self.peek();
         self.toasts.clear_mail();
@@ -1039,6 +1059,21 @@ impl Shell {
             Order::Copy(words) => system::copy(&words),
             Order::Visit(link) => {
                 system::visit(&link);
+                Ok(())
+            }
+            Order::Update(install) => {
+                match update::start(install) {
+                    Ok(w) => self.updater = Some(w),
+                    Err(e) => {
+                        log(&e);
+                        self.app.hear_update("");
+                    }
+                }
+                self.stale = true;
+                Ok(())
+            }
+            Order::Renew => {
+                window::go();
                 Ok(())
             }
             Order::Quit => {

@@ -184,6 +184,24 @@ fn shown(h: &Host) -> Vec<&Node> {
     out
 }
 
+/// 剧本里写好了查新版、装新版的小进程该说什么：字是一行，数字是等几秒。没写的，也不真的上网
+pub fn update(install: bool) -> Option<std::io::Result<()>> {
+    if !super::system::crowd() { return std::env::var_os("MIO_PICS").is_none().then_some(Ok(())); }
+    let (home, what) = (super::system::folder(), if install { "install" } else { "check" });
+    let log = |words: &str| if let Ok(mut f) = std::fs::OpenOptions::new().append(true).create(true).open(home.join("update.log")) { let _ = writeln!(f, "{words}"); };
+    let Ok(script) = std::fs::read(home.join("update.json")) else {
+        println!("none");
+        return Some(Ok(()));
+    };
+    let all: Value = serde_json::from_slice(&script).unwrap_or_default();
+    log(what);
+    for x in all[what].as_array().unwrap_or(&vec![json!("none")]) {
+        if let Some(n) = x.as_f64() { std::thread::sleep(Duration::from_secs_f64(n)); } else { let _ = writeln!(std::io::stdout(), "{}", x.as_str().unwrap_or("")); }
+    }
+    log("说完");
+    Some(Ok(()))
+}
+
 /// 换掉一项设置
 fn put(s: &mut Shell, key: &str, value: &str) {
     let mut all: Value = serde_json::from_str(&s.app.db.encode()).unwrap();
@@ -247,6 +265,7 @@ pub fn line(s: &mut Shell, l: &str) -> Result<()> {
         "end" => if let Some(id) = pick(s) { s.app.unsubscribe(id, Where::Panel); },
         "leads" => if let Some(id) = s.app.active().first().map(|x| x.id) { s.app.change(id, false, |x| x.leads = rest.split(',').filter_map(|d| d.parse().ok()).collect()); },
         "at" => s.app.set(|x| x.remind_at = rest.parse().unwrap_or(540)),
+        "update" => if rest == "check" || s.app.update.found.is_none() { s.app.check_update(None) } else { s.app.install_update(Where::Panel) },
         "theme" => put(s, "theme", rest),
         "coat" => put(s, "coat", rest),
         "lang" => put(s, "language", rest),

@@ -4,12 +4,14 @@ use mio_core::database::{Coat, NoteStyle, Theme};
 use mio_core::language::{self as say, Lang};
 use mio_core::reminders::{QUIET_END, yearly_total};
 use mio_core::subscription::Subscription;
+use mio_core::update::PAGE;
 use mio_core::{T, money};
 
 use super::{above, cards, deck, drop, head, pick};
 use crate::App;
 use crate::art::cat::Pose;
 use crate::model::nav::{Page, Where, key};
+use crate::model::update::VERSION;
 use crate::model::{Order, Pane, Shortcut, brand, short};
 use crate::ui::node::*;
 use crate::ui::palette;
@@ -289,6 +291,11 @@ fn general(a: &App) -> Node {
         rows([(Shortcut::Open, T!("打开面板"), ""), (Shortcut::Snip, T!("截图，自动填"), T!("按一下，再框出账单"))].into_iter().map(|(which, title, note)| Some(setting(title, if a.blocked[which as usize] { T!("这个快捷键被别的应用占用了") } else { note }, recorder(a, which)))).collect()),
         heading(T!("数据"), "", false),
         rows(vec![Some(setting(T!("备份订阅"), "", (pill(Look::Plain, T!("导出"), |a| a.orders.push(Order::Export)), pill(Look::Plain, T!("导入"), |a| a.orders.push(Order::Import)))))]),
+        heading(T!("更新"), "", false),
+        rows(vec![
+            Some(setting(T!("自动检查更新"), T!("每天最多一次，只连 GitHub"), toggle(T!("自动检查更新"), s.auto_update, |a, on| a.set(|s| s.auto_update = on)))),
+            Some(setting(&a.update.found.as_ref().map_or_else(|| T!("现在是 %@", VERSION), |v| T!("有新版 %@", v)), "", (a.update.found.is_some().then(|| pill(Look::Plain, T!("看看改了什么"), |a| a.orders.push(Order::Visit(PAGE.into())))), super::home::update_button(a, AT, Look::Plain)))),
+        ]),
         a.memory.map(|mb| text(T!("现在占用内存 %d MB", mb)).small().pad((14.0, 13.0, 0.0, 0.0))),
     ))
 }

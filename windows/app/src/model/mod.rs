@@ -9,6 +9,7 @@ pub mod note;
 pub mod scan;
 #[cfg(test)]
 mod tests;
+pub mod update;
 
 use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -31,8 +32,9 @@ use crate::ui::parts::Look as Style;
 use crate::ui::{ACCENT, Look};
 use mail::{Errand, MailBox, Reading, Tab};
 use nav::{Ask, Choice, Nav, Where};
-use scan::Scanner;
 use note::Show;
+use scan::Scanner;
+use update::Update;
 
 /// 管理窗口左边的目录
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
@@ -112,6 +114,9 @@ pub enum Order {
     Paste(Where),
     /// 第几张不用看了
     Halt(usize),
+    /// 查新版，或者装新版；换好了，让新的那份来
+    Update(bool),
+    Renew,
     Quit,
 }
 
@@ -142,6 +147,8 @@ pub enum Tag {
     Read,
     Eye,
     Greet,
+    /// 收拾换下来的旧版
+    Tidy,
     /// 截图：看完了、填好的几格亮一会儿
     Scan,
     Lit,
@@ -156,6 +163,7 @@ pub struct App {
     pub tab: Tab,
     pub mail: MailBox,
     pub scan: Scanner,
+    pub update: Update,
     /// 开着的那封信；和收起面板前看着的那封，记到什么时候
     pub reading: Option<Reading>,
     glance: Option<(Letter, Moment)>,
@@ -215,6 +223,7 @@ impl App {
             tab: Tab::default(),
             mail: MailBox::default(),
             scan: Scanner::default(),
+            update: Update::default(),
             reading: None,
             glance: None,
             scale: 1.0,

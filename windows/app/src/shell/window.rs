@@ -45,7 +45,10 @@ pub fn knock() -> bool {
 }
 /// 退出。刚答应了要出来的，就不走了
 pub fn leave() {
-    if super::event::is_called() { return; }
+    if !super::event::is_called() { go(); }
+}
+/// 不管怎样都退出：要换新版了，再点开的会等着，打开的就是新的
+pub fn go() {
     LEAVING.set(true);
     unsafe { PostQuitMessage(0) };
 }

@@ -11,6 +11,7 @@ use crate::App;
 use crate::art::cat::Pose;
 use crate::model::mail::Tab;
 use crate::model::nav::{Page, Where, key};
+use crate::model::update::Stage;
 use crate::model::{Order, Pane, Paw, brand};
 use crate::ui::node::*;
 use crate::ui::palette;
@@ -73,6 +74,7 @@ fn list(a: &App) -> Node {
     let more = row((text(&more), glyph(Glyph::Next, 13.0))).center().gap(4.0).h(36.0).radius(4.0).bg(p.btn).stroke(p.stroke).hover(p.fill);
     col((
         due.into_iter().map(|s| due_card(a, s)).collect::<Vec<_>>(),
+        newer(a),
         setup(a),
         listing(a, T!("接下来"), &near),
         listing(a, T!("30 天以后"), &far),
@@ -145,6 +147,27 @@ fn sub_row(a: &App, s: &Subscription) -> Node {
         glyph(Glyph::Next, 13.0).color(p.fg3),
     ))
     .gap(11.0).pad((9.0, 6.0, 8.0, 6.0)).radius(5.0).hover(p.fill).key(id).tag(id).enter(Enter::from(0.0, -10.0)).over(over_of(id)).on(move |a| a.push(AT, Page::Edit(id)))
+}
+
+/// 有新版了。点了叉，这一版就不再提，设置里还能更新
+fn newer(a: &App) -> Option<Node> {
+    let p = palette();
+    let new = a.update.found.as_deref().filter(|_| a.update.is_wanted())?;
+    let mark = row(glyph(Glyph::Load, 18.0).color(p.fg2)).center().size(34.0, 34.0).radius(6.0).bg(p.fill);
+    let shut = (a.update.stage == Stage::Idle).then(|| tiny(Glyph::Close, T!("这一版不再提示"), App::hush_update));
+    let words = col((text(T!("Mio 有新版 %@", new)).weight(600), text(T!("装好后自己重新打开")).small().lines(0))).gap(1.0).grow();
+    Some(card(row((mark, words, update_button(a, AT, Look::Plain), shut)).gap(11.0).pad((9.0, 6.0, 3.0, 6.0))).pad(5.0).key("newer").enter(Enter::from(0.0, -10.0)).leave(Enter::from(0.0, -10.0)))
+}
+
+/// 没新版时是“检查更新”，有新版时是“更新”，装的时候写着百分之几
+pub fn update_button(a: &App, at: Where, look: Look) -> Node {
+    let new = a.update.found.is_some();
+    let words = match a.update.stage {
+        Stage::Idle => if new { T!("更新") } else { T!("检查更新") }.to_owned(),
+        Stage::Checking => T!("正在检查…").to_owned(),
+        Stage::Working(n) => T!("正在更新 %d%%", i64::from(n)),
+    };
+    pill(look, words, move |a| if a.update.found.is_some() { a.install_update(at) } else { a.check_update(Some(at)) }).enabled(a.update.stage == Stage::Idle).key("update")
 }
 
 /// 让提醒靠得住的两件事，都弄好了、或者点了叉，就不再出现

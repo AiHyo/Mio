@@ -15,6 +15,7 @@ use super::alarm::{Duty, Scene, Sight};
 use super::nav::{Page, Slot, Where};
 use super::note::Phase;
 use super::scan::{Miss, Seen};
+use super::update::{Stage, VERSION};
 use super::*;
 
 const AT: Where = Where::Panel;
@@ -710,4 +711,70 @@ fn every_word_is_translated() {
             assert_eq!(holes(k), holes(words), "{}：{k}", lang.title());
         }
     }
+}
+
+#[test]
+fn update_asks_once_a_day() {
+    let mut a = app();
+    let file = std::env::temp_dir().join(format!("mio-update-{}", Id::new())).join("update.txt");
+    a.recall_update(file.clone());
+    let asked = |a: &mut App| std::mem::take(&mut a.orders).into_iter().filter(|o| *o == Order::Update(false)).count();
+    a.glance_update();
+    a.glance_update();
+    assert_eq!(asked(&mut a), 1, "正在查，不重复查");
+    for l in ["found 99.1", ""] { a.hear_update(l); }
+    assert!(a.update.is_wanted() && a.update.stage == Stage::Idle);
+    a.glance_update();
+    a.shift += 86_300;
+    a.glance_update();
+    assert_eq!(asked(&mut a), 0, "一天里不再查");
+    a.hush_update();
+    a.shift += 200;
+    a.glance_update();
+    assert_eq!(asked(&mut a), 1);
+    for l in ["found 99.1", ""] { a.hear_update(l); }
+    assert!(!a.update.is_wanted() && a.update.found.is_some(), "点过叉的这一版不再提");
+    a.recall_update(file.clone());
+    assert_eq!((a.update.found.as_deref(), a.update.is_wanted()), (Some("99.1"), false), "重开以后还记得");
+    a.shift -= 200_000;
+    a.glance_update();
+    assert_eq!(asked(&mut a), 1, "时钟往回拨过，不照旧的等");
+    a.hear_update("");
+    assert!(a.panel.toast.is_none() && a.update.found.is_some(), "顺便查的，没查成不打扰人");
+    a.set(|s| s.auto_update = false);
+    a.shift += 400_000;
+    a.glance_update();
+    assert_eq!(asked(&mut a), 0, "关掉了就不查");
+    std::fs::write(&file, "5\n0.0.1\n0.0.1").unwrap();
+    a.recall_update(file);
+    assert!(a.update.found.is_none(), "已经更新过的那一版，不再说有新版");
+}
+
+#[test]
+fn update_installs_or_says_why() {
+    let mut a = app();
+    a.recall_update(std::env::temp_dir().join(format!("mio-update-{}", Id::new())).join("update.txt"));
+    let note = a.store.folder.join("updating.txt");
+    std::fs::create_dir_all(&a.store.folder).unwrap();
+    for l in ["found 99.1", ""] { a.check_update(Some(AT)); a.hear_update(l); }
+    a.install_update(AT);
+    a.hear_update("progress 0.42");
+    assert_eq!((a.update.stage, std::fs::read_to_string(&note).unwrap().as_str()), (Stage::Working(42), "99.1"));
+    for l in ["fail 4005", ""] { a.hear_update(l); }
+    assert!(a.panel.toast.as_ref().unwrap().text.starts_with("没有更新成") && a.update.found.is_some() && !note.exists());
+    // 还在下载就退出，算了；已经在换的，留着记号
+    a.install_update(AT);
+    a.drop_update();
+    assert!(!note.exists());
+    for l in ["fail 2001", ""] { a.hear_update(l); }
+    a.install_update(AT);
+    a.orders.clear();
+    for l in ["installing", "swapped"] { a.hear_update(l); }
+    a.drop_update();
+    assert!(note.exists() && a.orders == [Order::Renew]);
+    // 换好以后头一次打开；没换成又回来的
+    assert!(a.land_update() && a.panel.toast.as_ref().unwrap().text.starts_with("没有更新成"));
+    std::fs::write(&note, VERSION).unwrap();
+    assert!(a.land_update() && a.panel.toast.as_ref().unwrap().text == format!("已更新到 {VERSION}"));
+    assert!(!a.land_update());
 }

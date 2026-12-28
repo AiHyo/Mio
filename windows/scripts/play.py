@@ -31,6 +31,7 @@ class Mio:
     def __init__(self, subs=(), now=None, settings=None, home=None, zone='Asia/Shanghai', gmail=None, wait=0.5, mode='quiet', notes=False, locked=False, reader=None, site=None, update=None):
         fresh = home is None; self.here = home or tempfile.mkdtemp(prefix='mio-')
         if fresh: Path(self.here, 'mio.json').write_text(json.dumps({'subscriptions': list(subs), 'settings': {'theme': 'light', **(settings or {})}}))
+        if update is not None: Path(self.here, 'update.json').write_text(json.dumps(update))
         if reader is not None: Path(self.here, 'reader.json').write_text(json.dumps(wire(reader)))
         self.there = f'{AT}\\{Path(self.here).name}'
         for f in Path(self.here).rglob('*'):
@@ -73,7 +74,10 @@ class Mio:
         return out
 
     def _try(self, line):
-        out = self.do(line)
+        for left in range(4, -1, -1):  # 好几份一起演时，页面可能还没滑到位，等一等
+            out = self.do(line)
+            if not left or not any(l.startswith('没按到') for l in out): break
+            time.sleep(.25)
         if bad := [l for l in out if l.startswith('没按到')]: raise AssertionError(bad[0])
         return out
     def state(self): return json.loads(next(l for l in self.do('state') if l.startswith('状态 '))[3:])
@@ -134,6 +138,11 @@ def imports(tool):
 READING = {"s['提示']": "s['没填成']", "m.state()['提示']": "m.state()['没填成']", '这张图没看成，再试一次': '这张图没看成', "m.press('取消'); same(m.state()['在看']": "m.press('停下'); same(m.state()['在看']", "'选账单窗口'": "'截图'"}
 # 面板比 Mac 的宽几个点，图也就大一点；叫法不一样的几处
 WORDS = {
+    "rglob('*') if p.is_file()}, {'.json'}, '图不写进硬盘')": "rglob('*') if p.is_file() and p.name != 'update.txt'}, {'.json'}, '图不写进硬盘')",
+    "assert not Path(home, 'updating.txt').exists()": "assert not Path(m.home, 'updating.txt').exists()",
+    "m.do('update go', 1); home = m.quit(); time.sleep(1.6); same(Path(home, 'update.log')": "m.do('update check', 0.6, 'update go', 1); m.quit(); time.sleep(1.6); same(Path(m.home, 'update.log')",
+    "'progress 0.42', 1.5, ": "'progress 0.42', 4, ", "time.sleep(1.4); assert '没有更新成'": "time.sleep(3); assert '没有更新成'", "'拖进“应用程序”'": "'所在的文件夹不让改'",
+    "now = plistlib.loads((Path(APP).parent.parent / 'Info.plist').read_bytes())['CFBundleShortVersionString']": "now = re.search(r'version = \"(.+?)\"', Path(WINDOWS, 'Cargo.toml').read_text())[1]",
     "any(p.name.startswith('mio-damaged') for p in Path(home).iterdir())": "any(p.name.startswith('mio-damaged') for p in Path(m.home).iterdir())",
     "assert '登录时打开' in m.text()": "assert '开机时打开 Mio' in m.text()", "'Open at login'": "'Open Mio at startup'", "'ログイン時に開く'": "'起動時に Mio を開く'", "'登入時打開'": "'開機時打開 Mio'", "'登录时打开', 'Claude 明天扣款'": "'开机时打开 Mio', 'Claude 明天扣款'",
     "same(m.saved()['version'], 2); same(Path(home, 'Backups/format-1.json').read_text(), old); m.quit()": "same(m.saved()['version'], 2); same(Path(m.home, 'Backups/format-1.json').read_text(), old); home = m.quit()",
@@ -215,7 +224,6 @@ SKIP = (
     '换个时区',  # 时区跟着系统，规则和 Mac 版逐题核对过
     '外面的程序来监听', '没存上的不写已保存', '减弱动态效果_摸小猫', '换花色_菜单栏',  # 要用这台 Mac 上的工具看
     '没开系统通知就引导', '在系统设置里一打开', '从没问过的', '更新后先说明再读密码', '弹过通知后图标', '菜单栏深浅一变',  # Mac 的许可、钥匙串和菜单栏
-    '有新版时首页', '更新时看得到进度', '更新下载到一半', '自己点检查更新',
 )
 
 def scenes():
@@ -224,7 +232,7 @@ def scenes():
     head, rest = source.split('\n# ---- 看账单 ----\n'); mine, tail = rest.split('\n# ---- 许可 ----\n')
     for a, b in READING.items(): mine = mine.replace(a, b)
     source = head + '\n# ---- 看账单 ----\n' + mine + '\n# ---- 许可 ----\n' + tail
-    space = {'__name__': 'rehearse', '__file__': str(MAC / 'rehearse.py')}; exec(compile(source, str(MAC / 'rehearse.py'), 'exec'), space)
+    space = {'WINDOWS': HERE.parent, 're': re, '__name__': 'rehearse', '__file__': str(MAC / 'rehearse.py')}; exec(compile(source, str(MAC / 'rehearse.py'), 'exec'), space)
     space.update(imports=imports, Mio=Mio, helpers=helpers, lines=lines, kill=kill); windows(space); return space
 
 if __name__ == '__main__':

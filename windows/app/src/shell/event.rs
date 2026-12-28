@@ -113,6 +113,8 @@ pub enum Far {
     /// 演的时候：截好了，或者不截了
     #[cfg(feature = "rehearse")]
     Snipped(bool),
+    /// 查新版、装新版的小进程说了一句，空的是说完了
+    Update(String),
     /// 点了系统通知，后面是点了什么
     Clicked(String),
     /// 选好了要存到哪、要读哪个
