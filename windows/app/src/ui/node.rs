@@ -19,7 +19,6 @@ impl Rect {
     pub fn has(self, x: f32, y: f32) -> bool { x >= self.x && y >= self.y && x < self.x + self.w && y < self.y + self.h }
     pub fn moved(self, dx: f32, dy: f32) -> Self { Self { x: self.x + dx, y: self.y + dy, ..self } }
     pub fn inset(self, p: Pad) -> Self { Self { x: self.x + p.l, y: self.y + p.t, w: (self.w - p.l - p.r).max(0.0), h: (self.h - p.t - p.b).max(0.0) } }
-    pub fn meets(self, o: Self) -> bool { self.x < o.x + o.w && o.x < self.x + self.w && self.y < o.y + o.h && o.y < self.y + self.h }
 }
 
 /// 颜色，0xAARRGGBB
@@ -387,8 +386,6 @@ impl Node {
     /// 整个窗口里只有一个的，比如跟着选中项滑的那一块：换了父级也是滑过去，不是淡出再淡入
     pub fn shared(self, key: impl Hash) -> Self { Self { shared: true, ..self.key(key) } }
     pub fn z(self, z: i8) -> Self { Self { z, ..self } }
-    /// 只要名字，不单独成一层
-    pub fn named(self, key: impl Hash) -> Self { self.with(|n| n.name(key)) }
     fn name(&mut self, key: impl Hash) {
         let mut h = DefaultHasher::new();
         key.hash(&mut h);
@@ -468,7 +465,6 @@ impl Node {
     pub fn filled(self) -> Self { self.line(0.0) }
     /// 图案画在多大的画布上，左上角在哪
     pub fn canvas(self, canvas: f32, origin: (f32, f32)) -> Self { self.with(|n| if let Kind::Icon(i) = &mut n.kind { (i.canvas, i.origin) = (canvas, origin); }) }
-    pub fn secret(self) -> Self { self.with(|n| if let Kind::Field(f) = &mut n.kind { f.secret = true }) }
     pub fn on_enter(self, act: impl Fn(&mut App) + 'static) -> Self { self.with(|n| if let Kind::Field(f) = &mut n.kind { f.enter = Some(Rc::new(act)) }) }
     pub fn on_escape(self, act: impl Fn(&mut App) + 'static) -> Self { self.with(|n| if let Kind::Field(f) = &mut n.kind { f.escape = Some(Rc::new(act)) }) }
     pub fn on_done(self, act: impl Fn(&mut App) + 'static) -> Self { self.with(|n| if let Kind::Field(f) = &mut n.kind { f.done = Some(Rc::new(act)) }) }

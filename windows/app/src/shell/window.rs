@@ -6,7 +6,7 @@ use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Accessibility::UiaRootObjectId;
-use windows::Win32::UI::Controls::{EM_GETCUEBANNER, EM_SETCUEBANNER, MARGINS, WM_MOUSELEAVE};
+use windows::Win32::UI::Controls::{EM_GETCUEBANNER, EM_GETRECT, MARGINS, WM_MOUSELEAVE};
 use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
@@ -24,6 +24,8 @@ thread_local! {
     static AGAIN: Cell<u32> = const { Cell::new(0) };
     /// 鼠标停在能打字的地方
     pub static BEAM: Cell<bool> = const { Cell::new(false) };
+    /// 输入法正在拼字，还没选词
+    static SPELLING: Cell<bool> = const { Cell::new(false) };
 }
 
 /// 告诉已经开着的那个 Mio：又有人点开了
@@ -84,7 +86,7 @@ pub fn dress(h: HWND, look: Look) {
 
 /// 有标题栏的那种
 fn framed(h: HWND) -> bool { unsafe { GetWindowLongW(h, GWL_STYLE) as u32 & WS_THICKFRAME.0 != 0 } }
-fn turn(c: Color) -> COLORREF { COLORREF((c.0 & 0xFF) << 16 | c.0 & 0xFF00 | c.0 >> 16 & 0xFF) }
+pub fn turn(c: Color) -> COLORREF { COLORREF((c.0 & 0xFF) << 16 | c.0 & 0xFF00 | c.0 >> 16 & 0xFF) }
 
 /// 拖着改大小的那一圈有多厚
 pub fn edge(dpi: u32) -> i32 { unsafe { GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi) } }
@@ -133,7 +135,7 @@ unsafe fn frame(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
 }
 
 /// 老一点的系统不认识的样式，不影响用
-fn attribute(h: HWND, a: DWMWINDOWATTRIBUTE, v: i32) { let _ = unsafe { DwmSetWindowAttribute(h, a, &raw const v as _, 4) }; }
+pub fn attribute(h: HWND, a: DWMWINDOWATTRIBUTE, v: i32) { let _ = unsafe { DwmSetWindowAttribute(h, a, &raw const v as _, 4) }; }
 
 unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     if framed(h) && let Some(done) = unsafe { frame(h, m, w, l) } { return done; }
@@ -214,11 +216,18 @@ unsafe extern "system" fn edit(h: HWND, m: u32, w: WPARAM, l: LPARAM, _: usize, 
     unsafe {
         let parent = GetParent(h).unwrap_or_default();
         let key = VIRTUAL_KEY(w.0 as u16);
-        // 拼字时框里还算是空的，提示的字要先让开
-        if matches!(m, WM_IME_STARTCOMPOSITION | WM_IME_ENDCOMPOSITION) {
-            let mut hint = [0u16; 128];
-            SendMessageW(h, EM_GETCUEBANNER, Some(WPARAM(hint.as_mut_ptr() as _)), Some(LPARAM(hint.len() as _)));
-            SendMessageW(h, EM_SETCUEBANNER, Some(WPARAM(usize::from(m == WM_IME_ENDCOMPOSITION))), Some(LPARAM(hint.as_ptr() as _)));
+        match m {
+            WM_PAINT => {
+                let done = DefSubclassProc(h, m, w, l);
+                if GetWindowTextLengthW(h) == 0 && !SPELLING.get() { hint(h); }
+                return done;
+            }
+            // 拼字时框里还算是空的，提示的字要先让开
+            WM_IME_STARTCOMPOSITION | WM_IME_ENDCOMPOSITION => {
+                SPELLING.set(m == WM_IME_STARTCOMPOSITION);
+                let _ = InvalidateRect(Some(h), None, true);
+            }
+            _ => {}
         }
         match m {
             WM_KEYDOWN if matches!(key, VK_RETURN | VK_TAB | VK_ESCAPE | VK_UP | VK_DOWN) || Keys::now().ctrl && !matches!(key.0 as u8, b'A' | b'C' | b'V' | b'X' | b'Z' | b'Y') && key.0 >= 0x30 => {
@@ -240,6 +249,26 @@ unsafe extern "system" fn edit(h: HWND, m: u32, w: WPARAM, l: LPARAM, _: usize, 
             _ => {}
         }
         DefSubclassProc(h, m, w, l)
+    }
+}
+
+/// 框里没字时的提示。系统自己画的在深色下看不清，颜色又改不了
+unsafe fn hint(h: HWND) {
+    unsafe {
+        let (mut words, mut at, p) = ([0u16; 128], RECT::default(), palette());
+        SendMessageW(h, EM_GETCUEBANNER, Some(WPARAM(words.as_mut_ptr() as _)), Some(LPARAM(words.len() as _)));
+        SendMessageW(h, EM_GETRECT, None, Some(LPARAM(&raw mut at as _)));
+        let n = words.iter().position(|c| *c == 0).unwrap_or(words.len());
+        let side = match GetWindowLongW(h, GWL_STYLE) & (ES_RIGHT | ES_CENTER) { ES_RIGHT => DT_RIGHT, ES_CENTER => DT_CENTER, _ => DT_LEFT };
+        let _ = HideCaret(Some(h));
+        let dc = GetDC(Some(h));
+        let old = SelectObject(dc, HGDIOBJ(SendMessageW(h, WM_GETFONT, None, None).0 as _));
+        SetBkMode(dc, TRANSPARENT);
+        SetTextColor(dc, turn(p.fg2.mix(p.paper, p.fg2.a())));
+        DrawTextW(dc, &mut words[..n], &mut at, side | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+        SelectObject(dc, old);
+        ReleaseDC(Some(h), dc);
+        let _ = ShowCaret(Some(h));
     }
 }
 

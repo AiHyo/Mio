@@ -1,5 +1,6 @@
 //! 一个窗口：把描述排好版、交给画面；收鼠标和键盘，找到点的是哪一块；正在打字的那一格换成系统自己的输入框。
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -14,6 +15,7 @@ use windows::core::*;
 
 use super::node::{Act, Align, Color, Enter, Field, Kind, Lit, Node, Over, Pop, Rect, Typed, blank};
 use super::stage::{Shine, Stage};
+use super::tip::Tip;
 use super::{Look, palette};
 use crate::App;
 use crate::art::cat::Wake;
@@ -23,7 +25,7 @@ use crate::shell::event::{Keys, WM_BEAT};
 use crate::shell::speak::label;
 use crate::shell::window::{BEAM, watch_edit};
 
-type Id = u64;
+pub type Id = u64;
 
 #[derive(Clone, Copy, Default)]
 struct Roll {
@@ -98,6 +100,7 @@ pub struct Host {
     /// 鼠标停着的那块要知道的
     over: Option<(Id, Over)>,
     edit: Option<Edit>,
+    tip: Option<Tip>,
     pulse: Option<Pulse>,
     /// 窗口自己还在动，不能停
     pub gliding: bool,
@@ -113,7 +116,7 @@ const ROLLING: Spring = Spring::new(0.3, 1.0);
 impl Host {
     pub fn new(hwnd: HWND, size: (f32, f32), view: fn(&App) -> Node, look: Look) -> Result<Self> {
         let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
-        Ok(Self { hwnd, stage: Stage::new(hwnd, scale, look.calm)?, tree: blank(0.0, 0.0), view, size, top: 0.0, rolls: HashMap::new(), mouse: None, hover: None, press: None, focus: None, ring: false, trap: None, over: None, edit: None, pulse: None, gliding: false, owed: vec![] })
+        Ok(Self { hwnd, stage: Stage::new(hwnd, scale, look.calm)?, tree: blank(0.0, 0.0), view, size, top: 0.0, rolls: HashMap::new(), mouse: None, hover: None, press: None, focus: None, ring: false, trap: None, over: None, edit: None, tip: None, pulse: None, gliding: false, owed: vec![] })
     }
 
     fn scale(&self) -> f32 { self.stage.scale }
@@ -216,10 +219,12 @@ impl Host {
             let (n, l) = (*path.last()?, self.stage.layer_of(&path)?);
             Some((l.id, n.id, n.rect.moved(-l.rect.x, -l.rect.y), n.radius))
         });
+        let hint = path.iter().rfind(|n| n.enabled && n.tip.is_some()).map(|n| (n.id, n.tip.clone().unwrap()));
         self.hover = hover;
+        self.hint(hint)?;
         if over.as_ref().map(|o| o.0) != self.over.as_ref().map(|o| o.0) {
             let left = std::mem::replace(&mut self.over, over);
-            let tell = |o: Over, on: bool| -> Act { std::rc::Rc::new(move |a: &mut App| o(a, on)) };
+            let tell = |o: Over, on: bool| -> Act { Rc::new(move |a: &mut App| o(a, on)) };
             self.owed.extend(left.map(|o| tell(o.1, false)));
             self.owed.extend(self.over.as_ref().map(|o| tell(o.1.clone(), true)));
         }
@@ -228,9 +233,18 @@ impl Host {
         self.stage.ring(ring)
     }
 
+    fn hint(&mut self, to: Option<(Id, Rc<str>)>) -> Result<()> {
+        if self.tip.is_none() && to.is_some() { self.tip = Some(Tip::new(self.hwnd)?); }
+        let k = self.scale();
+        let to = to.and_then(|(id, words)| self.place(id).map(|(r, _)| (id, words, Rect::new(r.x * k, r.y * k, r.w * k, r.h * k))));
+        if let Some(t) = &mut self.tip { t.point(to.as_ref().map(|(id, words, at)| (*id, &**words, *at))); }
+        Ok(())
+    }
+
     // ---- 鼠标 ----
 
     pub fn moved(&mut self, x: i32, y: i32) -> Result<()> {
+        let (px, py) = (x, y);
         let (x, y) = (x as f32 / self.scale(), y as f32 / self.scale());
         self.mouse = Some((x, y));
         for id in self.stage.cats.keys().copied().collect::<Vec<_>>() {
@@ -243,6 +257,7 @@ impl Host {
             }
         }
         self.follow()?;
+        if let Some(t) = &self.tip { t.relay(WM_MOUSEMOVE, px, py); }
         self.beat()
     }
 
@@ -253,6 +268,7 @@ impl Host {
 
     pub fn down(&mut self, x: i32, y: i32, right: bool) -> Result<()> {
         self.moved(x, y)?;
+        if let Some(t) = &self.tip { t.relay(WM_LBUTTONDOWN, x, y); }
         self.ring = false;
         let (fx, fy) = self.mouse.unwrap();
         let path = self.at(fx, fy);
@@ -434,7 +450,7 @@ impl Host {
             let send = |m: u32, w: usize, l: isize| SendMessageW(hwnd, m, Some(WPARAM(w)), Some(LPARAM(l)));
             send(WM_SETFONT, font.0 as usize, 0);
             if f.secret { send(EM_SETPASSWORDCHAR, '•' as usize, 0); }
-            send(EM_SETCUEBANNER, 1, HSTRING::from(&*f.hint).as_ptr() as isize);
+            send(EM_SETCUEBANNER, 0, HSTRING::from(&*f.hint).as_ptr() as isize);
             if all { send(EM_SETSEL, 0, -1); }
             watch_edit(hwnd);
             label(hwnd, &self.tree.find(id).map(Node::spoken).unwrap_or_default());
@@ -496,6 +512,8 @@ impl Host {
         let e = self.edit.as_mut()?;
         let text = read(e.hwnd);
         if text == e.value { return None; }
+        // 提示的字要整格重画才擦得干净
+        if text.is_empty() != e.value.is_empty() { let _ = unsafe { InvalidateRect(Some(e.hwnd), None, true) }; }
         e.value.clone_from(&text);
         Some(Do::Type(self.field()?.change.clone(), text))
     }

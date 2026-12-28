@@ -65,7 +65,7 @@ fn above(a: &App, at: Where) -> Vec<Node> {
 fn toast(at: Where, t: &Toast) -> Node {
     let (back, ink) = if palette().dark { (0xF3_F3F3, 0x1B_1B1B) } else { (0x2B_2B2B, 0xFF_FFFF) };
     let ink = Color::rgb(ink);
-    let undo = t.undo.is_some().then(|| row(text(T!("撤销")).weight(600).color(ink)).center().h(28.0).pad((13.0, 0.0)).radius(4.0).bg(ink.alpha(0.16)).hover(ink.alpha(0.12)).on(move |a| { a.undo_last(at); }));
+    let undo = t.undo.is_some().then(|| row(text(T!("撤销")).weight(600).color(ink)).role(Role::Button).center().h(28.0).pad((13.0, 0.0)).radius(4.0).bg(ink.alpha(0.16)).hover(ink.alpha(0.12)).on(move |a| { a.undo_last(at); }));
     let (right, room) = if undo.is_some() { (6.0, 240.0) } else { (14.0, 320.0) };
     let bar = row((text(&t.text).lines(3).color(ink).max_w(if at == Where::Panel { room } else { room + 130.0 }), undo)).gap(12.0).min_h(40.0).pad((14.0, 6.0, right, 6.0)).radius(6.0).bg(Color::rgb(back)).shadow().solid();
     let bar = bar.key(t.id).enter(Enter { scale: 0.94, ..Enter::from(0.0, 24.0) }).leave(Enter::from(0.0, 8.0)).lively();

@@ -21,6 +21,7 @@ struct Item {
     id: u64,
     role: Role,
     name: String,
+    help: String,
     /// 输入框里现在的字
     value: Option<String>,
     acts: bool,
@@ -81,7 +82,7 @@ pub fn refresh(host: &Host, name: &str, news: Option<&str>) {
             let (at, clip) = host.place(n.id)?;
             let (top, bottom) = (at.y.max(clip.y), (at.y + at.h).min(clip.y + clip.h).max(at.y.max(clip.y)));
             // 正在打字的那一格是真的输入框，系统自己会说
-            (host.editing() != Some(n.id)).then(|| Item { id: n.id, role: n.role, name: n.spoken(), value: if let Kind::Field(f) = &n.kind { Some(if f.secret { String::new() } else { f.value.clone() }) } else { None }, acts: n.act.is_some() || matches!(n.kind, Kind::Field(_)), on: n.enabled, at: [at.x, top, at.w, bottom - top].map(|v| f64::from(v) * k) })
+            (host.editing() != Some(n.id)).then(|| Item { id: n.id, role: n.role, name: n.spoken(), help: n.tip.as_deref().filter(|t| *t != n.spoken()).unwrap_or_default().into(), value: if let Kind::Field(f) = &n.kind { Some(if f.secret { String::new() } else { f.value.clone() }) } else { None }, acts: n.act.is_some() || matches!(n.kind, Kind::Field(_)), on: n.enabled, at: [at.x, top, at.w, bottom - top].map(|v| f64::from(v) * k) })
         })
         .collect();
     // 正在打字的那一格不在清单里
@@ -178,6 +179,7 @@ impl IRawElementProviderSimple_Impl for Voice_Impl {
         Ok(match property {
             UIA_NamePropertyId => i.name.as_str().into(),
             UIA_ControlTypePropertyId => kind.0.into(),
+            UIA_HelpTextPropertyId => i.help.as_str().into(),
             UIA_IsEnabledPropertyId => i.on.into(),
             UIA_IsKeyboardFocusablePropertyId => (i.acts && i.on).into(),
             UIA_HasKeyboardFocusPropertyId => (self.list.lock().unwrap().focus == Some(self.id)).into(),

@@ -7,6 +7,8 @@ pub mod node;
 pub mod parts;
 #[cfg(windows)]
 pub mod stage;
+#[cfg(windows)]
+mod tip;
 
 use std::cell::Cell;
 
