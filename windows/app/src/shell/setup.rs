@@ -36,7 +36,9 @@ pub fn greet() -> bool {
     let Ok(mine) = std::env::current_exe().and_then(fs::read) else { return false };
     let there = fs::read(place()).ok();
     if there.as_ref() == Some(&mine) {
-        let _ = Command::new(place()).spawn();
+        // 上次可能装到一半就断了，补齐
+        let _ = register(&place(), mine.len());
+        let _ = open(&place());
         return true;
     }
     say::choose(&Settings::default(), &languages());
