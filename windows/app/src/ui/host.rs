@@ -147,6 +147,9 @@ impl Host {
         self.stage.show(&tree, editing, animated)?;
         for (id, r) in &self.rolls { if before.get(id).map_or(0.0, |b| b.y) != r.y { self.stage.scroll(*id, r.y, r.most, animated.then_some(ROLLING))?; } }
         self.tree = tree;
+        let fresh = self.stage.is_empty();
+        self.stage.show(&self.tree, editing, animated)?;
+        for (id, r) in &self.rolls { if before.get(id).filter(|_| !fresh).map_or(0.0, |b| b.y) != r.y { self.stage.scroll(*id, r.y, r.most, animated.then_some(ROLLING))?; } }
         self.fence()?;
         self.follow()?;
         self.settle();

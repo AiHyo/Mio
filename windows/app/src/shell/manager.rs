@@ -43,8 +43,8 @@ impl Manager {
             let (k, work) = (dpi as f32 / 96.0, info.rcWork);
             // 左、右、下三边各有一圈看不见的，是给鼠标拖的
             let (w, h) = (((SIZE.0 * k) as i32 + edge(dpi) * 2).min(work.right - work.left), ((SIZE.1 * k) as i32 + edge(dpi)).min(work.bottom - work.top));
-            // 先放到那个屏幕上，缩放才是对的
-            SetWindowPos(hwnd, None, (work.left + work.right - w) / 2, (work.top + work.bottom - h) / 2, w, h, SWP_NOACTIVATE | SWP_NOZORDER | SWP_FRAMECHANGED)?;
+            // 先放到那个屏幕上，缩放才是对的。换了缩放系统会把它再放大一遍，所以要放两次
+            for _ in 0..2 { let _ = SetWindowPos(hwnd, None, (work.left + work.right - w) / 2, (work.top + work.bottom - h) / 2, w, h, SWP_NOACTIVATE | SWP_NOZORDER | SWP_FRAMECHANGED); }
             let mut me = Self { host: Host::new(hwnd, client(hwnd, k), views::window, app.look)?, away: false, icons: [HICON::default(); 2] };
             me.wear(app);
             me.host.render(app, false)?;

@@ -166,6 +166,12 @@ impl Stage {
     }
 
     fn px(&self, v: f32) -> f32 { (v * self.scale).round() }
+    pub fn is_empty(&self) -> bool { self.layers.is_empty() }
+    /// 系统里关了动画，或者又打开了
+    pub fn hush(&mut self, calm: bool) {
+        self.calm = calm;
+        for p in self.cats.values_mut() { p.cat.calm = calm; }
+    }
 
     // ---- 动画 ----
 

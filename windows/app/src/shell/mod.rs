@@ -272,7 +272,9 @@ impl Shell {
                 Ok(())
             }
             Event::Timer(h, _) => self.host(h, Host::beat),
-            Event::Scale(h, _) => {
+            Event::Scale(h, dpi) => {
+                // 窗口刚放到那个屏幕上时也会来说一声，那时已经是照它画的
+                if self.hosts().all(|x| x.hwnd != h || (x.stage.scale * 96.0).round() as u32 == dpi) { return Ok(()); }
                 if let Some(w) = self.window.as_mut().filter(|w| w.host.hwnd == h) { return w.rescale(&self.app); }
                 if self.card.as_ref().is_some_and(|c| c.host.hwnd == h) {
                     self.app.gone();
@@ -286,7 +288,24 @@ impl Shell {
                 self.app.rest();
                 Ok(())
             }
-            Event::Close(h) => if self.is_window(h) { self.shut() } else { self.close() },
+            Event::Close(h) => {
+                if self.is_window(h) { return self.shut(); }
+                if self.is_menu(h) {
+                    self.menu = None;
+                    return Ok(());
+                }
+                if self.card.as_ref().is_some_and(|c| c.host.hwnd == h) {
+                    self.app.gone();
+                    return Ok(());
+                }
+                self.close()
+            }
+            Event::Screen => {
+                // 卡片还没说完的，会在新的地方重新开
+                self.menu = None;
+                self.app.gone();
+                self.close()
+            }
             Event::Tray(WM_CONTEXTMENU, x, y) => {
                 self.ready()?;
                 self.menu = Some(Menu::open(&self.app, x, y)?);

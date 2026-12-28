@@ -212,7 +212,10 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             return LRESULT(0);
         }
         WM_TRAY => post(Event::Tray(l.0 as u32 & 0xFFFF, i32::from(w.0 as i16), i32::from((w.0 >> 16) as i16))),
-        WM_SETTINGCHANGE | WM_DISPLAYCHANGE | WM_THEMECHANGED | WM_DWMCOLORIZATIONCOLORCHANGED if h == HOME.get() => post(Event::Look),
+        WM_SETTINGCHANGE | WM_DISPLAYCHANGE | WM_THEMECHANGED | WM_DWMCOLORIZATIONCOLORCHANGED if h == HOME.get() => {
+            if m == WM_DISPLAYCHANGE || m == WM_SETTINGCHANGE && w.0 as u32 == SPI_SETWORKAREA.0 { post(Event::Screen); }
+            post(Event::Look);
+        }
         // 要关机了，返回以后随时会被结束，得当场办完
         WM_ENDSESSION if h == HOME.get() && w.0 != 0 => super::ending(),
         WM_WTSSESSION_CHANGE if h == HOME.get() => post(Event::Session(w.0 as u32)),

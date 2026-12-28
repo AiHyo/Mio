@@ -60,6 +60,8 @@ pub enum Event {
     Hotkey,
     /// 又开了一个 Mio
     Again,
+    /// 屏幕、任务栏换了地方
+    Screen,
     #[cfg(feature = "rehearse")]
     Line(String),
 }
