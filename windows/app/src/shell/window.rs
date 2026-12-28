@@ -51,7 +51,8 @@ pub enum Frame {
 
 pub fn create(frame: Frame, look: Look) -> Result<HWND> {
     let (ex, style, back) = match frame {
-        Frame::Panel => (WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOREDIRECTIONBITMAP, WS_POPUP | WS_CLIPCHILDREN, DWMSBT_TRANSIENTWINDOW),
+        // 没有 WS_CAPTION，系统只给一块灰，不给毛玻璃
+        Frame::Panel => (WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOREDIRECTIONBITMAP, WS_POPUP | WS_CAPTION | WS_CLIPCHILDREN, DWMSBT_TRANSIENTWINDOW),
         Frame::Window => (WS_EX_APPWINDOW | WS_EX_NOREDIRECTIONBITMAP, WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, DWMSBT_MAINWINDOW),
     };
     unsafe {
@@ -128,6 +129,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
     if framed(h) && let Some(done) = unsafe { frame(h, m, w, l) } { return done; }
     let (x, y) = (i32::from(l.0 as i16), i32::from((l.0 >> 16) as i16));
     match m {
+        // 走到这里的都没有标题栏，整个窗口都是自己画
+        WM_NCCALCSIZE if w.0 != 0 => {}
         WM_PUMP => super::pump(),
         WM_BEAT => post(Event::Beat(h)),
         WM_TIMER => post(Event::Timer(h, w.0)),
