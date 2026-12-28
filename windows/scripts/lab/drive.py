@@ -73,7 +73,11 @@ class Mio:
     def mem(self): return tuple(map(float, self.ask('mem', 'mem').split()[1:]))
     def move(self, x, y): self.q.move(x, y, SCREEN)
     def click(self, name, role=None, dx=0, which='left'):
-        s = self.find(name, role); x, y = s.center; self.q.click(x + dx, y, SCREEN, which); return s
+        s = self.find(name, role)
+        for _ in range(20):  # 还在滑的，等它停下来
+            time.sleep(0.06); old, s = s, self.find(name, role)
+            if s.center == old.center: break
+        x, y = s.center; self.q.click(x + dx, y, SCREEN, which); return s
     def shot(self, file): self.q.shot(file)
     def quit(self): self.say('quit'); self.wait('exit', 8)
 
