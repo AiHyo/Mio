@@ -14,6 +14,7 @@ pub mod system;
 mod toast;
 pub mod tray;
 pub mod window;
+mod wire;
 
 use std::cell::RefCell;
 

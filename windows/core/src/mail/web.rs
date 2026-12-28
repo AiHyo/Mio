@@ -100,3 +100,11 @@ pub fn decode(s: &str) -> Option<String> {
     }
     String::from_utf8(out).ok()
 }
+
+/// 系统里填的代理，地址和端口。写法有“地址:端口”，也有“http=…;https=…”，各管一种
+pub fn proxy(text: &str) -> Option<(String, u16)> {
+    let all: Vec<&str> = text.split([';', ' ']).filter(|s| !s.is_empty()).collect();
+    let one = ["https=", "http="].iter().find_map(|k| all.iter().find_map(|s| s.strip_prefix(k))).or_else(|| all.iter().find(|s| !s.contains('=')).copied())?;
+    let (host, port) = one.trim_start_matches("http://").trim_end_matches('/').rsplit_once(':')?;
+    Some((host.trim_matches(['[', ']']).into(), port.parse().ok()?))
+}

@@ -1,6 +1,9 @@
 //! 演练：从标准输入收命令，回答现在画面上有什么。只在测试时编进来。
 use std::io::BufRead;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
+use mio_core::mail::man::{Event, Wire as _};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::System::ProcessStatus::*;
@@ -10,6 +13,7 @@ use windows::core::*;
 
 use super::Shell;
 use super::event::{HOME, WM_LINE};
+use super::wire::{Server, Signal, Wire};
 use crate::ui::node::{Kind, Role};
 
 thread_local! {
@@ -84,6 +88,19 @@ pub fn line(app: &mut Shell, l: &str) -> Result<()> {
             None => println!("card none"),
         },
         "idle" => println!("idle {:.1} {:?}", super::system::idle(), super::system::busy()),
+        "dial" => {
+            let (host, port) = rest.split_once(' ').unwrap_or((rest, "993"));
+            let t = Instant::now();
+            let mut w = Wire::new(Server { host: host.into(), port: port.parse().unwrap_or(993), secure: true }, Arc::new(Signal::new()?))?;
+            let open = w.open(Duration::from_secs(20), &|| false);
+            let took = t.elapsed();
+            let words = if open && port != "443" { w.wait(Some(t + Duration::from_secs(20))) } else { Event::Late };
+            println!("dial {open} {} {}", took.as_millis(), if let Event::Data(d) = words { String::from_utf8_lossy(&d).trim().to_string() } else { String::new() });
+            if open && port != "443" {
+                w.send(b"A1 NOOP\r\n");
+                println!("dial {}", if let Event::Data(d) = w.wait(Some(Instant::now() + Duration::from_secs(20))) { String::from_utf8_lossy(&d).trim().to_string() } else { String::new() });
+            }
+        }
         "break" => BROKEN.set(rest.into()),
         "look" => println!("look {:?}", app.app.look),
         "quit" => super::window::leave(),

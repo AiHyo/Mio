@@ -31,6 +31,15 @@ fn 各国的老编码都认得() {
     }
 }
 
+#[test]
+fn 系统代理的几种写法() {
+    use mio_core::mail::web::proxy;
+    let some = |host: &str, port| Some((host.to_string(), port));
+    for (text, want) in [("127.0.0.1:7890", some("127.0.0.1", 7890)), ("http=a:1;https=b:2", some("b", 2)), ("http=a:1;ftp=c:3", some("a", 1)), ("http://127.0.0.1:7890/", some("127.0.0.1", 7890)), ("[::1]:8080", some("::1", 8080)), ("socks=127.0.0.1:1080", None), ("", None), ("proxy", None)] {
+        assert_eq!(proxy(text), want, "{text}");
+    }
+}
+
 /// 写成一行一段，方便核对。空一行是和上一段空开；[ ] 是链接，** 是粗体；{ } 是图：在哪、多大、自带的说明
 fn show(r: &Body) -> String {
     let one = |(i, b): (usize, &Block)| {
