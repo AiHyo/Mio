@@ -429,6 +429,21 @@ fn alarm_rings_or_holds() {
 }
 
 
+#[test]
+fn unspoken_mail_survives_restart() {
+    let mut a = app();
+    a.mail.file = a.store.folder.join("mail.json");
+    let one = |id: u32| format!(r#"{{"id":{id},"thread":"{id}","from":"Chase","address":"a@example.com","subject":"账单","snippet":"","date":{},"unread":true}}"#, a.now());
+    fs::write(&a.mail.file, format!(r#"{{"account":"me@example.com","validity":7,"next":9,"untold":[8],"letters":[{},{}]}}"#, one(8), one(7))).unwrap();
+    a.set(|s| s.mail_account = Some("me@example.com".into()));
+    a.start_mail();
+    assert!(a.has_fresh() && a.greet(Scene::default()).is_none(), "先核对一遍，在手机上读过的就不说了");
+    a.save_mail();
+    assert!(fs::read_to_string(&a.mail.file).unwrap().contains(r#""untold":[8]"#));
+    a.drop_fresh();
+    a.flush();
+    assert!(fs::read_to_string(&a.mail.file).unwrap().contains(r#""untold":[]"#));
+}
 
 #[test]
 fn leave_for_pictures_is_per_letter() {

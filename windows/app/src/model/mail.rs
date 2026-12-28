@@ -211,7 +211,7 @@ impl MailBox {
         if self.account.is_none() || self.account.as_ref() != Some(&self.shelf.account) { return Ok(()); }
         if let Some(d) = self.file.parent() { std::fs::create_dir_all(d)?; }
         let temp = self.file.with_extension("new");
-        std::fs::write(&temp, self.shelf.to_json())?;
+        std::fs::write(&temp, Shelf { untold: self.fresh.iter().map(|l| l.id).collect(), ..self.shelf.clone() }.to_json())?;
         std::fs::rename(&temp, &self.file)
     }
 }
@@ -241,11 +241,13 @@ impl App {
         // 已经读进来的不再读一遍，免得刚标的已读又变回去
         if m.shelf.account != account && let Some(s) = std::fs::read_to_string(&m.file).ok().and_then(|t| Shelf::from_json(&t)).filter(|s| s.account == account) {
             m.letters.clone_from(&s.letters);
+            m.fresh = s.letters.iter().filter(|l| s.untold.contains(&l.id)).cloned().collect();
             m.shelf = s;
         }
         m.state = State::Connecting;
         m.hire(&account, None);
         self.orders.push(Order::Hire);
+        self.greet_in(10.0);
     }
 
     /// 线程开好了。没给的，是密码不在了
@@ -646,13 +648,20 @@ impl App {
     /// 刚唤醒、解锁：先核对一遍，等三秒再说压着的，在手机上读过的就不说了
     pub fn woke(&mut self) {
         self.check_mail(true);
-        if self.mail.fresh.is_empty() || self.mail.state == State::Off { return; }
+        if self.mail.state != State::Off { self.greet_in(3.0); }
+    }
+    fn greet_in(&mut self, seconds: f64) {
+        if !self.has_fresh() { return; }
         self.mail.hold = true;
-        self.after(3.0, Tag::Greet, |a| (a.mail.hold, a.edited) = (false, true));
+        self.after(seconds, Tag::Greet, |a| (a.mail.hold, a.edited) = (false, true));
     }
     pub fn has_fresh(&self) -> bool { !self.mail.fresh.is_empty() }
     /// 面板打开了，人自己看得见
-    pub fn drop_fresh(&mut self) { self.mail.fresh.clear(); }
+    pub fn drop_fresh(&mut self) {
+        if !self.has_fresh() { return; }
+        self.mail.fresh.clear();
+        self.after(1.0, Tag::Mail, Self::save_mail);
+    }
     /// 说到一半让给扣款的，回头再说
     pub(super) fn requeue(&mut self, list: &[Letter]) {
         let old = list.iter().filter(|l| !self.mail.fresh.iter().any(|f| f.id == l.id)).cloned().collect::<Vec<_>>();
@@ -666,13 +675,15 @@ impl App {
         if self.mail.fresh.is_empty() || self.mail.hold { return None; }
         let list = std::mem::take(&mut self.mail.fresh);
         let list = self.worth(list);
-        if list.is_empty() || self.is_night(self.now()) { return None; }
+        let none = list.is_empty() || self.is_night(self.now());
         // 扣款的先说
         let busy = scene.sight == Sight::Closed && self.show.is_some() && !self.is_telling_mail();
-        if scene.locked || scene.full || busy {
+        if !none && (scene.locked || scene.full || busy) {
             self.mail.fresh = list;
             return None;
         }
+        self.after(1.0, Tag::Mail, Self::save_mail);
+        if none { return None; }
         if scene.sight == Sight::Closed { return Some(self.mail_note(list, false)); }
         if self.tab == Tab::Subs && self.panel.toast.as_ref().is_none_or(|t| t.undo.is_none()) {
             let words = if list.len() > 1 { T!("来了 %d 封新邮件", list.len()) } else if self.settings().mail_details { T!("%@ 发来新邮件", &list[0].from) } else { T!("来了一封新邮件").into() };
