@@ -271,7 +271,8 @@ impl Shell {
                 Ok(())
             }
             Event::Timer(h, TICK) if h == HOME.get() => {
-                // 可能早到了一点点，那就重新约
+                // 系统的定时器会一直响，先停掉，要不要再约由后面定
+                let _ = unsafe { KillTimer(Some(h), TICK) };
                 self.next = None;
                 Ok(())
             }
