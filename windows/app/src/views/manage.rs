@@ -290,7 +290,7 @@ fn general(a: &App) -> Node {
         heading(T!("快捷键"), "", false),
         rows([(Shortcut::Open, T!("打开面板"), ""), (Shortcut::Snip, T!("截图，自动填"), T!("按一下，再框出账单"))].into_iter().map(|(which, title, note)| Some(setting(title, if a.blocked[which as usize] { T!("这个快捷键被别的应用占用了") } else { note }, recorder(a, which)))).collect()),
         heading(T!("数据"), "", false),
-        rows(vec![Some(setting(T!("备份订阅"), "", (pill(Look::Plain, T!("导出"), |a| a.orders.push(Order::Export)), pill(Look::Plain, T!("导入"), |a| a.orders.push(Order::Import)))))]),
+        rows(vec![Some(setting(T!("备份订阅"), T!("不包含邮箱密码"), (pill(Look::Plain, T!("导出"), |a| a.orders.push(Order::Export)), pill(Look::Plain, T!("导入"), |a| a.orders.push(Order::Import)))))]),
         heading(T!("更新"), "", false),
         rows(vec![
             Some(setting(T!("自动检查更新"), T!("每天最多一次，只连 GitHub"), toggle(T!("自动检查更新"), s.auto_update, |a, on| a.set(|s| s.auto_update = on)))),
