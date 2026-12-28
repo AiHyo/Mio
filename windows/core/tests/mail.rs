@@ -333,6 +333,8 @@ fn 图在原来的位置() {
     assert_eq!(read("<img src='http://e.com/a b.png'>").pictures().next().unwrap().source, Source::Web(Url::web("https://e.com/a%20b.png").unwrap().into()));
     // 网页邮箱把表情换成了小图，换回来；图标夹在一句话中间的不要，别把话断开
     assert_eq!(seen("<p>生日快乐<img alt='🎂' src='https://e.com/1.png'>！点<img src='https://e.com/arrow.png' width=12 height=12>这里</p>"), "生日快乐🎂！点这里");
+    // 国旗是两个字母拼的，两面旗算两个字
+    assert_eq!(seen("<p>好<img alt='🇨🇳🇯🇵' src='https://e.com/1.png' width=300></p>"), "好🇨🇳🇯🇵");
     // 图前面的表情、五角星是要给人看的；只有一条竖线、一个点的，是用来隔开的
     for s in ["🎂", "★★★★☆", "→"] { assert_eq!(seen(&format!("<p>{s}<img src='https://e.com/a.png' width=300></p>")), format!("{s}\n{{a.png 300×?}}")); }
     for s in ["|", "·", "———"] { assert_eq!(seen(&format!("<p>{s}<img src='https://e.com/a.png' width=300></p>")), "{a.png 300×?}"); }

@@ -10,7 +10,7 @@ use mio_core::money;
 use mio_core::subscription::{Cycle, Subscription};
 
 const SAY: &[&str] = &[
-    "你好", "账单已出", "Invoice #42", "Pay now", "Total", "$10.90", "￥3,482.15", "续费失败", "a", "-----", "------------", "=====", "|", "·", "•", "—", "🎂", "👨‍👩‍👧", "❤️", "★★★★☆", "→", "&nbsp;", "&amp;", " &zwnj;", "&#8203;", "&#x4F60;", "&copy;", "&unknown;", "&#146;", "& ", " \u{200C}\u{34F}", "\u{3000}", "\u{A0}", "\u{AD}", "\n", "  ", "\t",
+    "你好", "账单已出", "Invoice #42", "Pay now", "Total", "$10.90", "￥3,482.15", "续费失败", "a", "-----", "------------", "=====", "|", "·", "•", "—", "🎂", "🇨🇳🇯🇵🇺🇸", "👨‍👩‍👧", "❤️", "★★★★☆", "→", "&nbsp;", "&amp;", " &zwnj;", "&#8203;", "&#x4F60;", "&copy;", "&unknown;", "&#146;", "& ", " \u{200C}\u{34F}", "\u{3000}", "\u{A0}", "\u{AD}", "\n", "  ", "\t",
     "https://example.com/a?b=1", "www.example.com/x", "https://docs.example.com/a/very/long/path/that/goes/on/and/on?t=0123456789", "paypal.com", "PayPal.com", "README.md", "amazon.com.py", "(https://e.com/a_(b)).", " https://例子.com/账单 ", "e\u{301}", "ß", "İ", "日本語", "한국어", "字", "很长的一句话，写着这个月的账单已经出来了，请在月底之前付清，不然就停掉", "Thanks for being a customer, your plan renews next month.", "[image: logo]", "[cid:a@x]", "1.", "2)", "- ", "* ", "> ", "x_____y", "www. ", "<", ">", "a < b",
 ];
 const LINKS: &[&str] = &["https://example.com/x", "http://paypa1.example.net/x", "https://www.paypal.com", " https://e.com/a b ", "javascript:alert(1)", "mailto:a@b.com", "//e.com/x", "https://bob.github.io", "https://accounts.google.com/a?b=1&amp;c=2", "HTTPS://Example.COM", "#top", "", "https://e.com:8443/x", "https://a.very.long.name.of.a.site.that.goes.on.and.on.example.org/"];
@@ -56,7 +56,7 @@ fn style(d: &mut Dice) -> String {
 fn image(d: &mut Dice) -> String {
     let mut s = format!("<img src='{}'", d.pick(PICS));
     if d.one_in(2) { s += d.pick(&[" width=600", " width=200", " width=24 height=24", " width=1 height=1", " width='50%'", " width=\"100%\"", " height=40", " width=600 height=200", " width=8 height=300", " width=2", " width=140px height=40", " height=20 width=1", " width=1e9", " width=.5"]); }
-    if d.one_in(3) { s += d.pick(&[" alt='全场五折'", " alt='logo.png'", " alt=''", " alt='🎂'", " alt='Acme Logo'", " alt='&nbsp;a  b&amp;'", " alt=★", " alt=❤️"]); }
+    if d.one_in(3) { s += d.pick(&[" alt='全场五折'", " alt='logo.png'", " alt=''", " alt='🎂'", " alt='🇨🇳🇯🇵🇺🇸'", " alt='Acme Logo'", " alt='&nbsp;a  b&amp;'", " alt=★", " alt=❤️"]); }
     if d.one_in(20) { s += " hidden"; }
     s + &if d.one_in(3) { style(d) } else { String::new() } + ">"
 }

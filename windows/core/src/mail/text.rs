@@ -44,21 +44,33 @@ pub fn plain_words(s: &str) -> Vec<String> {
 /// 看上去有几个字
 pub fn count(s: &str) -> usize {
     if s.is_ascii() && !s.contains('\r') { return s.len(); }
-    let mut before = None;
-    s.chars().filter(|&c| !follows(c, before.replace(c))).count()
+    starts(s).count()
+}
+
+/// 每个字从哪儿开始
+fn starts(s: &str) -> impl Iterator<Item = usize> {
+    let mut count = Counter::default();
+    s.char_indices().filter_map(move |(i, c)| count.begins(c).then_some(i))
+}
+
+/// 挨个看过去，数看上去有几个字
+#[derive(Default)]
+pub struct Counter {
+    before: Option<char>,
+    /// 国旗是两个字母拼的，前一半刚过去
+    half: bool,
+}
+impl Counter {
+    /// 这里是不是又起了一个字
+    pub fn begins(&mut self, c: char) -> bool {
+        let flag = matches!(c, '\u{1F1E6}'..='\u{1F1FF}');
+        self.half = flag && !self.half;
+        !follows(c, self.before.replace(c)) && (!flag || self.half)
+    }
 }
 
 /// 开头的几个字
-pub fn first(s: &str, n: usize) -> &str {
-    let (mut k, mut before) = (0, None);
-    for (i, c) in s.char_indices() {
-        if !follows(c, before.replace(c)) {
-            if k == n { return &s[..i]; }
-            k += 1;
-        }
-    }
-    s
-}
+pub fn first(s: &str, n: usize) -> &str { starts(s).nth(n).map_or(s, |i| &s[..i]) }
 
 /// 头尾的空格去掉，换行留着
 pub fn trim(s: &str) -> &str { s.trim_matches(|c: char| (c.is_whitespace() || c == '\u{200B}') && !matches!(c, '\n'..='\r' | '\u{85}' | '\u{2028}' | '\u{2029}')) }

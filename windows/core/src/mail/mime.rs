@@ -194,7 +194,7 @@ pub fn field(name: &str, head: &[u8]) -> Option<Vec<u8>> {
 pub fn snippet(bytes: &[u8], encoding: &str, charset: Option<&str>, html: bool) -> String {
     let mut s = text(&decode(bytes, encoding), charset);
     if html { s = strip(&s); }
-    let (mut out, mut space, mut length, mut before) = (String::new(), false, 0, None);
+    let (mut out, mut space, mut length, mut count) = (String::new(), false, 0, text::Counter::default());
     let mut skip = 0;
     for (i, c) in s.char_indices() {
         if i < skip { continue; }
@@ -203,9 +203,9 @@ pub fn snippet(bytes: &[u8], encoding: &str, charset: Option<&str>, html: bool) 
         // 广告邮件用一串看不见的字符占位
         if text::is_ignorable(c) || matches!(c, '\u{FFFD}' | '\u{2800}') { continue; }
         if c.is_whitespace() || c.is_control() { space = !out.is_empty(); continue; }
-        if space { out.push(' '); space = false; length += 1; before = Some(' '); }
+        if space { out.push(' '); space = false; length += 1; count.begins(' '); }
         out.push(c);
-        if !text::follows(c, before.replace(c)) { length += 1; }
+        if count.begins(c) { length += 1; }
         if length >= 160 { break; }
     }
     out.trim_start_matches(|c: char| "-=_*>|•·".contains(c) || c.is_whitespace()).into()
