@@ -133,12 +133,14 @@ impl Plan<'_> {
             let mut charge = s.next(today);
             let regular = s.trial.then(|| Subscription { trial: false, leads: paid(s), ..s.clone() });
             let mut best: Option<Moment> = None;
+            // “稍后”说的可能是再往后的一期，比如日期往回调过
+            let late = s.snooze.map_or(charge.day, |z| z.due);
             loop {
                 let s = regular.as_ref().filter(|_| charge.index > 0).unwrap_or(s);
                 // 再往后的期次，最早的一条也比找到的晚
-                if best.is_some_and(|b| charge.day - s.longest_lead().max(0) > Day::of(b, self.zone)) { return best; }
+                if charge.day > late && best.is_some_and(|b| charge.day - s.longest_lead().max(0) > Day::of(b, self.zone)) { return best; }
                 best = best.into_iter().chain(self.moments(s, charge).into_iter().find(|m| *m > now)).min();
-                if best.is_none() && charge.index > 0 && s.leads.is_empty() { return None; }
+                if best.is_none() && charge.index > 0 && charge.day >= late && s.leads.is_empty() { return None; }
                 charge = s.charge(charge.index + 1);
             }
         };

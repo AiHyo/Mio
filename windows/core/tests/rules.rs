@@ -418,6 +418,9 @@ mod 提醒 {
         let s = Subscription { paid: Some(dec(25)), ..paid_every(Cycle::new(2, Unit::Year), dec(25)) };
         assert_eq!(PLAN.next(&[s], at(TODAY, 12, 0), |s| s.leads.clone()), Some(at(Day::new(2028, 12, 22), 9, 0)));
         assert_eq!(PLAN.next(&[with(dec(25), &[])], at(TODAY, 12, 0), |s| s.leads.clone()), None);
+        // 不提前提醒，但“稍后”说的是再往后的一期
+        let s = Subscription { snooze: Some(Snooze { due: Day::new(2027, 1, 8), until: at(Day::new(2027, 1, 7), 10, 0) }), ..Subscription { leads: vec![], ..paid_every(Cycle::new(1, Unit::Week), dec(18)) } };
+        assert_eq!(PLAN.next(&[s], at(TODAY, 12, 0), |s| s.leads.clone()), Some(at(Day::new(2027, 1, 7), 10, 0)));
     }
 
     #[test]
