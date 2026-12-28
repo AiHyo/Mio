@@ -3,6 +3,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::T;
 use crate::database::{Database, Problem, VERSION, age_of};
 use crate::day::Day;
 
@@ -66,7 +67,14 @@ impl Store {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
             data => data?,
         };
-        let Some(age) = age_of(&data).ok().filter(|a| *a < VERSION) else { return Ok(()) };
+        let age = match age_of(&data) {
+            // 开着的时候被换成了新版写的，不能盖
+            Ok(a) if a > VERSION => return Err(io::Error::other(T!("数据来自更新版本的 Mio"))),
+            Ok(a) if a < VERSION => a,
+            Ok(_) => return Ok(()),
+            // 开着的时候坏了，挪开留着
+            Err(_) => return fs::rename(self.file(), self.folder.join(format!("mio-damaged-{}.json", now()))),
+        };
         // 回到旧版用过一阵再升上来的，和上次留的不一样，另留一份
         let kept: Vec<_> = names(&self.backups())?.into_iter().filter(|n| n.starts_with("format-")).collect();
         if kept.iter().any(|n| fs::read(self.backups().join(n)).is_ok_and(|d| d == data)) { return Ok(()); }

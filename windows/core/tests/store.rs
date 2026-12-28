@@ -175,3 +175,15 @@ fn 手改坏的卡不影响别的() {
     assert_eq!((db.cards[0].last4(), db.cards[1].last4()), ("1234", ""));
     assert_eq!((db.subscriptions[0].card, db.subscriptions[1].card), (Some(id), None));
 }
+
+#[test]
+fn 开着的时候文件被换掉_新版的不盖_坏的挪开() {
+    let store = Temporary::new();
+    store.save(&sample(1), TODAY).unwrap();
+    let newer = format!(r#"{{"version": {}, "subscriptions": []}}"#, VERSION + 1);
+    store.write(&newer);
+    assert!(store.save(&sample(2), TODAY).is_err() && fs::read_to_string(store.file()).unwrap() == newer);
+    store.write("{坏掉");
+    store.save(&sample(2), TODAY).unwrap();
+    assert_eq!((store.load().0.subscriptions.len(), names(store.folder.clone(), "mio-damaged-").len()), (2, 1));
+}
