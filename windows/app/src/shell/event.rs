@@ -116,6 +116,8 @@ pub fn send(f: Far) {
 }
 pub fn collect() { for f in std::mem::take(&mut *BOX.lock().unwrap()) { post(Event::Far(f)); } }
 
+/// 又有人点开了 Mio，还没轮到办
+pub fn is_called() -> bool { QUEUE.with_borrow(|q| q.iter().any(|e| matches!(e, Event::Again))) }
 /// 来取了
 pub fn answered() { CALLED.set(false); }
 pub fn next() -> Option<Event> { QUEUE.with_borrow_mut(VecDeque::pop_front) }

@@ -43,8 +43,9 @@ pub fn knock() -> bool {
         heard == 1
     }
 }
-/// 退出
+/// 退出。刚答应了要出来的，就不走了
 pub fn leave() {
+    if super::event::is_called() { return; }
     LEAVING.set(true);
     unsafe { PostQuitMessage(0) };
 }
