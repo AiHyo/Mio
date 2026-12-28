@@ -9,7 +9,6 @@ use crate::ui::node::Color;
 
 /// 右下角的小点：没有、蓝（新邮件，或者邮箱停着等人处理）、红（快扣款）
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-#[allow(dead_code, reason = "蓝点等邮件做好才用得上")]
 pub enum Dot {
     #[default]
     None,

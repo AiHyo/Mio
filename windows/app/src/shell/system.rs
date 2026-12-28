@@ -38,7 +38,11 @@ pub fn folder() -> PathBuf {
     known(&FOLDERID_RoamingAppData).join("Mio")
 }
 /// 丢了也能再生成的小东西放这里
-pub fn cache() -> PathBuf { known(&FOLDERID_LocalAppData).join("Mio") }
+pub fn cache() -> PathBuf {
+    #[cfg(feature = "rehearse")]
+    if !home_words().is_empty() { return folder().join("cache"); }
+    known(&FOLDERID_LocalAppData).join("Mio")
+}
 /// 演练时，由系统起动的 Mio 也要用同一份数据
 pub fn home_words() -> String {
     if !cfg!(feature = "rehearse") { return String::new(); }

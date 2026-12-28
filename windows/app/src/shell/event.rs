@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicIsize, Ordering};
 
+use mio_core::mail::man::News;
 use windows::Win32::Foundation::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -23,7 +24,6 @@ impl Keys {
     }
 }
 
-#[derive(Clone, PartialEq, Debug)]
 pub enum Event {
     Move(HWND, i32, i32),
     Leave(HWND),
@@ -93,8 +93,9 @@ pub fn post(e: Event) {
 }
 
 /// 别的线程办完了事送来的
-#[derive(Clone, PartialEq, Debug)]
 pub enum Far {
+    /// 第几任收信的线程说了什么
+    Mail(usize, News),
     /// 点了系统通知，后面是点了什么
     Clicked(String),
     /// 选好了要存到哪、要读哪个

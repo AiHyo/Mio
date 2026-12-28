@@ -92,7 +92,11 @@ impl Line {
 
     fn post(&self, order: Order) {
         let mut desk = self.desk.lock().unwrap();
-        if desk.over { return; }
+        if desk.over {
+            // 已经停下的不会再去办。标记留着，交给下一任
+            if let Order::Mark(m) = order { desk.marks.push_back(m); }
+            return;
+        }
         desk.orders.push_back(order);
         drop(desk);
         (self.poke)();

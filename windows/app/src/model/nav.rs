@@ -25,6 +25,8 @@ pub enum Page {
     Edit(Id),
     /// 空着是新建一张
     Card(Option<Id>),
+    /// 一封信，后面是它的编号
+    Letter(u32),
 }
 
 /// 能打字的格子

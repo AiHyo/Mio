@@ -1,7 +1,9 @@
 //! 全部数据和操作，不碰系统：在 Mac 上也能编译、测试。界面只读它、调它；要系统做的事记成一条条“吩咐”，由外壳去办。
 pub mod acts;
 pub mod alarm;
+pub mod album;
 pub mod keys;
+pub mod mail;
 pub mod nav;
 pub mod note;
 #[cfg(test)]
@@ -17,6 +19,7 @@ use mio_core::database::{Database, Settings, Theme};
 use mio_core::day::{Day, Moment, Zone};
 use mio_core::id::Id;
 use mio_core::language as say;
+use mio_core::mail::Letter;
 use mio_core::reminders::Plan;
 use mio_core::store::{Source, Store};
 use mio_core::subscription::{Status, Subscription};
@@ -25,6 +28,7 @@ use crate::art::motion::{now, slow};
 use crate::ui::node::Act;
 use crate::ui::parts::Look as Style;
 use crate::ui::{ACCENT, Look};
+use mail::{Errand, MailBox, Reading, Tab};
 use nav::{Ask, Choice, Nav, Where};
 use note::Show;
 
@@ -34,12 +38,13 @@ pub enum Pane {
     #[default]
     Subs,
     Cards,
+    Mail,
     Remind,
     Look,
     General,
 }
 impl Pane {
-    pub const ALL: [Self; 5] = [Self::Subs, Self::Cards, Self::Remind, Self::Look, Self::General];
+    pub const ALL: [Self; 6] = [Self::Subs, Self::Cards, Self::Mail, Self::Remind, Self::Look, Self::General];
 }
 
 /// 管理窗口里翻到哪了
@@ -52,6 +57,9 @@ pub struct Manage {
     pub renaming: Option<(bool, String, String)>,
     /// 正在等人按快捷键
     pub recording: bool,
+    /// 连接 Gmail 时填的
+    pub address: String,
+    pub password: String,
 }
 
 /// 要外壳去办的事
@@ -67,6 +75,14 @@ pub enum Order {
     Manage(Option<Pane>),
     Visit(String),
     Copy(String),
+    /// 打开面板的邮件页，直接看这一封
+    Mail(Option<Letter>),
+    /// 开一条收信的线程、存好登录成功的密码、忘掉这个邮箱的密码
+    Hire,
+    Keep,
+    Forget(String),
+    /// 几号取图的小进程，去做什么
+    Errand(usize, Errand),
     Export,
     Import,
     Login(bool),
@@ -74,6 +90,7 @@ pub enum Order {
     Pin,
     /// 来一条试试
     Try,
+    TryMail,
     /// 卡片停够时间了：人在就收起来，不在就等人回来
     Expire,
     /// 换打开面板的快捷键
@@ -101,6 +118,13 @@ pub enum Tag {
     Expire,
     Toast(Where),
     Focus(Where),
+    /// 邮件：存列表、连太久了、正文来得慢、看到了、鼠标停着、刚解锁
+    Mail,
+    Link,
+    Slow,
+    Read,
+    Eye,
+    Greet,
 }
 
 pub struct App {
@@ -109,13 +133,22 @@ pub struct App {
     pub panel: Nav,
     pub window: Nav,
     pub manage: Manage,
+    pub tab: Tab,
+    pub mail: MailBox,
+    /// 开着的那封信；和收起面板前看着的那封，记到什么时候
+    pub reading: Option<Reading>,
+    glance: Option<(Letter, Moment)>,
     pub look: Look,
+    /// 面板所在的屏幕，一个点有几个像素
+    pub scale: f64,
     /// 猫正在开心
     pub joyful: bool,
     /// 刚写进硬盘
     pub saved: bool,
     /// 鼠标停在列表的哪一条上
     pub over: Option<Id>,
+    /// 和邮件的哪一封上
+    pub eyed: Option<u32>,
     pub stamp: Option<(Id, Paw)>,
     /// 开机时打开、图标有没有露在任务栏上。空着是还不知道
     pub login: Option<bool>,
@@ -158,10 +191,16 @@ impl App {
             panel: Nav::default(),
             window: Nav::default(),
             manage: Manage::default(),
+            tab: Tab::default(),
+            mail: MailBox::default(),
+            reading: None,
+            glance: None,
+            scale: 1.0,
             look: Look { dark: false, bar: false, calm: false, glass: false, accent: ACCENT },
             joyful: false,
             saved: false,
             over: None,
+            eyed: None,
             stamp: None,
             blocked: false,
             login: None,
@@ -227,7 +266,7 @@ impl App {
     pub fn plan(&self) -> Plan<'_> { self.plan_in(&*self.zone) }
     fn plan_in<'a>(&self, zone: &'a dyn Zone) -> Plan<'a> { Plan { remind_at: self.settings().remind_at, quiet: self.settings().quiet, zone } }
     /// 面板停在首页，该处理的扣款就摆在最上面
-    pub fn at_home(&self) -> bool { self.panel.pages.is_empty() }
+    pub fn at_home(&self) -> bool { self.tab == Tab::Subs && self.panel.pages.is_empty() }
 
     /// 默认货币用最常用的那个
     pub fn usual_currency(&self) -> String {
@@ -243,6 +282,7 @@ impl App {
         self.window.rest();
         self.manage.pane = pane;
         self.manage.recording = false;
+        if pane == Pane::Mail && self.manage.address.is_empty() { self.manage.address = self.settings().mail_account.clone().unwrap_or_default(); }
         self.over = None;
     }
     /// 关掉管理窗口：没填完的留着，下次点“添加”接着填
@@ -252,11 +292,16 @@ impl App {
         self.cancel(Tag::Focus(Where::Window));
         self.window.rest();
         self.manage.search.clear();
+        self.manage.password.clear();
+        self.mail.leave_form();
         (self.manage.recording, self.over, self.memory) = (false, None, None);
         self.flush();
     }
     /// 刚改过、还没落盘的，马上写
-    pub fn flush(&mut self) { if self.is_waiting(Tag::Save) { self.save(); } }
+    pub fn flush(&mut self) {
+        if self.is_waiting(Tag::Save) { self.save(); }
+        if self.is_waiting(Tag::Mail) { self.save_mail(); }
+    }
 
     pub fn after(&mut self, seconds: f64, tag: Tag, act: impl Fn(&mut Self) + 'static) {
         self.cancel(tag);

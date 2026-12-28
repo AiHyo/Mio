@@ -23,6 +23,7 @@ pub fn view(a: &App, at: Where, s: &Sheet) -> Option<Node> {
         }),
         Page::Edit(id) => a.db.sub(id).map(|s| if s.ended.is_none() { edit(a, at, s) } else { ended(a, at, s) }),
         Page::Card(id) => cards::sheet(a, at, id),
+        Page::Letter(_) => super::letter::view(a),
     }
 }
 

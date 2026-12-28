@@ -37,7 +37,7 @@ pub struct Duty {
 }
 
 impl App {
-    fn is_night(&self, now: Moment) -> bool { self.settings().quiet && is_quiet(now, &*self.zone) }
+    pub(super) fn is_night(&self, now: Moment) -> bool { self.settings().quiet && is_quiet(now, &*self.zone) }
     fn upcoming(&self, now: Moment) -> Option<Moment> {
         let set = self.settings();
         self.plan().next(self.subs(), now, |s| if s.leads == set.default_leads(s.cycle, true) { set.default_leads(s.cycle, false) } else { s.leads.clone() })
@@ -56,7 +56,7 @@ impl App {
         let mut next = (self.today + 1).at(0, &*self.zone);
         next = next.min(self.upcoming(now).unwrap_or(Moment::MAX));
         if held && night { next = next.min(after_quiet(now, &*self.zone)); }
-        if held && !night && scene.full && !scene.locked { next = next.min(now + GLANCE); }
+        if (held || self.has_fresh()) && !night && scene.full && !scene.locked { next = next.min(now + GLANCE); }
         Duty { now: if held { vec![] } else { waiting }, next: next.max(now + 1), held: held && !night }
     }
 

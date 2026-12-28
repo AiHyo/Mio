@@ -19,7 +19,9 @@ const APP: &HSTRING = h!("AiHyo.Mio");
 const CLASS: GUID = GUID::from_u128(0x6E445766_0061_4480_9BC0_5C48A55794B4);
 /// 点了通知，系统起动 Mio 时带的参数
 pub const CALLED: &str = "--toast";
-const GROUP: &HSTRING = h!("due");
+/// 扣款的和邮件的分开放，各清各的
+const DUE: &HSTRING = h!("due");
+const MAIL: &HSTRING = h!("mail");
 
 /// 登记过以后，通知点了什么都会送到这里
 #[derive(Default)]
@@ -27,8 +29,9 @@ pub struct Toasts {
     door: Option<u32>,
     /// 登记不上。等用户换一次设置再试，不要每件事都试一遍
     refused: bool,
-    /// 通知中心里可能还留着几条
-    left: bool,
+    /// 通知中心里可能还留着几条：扣款的、邮件的
+    due: bool,
+    mail: bool,
 }
 
 impl Toasts {
@@ -45,13 +48,14 @@ impl Toasts {
             self.door = Some(CoRegisterClassObject(&CLASS, &IClassFactory::from(Factory), CLSCTX_LOCAL_SERVER, REGCLS_MULTIPLEUSE).inspect_err(|_| CoUninitialize())?);
         }
         self.refused = false;
-        self.left = true;
+        (self.due, self.mail) = (true, true);
         Ok(())
     }
     pub fn end(&mut self) {
         self.refused = false;
         let Some(door) = self.door else { return };
         self.clear();
+        self.clear_mail();
         self.door = None;
         unsafe {
             let _ = CoRevokeClassObject(door);
@@ -60,26 +64,28 @@ impl Toasts {
     }
     /// 退出时关上门，通知中心里的留着，以后点了还能把 Mio 叫起来
     pub fn close(&mut self) {
-        self.left = false;
+        (self.due, self.mail) = (false, false);
         self.end();
     }
 
     /// 交给系统。它收下了才返回真
     pub fn show(&mut self, app: &App, note: &Note) -> Result<()> {
+        *(if note.is_mail() { &mut self.mail } else { &mut self.due }) = true;
         let doc = XmlDocument::new()?;
         doc.LoadXml(&HSTRING::from(xml(app, note)))?;
         let toast = ToastNotification::CreateToastNotification(&doc)?;
-        toast.SetGroup(GROUP)?;
+        toast.SetGroup(if note.is_mail() { MAIL } else { DUE })?;
         // 同一天的几批各留各的，内容一样的才顶掉旧的
-        toast.SetTag(&HSTRING::from(note.charges.first().map_or(String::new(), |r| format!("{}-{}", note.day.0, r.subscription))))?;
-        ToastNotificationManager::CreateToastNotifierWithId(APP)?.Show(&toast)?;
-        self.left = true;
-        Ok(())
+        toast.SetTag(&HSTRING::from(note.letters.first().map(|l| l.id.to_string()).or_else(|| note.charges.first().map(|r| format!("{}-{}", note.day.0, r.subscription))).unwrap_or_default()))?;
+        ToastNotificationManager::CreateToastNotifierWithId(APP)?.Show(&toast)
     }
 
     /// 在面板里看过了，通知中心里就不用再留
-    pub fn clear(&mut self) { if std::mem::take(&mut self.left) { let _ = ToastNotificationManager::History().and_then(|h| h.RemoveGroupWithId(GROUP, APP)); } }
+    pub fn clear(&mut self) { if std::mem::take(&mut self.due) { sweep(DUE); } }
+    pub fn clear_mail(&mut self) { if std::mem::take(&mut self.mail) { sweep(MAIL); } }
 }
+
+fn sweep(group: &HSTRING) { let _ = ToastNotificationManager::History().and_then(|h| h.RemoveGroupWithId(group, APP)); }
 
 /// 系统让不让弹。头一次还没弹过时它答不上来
 pub fn allowed() -> Option<bool> { ToastNotificationManager::CreateToastNotifierWithId(APP).and_then(|n| n.Setting()).ok().map(|s| s == NotificationSetting::Enabled) }
@@ -87,7 +93,7 @@ pub fn allowed() -> Option<bool> { ToastNotificationManager::CreateToastNotifier
 fn xml(app: &App, note: &Note) -> String {
     let safe = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;");
     let acts: String = app.toast_acts(note).iter().map(|(words, what)| format!(r#"<action content="{}" arguments="{}" activationType="background"/>"#, safe(words), safe(what))).collect();
-    format!(r#"<toast launch="open"><visual><binding template="ToastGeneric"><text>{}</text><text>{}</text></binding></visual><actions>{acts}</actions></toast>"#, safe(&note.title), safe(&note.lines.join("\n")))
+    format!(r#"<toast launch="{}"><visual><binding template="ToastGeneric"><text>{}</text><text>{}</text></binding></visual><actions>{acts}</actions></toast>"#, safe(&app.toast_words(note)), safe(&note.title), safe(&note.lines.join("\n")))
 }
 
 /// 告诉系统：这个应用叫什么、图标在哪、点了通知该起动谁

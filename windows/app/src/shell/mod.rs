@@ -5,9 +5,11 @@ mod manager;
 mod menu;
 mod note;
 pub mod panel;
+mod post;
 #[cfg(feature = "rehearse")]
 pub mod rehearse;
 mod schedule;
+mod secrets;
 mod service;
 pub mod speak;
 pub mod system;
@@ -34,6 +36,7 @@ use crate::art::tray::Dot;
 use crate::model::keys::{self, Combo};
 use crate::model::nav::{Where, key};
 use crate::model::alarm::{Scene, Sight};
+use crate::model::mail::{Errand, State, Tab};
 use crate::model::note::Note;
 use crate::model::{Order, Pane};
 use crate::ui::host::{Do, Host};
@@ -44,6 +47,7 @@ use manager::Manager;
 use menu::Menu;
 use note::Card;
 use panel::Panel;
+use post::Post;
 use schedule::{REMIND, Schedule};
 use service::BACKGROUND;
 use toast::{CALLED, Toasts};
@@ -71,6 +75,7 @@ pub struct Shell {
     locked: bool,
     schedule: Schedule,
     toasts: Toasts,
+    post: Post,
     /// 是系统叫起来的：不放图标，办完事就走
     brief: bool,
     /// 因为点了通知被叫起来，还没听到点的是什么
@@ -156,8 +161,9 @@ fn start() -> Result<()> {
                 return Ok(());
             }
         };
-        let mut shell = Shell { app, tray: Tray::default(), panel: None, window: None, card: None, menu: None, hooked: None, sight: Sight::Closed, locked: false, schedule: Schedule::default(), toasts: Toasts::default(), brief, called, held: false, worn: None, left: -1.0, next: None, mended: f64::MIN, stale: false, said: (0, 0), queue: None };
+        let mut shell = Shell { app, tray: Tray::default(), panel: None, window: None, card: None, menu: None, hooked: None, sight: Sight::Closed, locked: false, schedule: Schedule::default(), toasts: Toasts::default(), post: Post::default(), brief, called, held: false, worn: None, left: -1.0, next: None, mended: f64::MIN, stale: false, said: (0, 0), queue: None };
         shell.app.look = system::look();
+        shell.app.mail.file = system::cache().join("mail.json");
         if !quiet { shell.app.orders.push(Order::Open); }
         if !brief { service::follow(); }
         system::watch_session(HOME.get());
@@ -374,6 +380,7 @@ impl Shell {
             Event::Clock | Event::Woke => {
                 self.app.zone = system::zone();
                 (self.stale, self.app.edited) = (true, true);
+                if let Event::Woke = e { self.app.woke(); }
                 Ok(())
             }
             Event::Session(what) => {
@@ -382,6 +389,7 @@ impl Shell {
                     // 刚解锁时桌面还没露出来，等一下再看
                     WTS_SESSION_UNLOCK | WTS_CONSOLE_CONNECT | WTS_REMOTE_CONNECT => {
                         self.locked = false;
+                        self.app.woke();
                         self.wait(1.2);
                     }
                     _ => {}
@@ -390,7 +398,7 @@ impl Shell {
             }
             Event::Stirred => {
                 system::watch_mouse(HOME.get(), false);
-                self.app.linger(12.0);
+                self.app.stay();
                 Ok(())
             }
             Event::Far(Far::Press(h, id)) => {
@@ -449,6 +457,8 @@ impl Shell {
 
     /// 每件事做完：办应用吩咐的事，数据动过就把窗口重新摆一遍。重新摆又可能带出新的事
     fn settle(&mut self) -> Result<()> {
+        // 被系统叫起来送一趟提醒的，不收信
+        if !self.brief && self.app.mail.state == State::Off { self.app.start_mail(); }
         for _ in 0..5 {
             self.owed();
             for o in std::mem::take(&mut self.app.orders) {
@@ -483,12 +493,15 @@ impl Shell {
         let (away, full) = system::busy();
         let day = self.app.today;
         // 屏保关掉时系统不会来说，和全屏一样隔一会儿看一次
-        let duty = self.app.duty(Scene { locked: self.locked, full: full || away && !self.locked, sight: self.sight });
+        let scene = Scene { locked: self.locked, full: full || away && !self.locked, sight: self.sight };
+        let duty = self.app.duty(scene);
         self.stale |= day != self.app.today;
         self.wait((duty.next - self.app.now()) as f64);
         self.held = duty.held;
         if self.sight == Sight::Home && !self.locked { self.toasts.clear(); }
         if let Some(n) = self.app.note(&duty.now, false) { self.send(n); }
+        self.stale |= self.app.has_fresh();
+        if let Some(n) = self.app.greet(scene) { self.send(n); }
         self.schedule.set(self.app.spare(false).map(|m| m - self.app.shift), &*self.app.zone, false);
         Ok(())
     }
@@ -497,6 +510,7 @@ impl Shell {
     /// 要走了：刚改的写进硬盘，压着没弹的交给任务计划
     fn leave(&mut self) {
         self.app.flush();
+        self.app.mail.close();
         self.schedule.set(self.app.spare(true).map(|m| m - self.app.shift), &*self.app.zone, true);
     }
 
@@ -507,7 +521,7 @@ impl Shell {
             if self.app.notes != Some(false) {
                 match self.toasts.show(&self.app, &note) {
                     Ok(()) => {
-                        if !note.demo { self.app.reminded(Some(&note.charges), Some(note.day)); }
+                        if !note.demo && !note.is_mail() { self.app.reminded(Some(&note.charges), Some(note.day)); }
                         return;
                     }
                     Err(e) => log(&e),
@@ -562,8 +576,15 @@ impl Shell {
         }
         let a = &self.app;
         let due = a.due_count();
-        let look = crate::art::tray::Look { coat: a.settings().coat, dot: if due > 0 { Dot::Red } else { Dot::None }, count: if a.settings().show_count { due as u32 } else { 0 }, size: tray::size() };
-        let tip = if due == 0 { "Mio".into() } else { T!("Mio，%d 项快扣款", due) };
+        let (unread, stuck) = (a.mail.unread().len(), a.mail.is_stuck());
+        let look = crate::art::tray::Look { coat: a.settings().coat, dot: if due > 0 { Dot::Red } else if unread > 0 || stuck { Dot::Blue } else { Dot::None }, count: if a.settings().show_count { (due + unread) as u32 } else { 0 }, size: tray::size() };
+        let mut tip = match (due, unread) {
+            (0, 0) => "Mio".into(),
+            (_, 0) => T!("Mio，%d 项快扣款", due),
+            (0, _) => T!("Mio，%d 封未读邮件", unread),
+            _ => T!("Mio，%d 项快扣款，%d 封未读邮件", due, unread),
+        };
+        if stuck { tip += &[T!("、"), T!("邮箱停着，等你处理")].concat(); }
         if !self.brief && self.tray.show(look, &tip) && let Some(w) = &mut self.window { w.wear(&self.app); }
     }
 
@@ -603,7 +624,7 @@ impl Shell {
             VK_ESCAPE | VK_BROWSER_BACK => if !self.app.back(at) && !window { return self.close(); },
             VK_LEFT if keys.alt => { self.app.back(at); }
             VK_N if keys.ctrl => if window && self.app.manage.pane == Pane::Cards { self.app.add_card(at) } else { self.app.add(at) },
-            VK_OEM_COMMA if keys.ctrl => self.app.orders.push(Order::Manage(None)),
+            VK_OEM_COMMA if keys.ctrl => self.app.orders.push(Order::Manage((!window && self.app.tab == Tab::Mail).then_some(Pane::Mail))),
             VK_F if keys.ctrl && window && self.app.manage.pane == Pane::Subs && self.app.window.pages.is_empty() => self.app.window.focus = Some(key("search")),
             VK_Z if keys.ctrl => { self.app.undo_last(at); }
             VK_W if keys.ctrl => return if window { self.shut() } else { self.close() },
@@ -653,6 +674,7 @@ impl Shell {
                 a.say(Some(Where::Window), words, None);
             }
             Far::Press(..) | Far::Focus(..) | Far::Fill(..) => {}
+            Far::Mail(term, news) => a.mail_news(term, news),
             Far::Load(path) => match std::fs::read(path) { Ok(b) => a.offer(&b, Where::Window), Err(e) => a.say(Some(Where::Window), T!("没有导入成功：%@", &e.to_string()), None) },
         }
     }
@@ -695,7 +717,11 @@ impl Shell {
         self.app.fold();
         self.learn();
         self.app.refresh_day();
-        if resume { self.app.panel.resume(); }
+        self.app.scale = f64::from(Tray::dock().scale);
+        if resume { self.app.resume(); }
+        self.app.check_mail(false);
+        self.app.drop_fresh();
+        self.toasts.clear_mail();
         // 人来了，就不走了
         self.brief = false;
         self.panel = Some(Panel::open(&self.app, views::panel, self.app.look)?);
@@ -740,7 +766,7 @@ impl Shell {
         match o {
             Order::Open => self.open(),
             Order::Home => {
-                if self.sight() == Sight::Away { self.app.panel.rest(); }
+                if self.sight() == Sight::Away { self.app.rest(); }
                 self.stale = true;
                 self.lift(false)
             }
@@ -791,6 +817,39 @@ impl Shell {
             }
             Order::Close => self.close(),
             Order::Manage(pane) => self.manage(pane),
+            Order::Mail(letter) => {
+                self.stale = true;
+                self.lift(false)?;
+                self.app.show_mail(letter.as_ref());
+                Ok(())
+            }
+            Order::Hire => {
+                let Some(job) = self.app.mail.job.take() else { return Ok(()) };
+                let term = job.term;
+                let line = self.post.hire(job, self.app.shift);
+                self.app.mail_hired(term, line);
+                self.stale = true;
+                Ok(())
+            }
+            Order::Keep => {
+                let Some(saved) = self.app.to_keep().map(|(a, p)| secrets::save(a, p)) else { return Ok(()) };
+                self.app.linked(saved.is_ok());
+                self.stale = true;
+                Ok(())
+            }
+            Order::Forget(account) => {
+                if !secrets::delete(&account) { self.app.say(Some(Where::Window), T!("密码没删掉，请到“凭据管理器”里删掉“Mio”"), None); }
+                self.stale = true;
+                Ok(())
+            }
+            Order::Errand(id, what) => {
+                if what == Errand::Done { self.app.errand_over(id); }
+                Ok(())
+            }
+            Order::TryMail => {
+                self.send(self.app.sample_mail());
+                Ok(())
+            }
             Order::Copy(words) => system::copy(&words),
             Order::Visit(link) => {
                 system::visit(&link);

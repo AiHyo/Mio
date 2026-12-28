@@ -33,6 +33,7 @@ fn face(x: Pane) -> (&'static str, Glyph, Color) {
     match x {
         Pane::Subs => (T!("订阅"), Glyph::Again, Color::rgb(0x0A_6CF0)),
         Pane::Cards => (T!("银行卡"), Glyph::Card, Color::rgb(0x7A_5BDB)),
+        Pane::Mail => (T!("邮箱"), Glyph::Mail, Color::rgb(0x2F_9E5F)),
         Pane::Remind => (T!("提醒"), Glyph::Bell, Color::rgb(0xE5_484D)),
         Pane::Look => (T!("外观"), Glyph::Paw, Color::rgb(0xEE_8A2C)),
         Pane::General => (T!("通用"), Glyph::Toggle, Color::rgb(0x7A_838C)),
@@ -56,6 +57,7 @@ fn pane(a: &App) -> Node {
     let n = match a.manage.pane {
         Pane::Subs => subs(a),
         Pane::Cards => wallet(a),
+        Pane::Mail => sheet(T!("邮箱"), (), None, super::mail::pane(a)),
         Pane::Remind => remind(a),
         Pane::Look => looks(a),
         Pane::General => general(a),
@@ -69,7 +71,7 @@ fn sheet(title: &str, right: impl Put, below: Option<Node>, content: impl Put) -
     let fit = |n: Node| n.max_w(840.0);
     col((fit(head), below.map(fit), scroll(fit(col(content).pad((20.0, 6.0, 20.0, 20.0)))).key("scroll").grow()))
 }
-fn heading(title: &str, note: &str, first: bool) -> Node { row((text(title).weight(600).role(Role::Heading), text(note).small())).gap(6.0).h(24.0 + 7.0 + if first { 2.0 } else { 17.0 }).pad((12.0, if first { 2.0 } else { 17.0 }, 4.0, 7.0)) }
+pub fn heading(title: &str, note: &str, first: bool) -> Node { row((text(title).weight(600).role(Role::Heading), text(note).small())).gap(6.0).h(24.0 + 7.0 + if first { 2.0 } else { 17.0 }).pad((12.0, if first { 2.0 } else { 17.0 }, 4.0, 7.0)) }
 fn plus(title: &'static str, act: impl Fn(&mut App) + 'static) -> Node { button(Look::Primary, (glyph(Glyph::Plus, 13.0), text(title)), act) }
 
 // ---- 订阅 ----
@@ -178,16 +180,16 @@ fn spot(a: &App, c: &Card) -> Node {
 // ---- 设置 ----
 
 /// 一行设置：名字，下面可以有一句说明，右边是能改的
-fn setting(title: &str, note: &str, right: impl Put) -> Node {
+pub fn setting(title: &str, note: &str, right: impl Put) -> Node {
     let words = col((text(title), (!note.is_empty()).then(|| text(note).small().lines(0)))).grow();
     row((words, row(right).gap(6.0))).gap(14.0).min_h(48.0).pad((14.0, 7.0, 12.0, 7.0))
 }
 /// 一组设置，行与行之间有细线
-fn rows(all: Vec<Option<Node>>) -> Node { card(all.into_iter().flatten().enumerate().map(|(i, n)| ((i > 0).then(rule), n)).collect::<Vec<_>>()) }
+pub fn rows(all: Vec<Option<Node>>) -> Node { card(all.into_iter().flatten().enumerate().map(|(i, n)| ((i > 0).then(rule), n)).collect::<Vec<_>>()) }
 /// 两组中间空一点
 fn gap() -> Node { blank(0.0, 9.0) }
 
-fn toggle(name: &'static str, on: bool, set: impl Fn(&mut App, bool) + 'static) -> Node { switch(name, on, move |a| set(a, !on)).label(name) }
+pub fn toggle(name: &'static str, on: bool, set: impl Fn(&mut App, bool) + 'static) -> Node { switch(name, on, move |a| set(a, !on)).label(name) }
 
 /// 点开是菜单的小按钮
 fn choice<T: Clone + PartialEq + 'static>(a: &App, name: &'static str, options: Vec<(T, String)>, value: &T, set: impl Fn(&mut App, T) + Clone + 'static) -> Node {

@@ -13,6 +13,7 @@ use mio_core::reminders::{QUIET_END, Reminder};
 use mio_core::subscription::{Cycle, Subscription};
 use mio_core::{brands, money::Amount};
 
+use super::mail::Tab;
 use super::nav::{Ask, Choice, Draft, Naming, Page, Sheet, Slot, Toast, Where, key};
 use super::{App, Order, Paw, Tag, brand, short};
 use crate::ui::node::Act;
@@ -31,7 +32,7 @@ impl App {
             Page::New => self.nav(at).draft.as_ref().is_some_and(|d| !Cycle::PRESETS.contains(&d.sub.cycle)),
             Page::Edit(id) => self.db.sub(id).is_some_and(|s| !Cycle::PRESETS.contains(&s.cycle)),
             Page::Card(id) => self.card(id).is_some_and(|c| !c.brand().is_empty() && !is_known_card(c.brand())),
-            Page::Add => false,
+            Page::Add | Page::Letter(_) => false,
         };
         self.nav_mut(at).go(Sheet::new(page, custom));
         self.over = None;
@@ -56,6 +57,7 @@ impl App {
     pub fn pop(&mut self, at: Where) {
         self.cancel(Tag::Focus(at));
         self.nav_mut(at).pop();
+        if at == Where::Panel && !self.panel.pages.iter().any(|s| matches!(s.page, Page::Letter(_))) { self.close_letter(); }
     }
 
     /// 点加号：有没填完的就接着填
@@ -102,6 +104,7 @@ impl App {
         if self.at_home() { self.reminded(None, None); }
         self.cancel(Tag::Toast(Where::Panel));
         self.cancel(Tag::Focus(Where::Panel));
+        self.rest_mail();
         self.panel.rest();
         (self.over, self.stamp) = (None, None);
         if self.timers.iter().any(|t| t.1 == Tag::Save) { self.save(); }
@@ -212,13 +215,14 @@ impl App {
     pub fn unpay(&mut self, id: Id) { self.change(id, false, |s| s.paid = None); }
 
     /// 猫先盖个章，再真的去做。这半秒里再点也不算，免得连点两下标到补上来的下一条
-    pub fn press(&mut self, id: Id, paw: Paw, at: Where) {
+    pub fn press(&mut self, id: Id, paw: Paw, at: impl Into<Option<Where>>) {
         if self.stamp.is_some() { return; }
+        let at = at.into();
         self.stamp = Some((id, paw));
         let due = self.db.sub(id).and_then(|s| if paw == Paw::Paid { s.payable(self.today, None) } else { Some(s.next(self.today)) }).map(|c| c.day);
         self.after(if self.look.calm { 0.1 } else { 0.36 }, Tag::Stamp, move |a| {
             a.stamp = None;
-            if paw == Paw::Paid { a.pay(id, due, Some(at)); } else { a.handle(id, due, Some(at)); }
+            if paw == Paw::Paid { a.pay(id, due, at); } else { a.handle(id, due, at); }
         });
     }
 
@@ -262,6 +266,10 @@ impl App {
         let nav = self.nav_mut(at);
         nav.wipe();
         nav.reveal = Some(key(id));
+        if at == Where::Panel {
+            self.close_letter();
+            self.tab = Tab::Subs;
+        }
         self.manage.ended = false;
         self.say(Some(at), T!("已添加 %@", &name), Some(Rc::new(move |a| {
             a.db.subscriptions.retain(|s| s.id != id);
@@ -370,7 +378,7 @@ impl App {
         let title = T!("删除 %@？", &s.name);
         self.ask(at, Ask { title, text: text.into(), cat: false, choices: vec![Choice::new(T!("取消"), Style::Plain, |_| {}), Choice::new(T!("永久删除"), Style::Kill, move |a| a.delete(id, at))] });
     }
-    fn ask(&mut self, at: Where, ask: Ask) {
+    pub(super) fn ask(&mut self, at: Where, ask: Ask) {
         let nav = self.nav_mut(at);
         (nav.menu, nav.ask) = (None, Some(ask));
     }
@@ -609,6 +617,7 @@ impl App {
         if let Err(e) = kept { return self.say(Some(at), T!("没有导入成功：%@", &e.to_string()), None); }
         self.db = new;
         say::choose(&self.db.settings, &self.languages);
+        self.set_primary_only(self.settings().primary_only);
         self.changed(false);
         // 开着的编辑页、撤销、卡片说的都是换掉之前的事，不能再动新的数据。没填完的新建留着
         for w in [Where::Panel, Where::Window] {

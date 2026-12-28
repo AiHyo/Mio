@@ -1,5 +1,6 @@
 //! 猫送来的卡片。
 use mio_core::T;
+use mio_core::brands;
 use mio_core::language as say;
 use mio_core::reminders::Later;
 
@@ -28,15 +29,21 @@ fn face(a: &App, s: &Show) -> Node {
         n.key(("line", i, risen)).opacity(if open { 1.0 } else { 0.0 }).enter(Enter { wait: 0.05 + 0.03 * i as f32, ..Enter::from(18.0, 0.0) })
     };
     let mut rows = vec![come(0, row((text(&note.title).weight(600).role(Role::Heading).grow(), text(T!("现在")).small())).gap(8.0))];
-    rows.extend(note.lines.iter().enumerate().map(|(i, l)| come(i + 1, text(l).font(13.0, 400).color(p.fg2))));
+    rows.extend(note.lines.iter().enumerate().map(|(i, l)| come(i + 1, if note.is_mail() && i == 0 { text(l).font(13.0, 400) } else { text(l).font(if note.is_mail() { 12.0 } else { 13.0 }, 400).color(p.fg2) })));
     rows.push(come(rows.len(), col(acts(a, s)).pad((0.0, 8.0, 0.0, 0.0))));
 
     let one = note.charges.first().filter(|_| note.charges.len() == 1).and_then(|r| a.db.sub(r.subscription));
-    let badge = one.map(|s| row(brand_icon(brand(s), &s.name, 28.0, false)).pad(2.5).radius(10.0).bg(p.win).at(-0.5, -0.5).z(1));
+    let icon = if let [l] = &note.letters[..] {
+        let known = brands::sender(&l.from, &l.address);
+        Some((brand_icon(known, &l.from, 28.0, known.is_none()), if known.is_none() { 16.5 } else { 10.0 }))
+    } else {
+        one.map(|s| (brand_icon(brand(s), &s.name, 28.0, false), 10.0))
+    };
+    let badge = icon.map(|(i, round)| row(i).pad(2.5).radius(round).bg(p.win).at(-0.5, -0.5).z(1));
     let who = if s.phase == Phase::Bead {
         blank(86.0, 71.0)
     } else {
-        stack((cat(a.settings().coat, Pose::Awake, true).w(86.0), badge)).w(86.0).key("who").opacity(if open { 1.0 } else { 0.0 }).enter(Enter { scale: 0.3, ..Enter::from(0.0, 24.0) }).lively()
+        stack((cat(a.settings().coat, if note.is_mail() { Pose::Mail } else { Pose::Awake }, true).w(86.0), badge)).w(86.0).key("who").opacity(if open { 1.0 } else { 0.0 }).enter(Enter { scale: 0.3, ..Enter::from(0.0, 24.0) }).lively()
     };
     let who = col(who).w(92.0).justify(Align::End).pad((6.0, 0.0, 0.0, 6.0)).own(Align::Stretch);
     let inside = row((who, col(rows).gap(1.0).pad((6.0, 13.0, 15.0, 12.0)).grow())).align(Align::Center);
@@ -49,6 +56,14 @@ fn face(a: &App, s: &Show) -> Node {
 }
 
 fn acts(a: &App, s: &Show) -> Node {
+    if s.note.is_mail() {
+        let many = s.note.letters.len() > 1;
+        return row((
+            button(Look::Plain, (glyph(Glyph::Check, 13.0), text(T!("标为已读"))), App::note_read).pad((6.0, 0.0)).grow(),
+            pill(Look::Plain, if many { T!("查看") } else { T!("打开") }, App::note_open).pad((6.0, 0.0)).grow(),
+        ))
+        .gap(7.0).key("acts");
+    }
     let list = &s.note.charges;
     // 几个一起时，用扣款最早的那个决定能推迟到什么时候
     let options = list.iter().min_by_key(|r| r.charge.day).map(|r| a.plan().later(r.charge, a.now())).unwrap_or_default();

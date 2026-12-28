@@ -3,6 +3,7 @@ use mio_core::T;
 use mio_core::day::{Day, Moment};
 use mio_core::id::Id;
 use mio_core::language as say;
+use mio_core::mail::Letter;
 use mio_core::money;
 use mio_core::reminders::{Later, Reminder};
 use mio_core::subscription::Charge;
@@ -13,13 +14,22 @@ use super::{App, Order, Tag};
 /// 一条要送出去的通知。猫咪卡片和系统通知用同样的内容
 #[derive(Clone, PartialEq, Debug)]
 pub struct Note {
+    /// 说的是扣款，或者说的是新邮件，只有一种
     pub charges: Vec<Reminder>,
+    pub letters: Vec<Letter>,
     pub title: String,
     pub lines: Vec<String>,
     /// 弹出的那一天，“明天扣款”从它算起
     pub day: Day,
     /// “来一条试试”：只看样子，按钮不碰真的数据
     pub demo: bool,
+}
+impl Note {
+    pub fn is_mail(&self) -> bool { !self.letters.is_empty() }
+    /// 只说了一封信的，点了直接看那封
+    fn letter(&self) -> Option<&Letter> { if let ([l], false) = (&self.letters[..], self.demo) { Some(l) } else { None } }
+    /// 停多久自己收起
+    fn stay(&self) -> f64 { if self.is_mail() { 7.0 } else { 12.0 } }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -49,9 +59,6 @@ pub struct Show {
     next: Option<Note>,
 }
 
-/// 停多久自己收起
-const STAY: f64 = 12.0;
-
 impl App {
     /// 说的订阅都不在了，就没什么可送的
     pub fn note(&self, list: &[Reminder], demo: bool) -> Option<Note> {
@@ -73,7 +80,7 @@ impl App {
                 (T!("%d 个订阅快扣款了", all.len()), lines)
             }
         };
-        Some(Note { charges: items.iter().map(|i| i.0).collect(), title, lines, day, demo })
+        Some(Note { letters: vec![], charges: items.iter().map(|i| i.0).collect(), title, lines, day, demo })
     }
 
     /// 拿第一个订阅做样子
@@ -85,23 +92,39 @@ impl App {
     fn up(&self) -> Option<&Show> { self.show.as_ref().filter(|s| !matches!(s.phase, Phase::Shrink | Phase::Gone)) }
     pub fn is_showing(&self, r: &Reminder) -> bool { self.up().is_some_and(|s| !s.note.demo && s.note.charges.iter().any(|c| (c.subscription, c.charge.day) == (r.subscription, r.charge.day))) }
 
-    /// 送一张出去。正亮着一张时，把两张的内容并在一起，收回去重新送
+    pub(super) fn is_telling_mail(&self) -> bool { self.up().is_some_and(|s| s.note.is_mail()) }
+
+    /// 送一张出去。正亮着一张同类的，把两张的内容并在一起，收回去重新送
     pub fn present(&mut self, note: Note) {
         let Some(s) = &self.show else {
             self.shows += 1;
             self.show = Some(Show { id: self.shows, note, phase: Phase::Hidden, icon: 0.0, later: false, seen: false, hover: false, next: None });
             return;
         };
-        if self.up().is_none() || note.demo && !s.note.demo {
+        let old = s.note.clone();
+        if self.up().is_none() || note.demo && !old.demo {
             // 真的提醒不排队：等这张收完会重新算一遍该弹什么
             if note.demo { self.show.as_mut().unwrap().next = Some(note); }
-        } else if s.note == note {
-            self.linger(STAY);
+        } else if old == note {
+            self.linger(note.stay());
         } else {
-            let mut list = note.charges.clone();
-            if !s.note.demo { list.extend(s.note.charges.iter().filter(|r| !note.charges.iter().any(|n| n.subscription == r.subscription)).copied()); }
-            list.sort_by_key(|r| r.charge.day);
-            self.show.as_mut().unwrap().next = self.note(&list, note.demo);
+            let next = if old.demo {
+                Some(note)
+            } else if old.is_mail() && note.is_mail() {
+                let mut list = note.letters;
+                list.extend(old.letters.into_iter().filter(|l| !list.iter().any(|n| n.id == l.id)).collect::<Vec<_>>());
+                Some(self.mail_note(list, false))
+            } else if old.is_mail() {
+                // 扣款的先说，这几封回头再说
+                self.requeue(&old.letters);
+                None
+            } else {
+                let mut list = note.charges;
+                list.extend(old.charges.iter().filter(|r| !list.iter().any(|n| n.subscription == r.subscription)).copied().collect::<Vec<_>>());
+                list.sort_by_key(|r| r.charge.day);
+                self.note(&list, false)
+            };
+            self.show.as_mut().unwrap().next = next;
             self.fold();
         }
     }
@@ -121,12 +144,14 @@ impl App {
         self.after(0.4, Tag::Seen, move |a| {
             let Some(s) = a.show.as_mut().filter(|s| s.id == id) else { return };
             s.seen = true;
-            if s.note.demo { return; }
+            if s.note.demo || s.note.is_mail() { return; }
             let (list, day) = (s.note.charges.clone(), s.note.day);
             a.reminded(Some(&list), Some(day));
         });
-        self.linger(STAY);
+        self.stay();
     }
+    /// 从头数该停多久
+    pub fn stay(&mut self) { if let Some(t) = self.up().map(|s| s.note.stay()) { self.linger(t); } }
 
     /// 停够时间就收起。指针停在上面，等它移开
     pub fn linger(&mut self, seconds: f64) {
@@ -165,6 +190,10 @@ impl App {
         // 收起的这一会儿里，已经处理掉的就不再说了
         let next = self.show.take().and_then(|s| s.next).and_then(|n| {
             if n.demo { return Some(n); }
+            if n.is_mail() {
+                let list = self.worth(n.letters);
+                return (!list.is_empty()).then(|| self.mail_note(list, false));
+            }
             let list: Vec<_> = n.charges.into_iter().filter(|r| self.current(r.subscription, Some(r.charge.day)).is_some_and(|s| s.handled != Some(r.charge.day) && s.paid != Some(r.charge.day))).collect();
             self.note(&list, false)
         });
@@ -181,20 +210,30 @@ impl App {
     pub fn note_seen(&mut self) { self.answer(|a, r| a.handle(r.subscription, Some(r.charge.day), None)); }
     pub fn note_paid(&mut self) { self.answer(|a, r| a.pay(r.subscription, Some(r.charge.day), None)); }
     pub fn note_later(&mut self, until: Moment) { self.answer(|a, r| a.snooze(r.subscription, Some(r.charge.day), until, None)); }
-    /// 点了卡片别的地方，去面板首页看
+    /// 点了卡片别的地方，去面板里看
     pub fn note_open(&mut self) {
-        if self.up().is_none() { return; }
+        let Some(note) = self.up().map(|s| s.note.clone()) else { return };
         self.fold();
-        self.orders.push(Order::Home);
+        self.orders.push(if note.is_mail() { Order::Mail(note.letter().cloned()) } else { Order::Home });
+    }
+    /// 邮件的卡片上点了“标为已读”
+    pub fn note_read(&mut self) {
+        let Some(note) = self.up().map(|s| s.note.clone()) else { return };
+        if !note.demo { for l in &note.letters { self.mark(l, false); } }
+        self.fold();
     }
     pub fn note_choose(&mut self, on: bool) {
         if let Some(s) = &mut self.show { s.later = on; }
-        self.linger(STAY);
+        self.stay();
     }
+
+    /// 点了系统通知的正文，系统把这句话送回来
+    pub fn toast_words(&self, note: &Note) -> String { if !note.is_mail() { "open".into() } else if note.demo { "mail".into() } else { self.mail_words("mail", &note.letters) } }
 
     /// 系统通知上的按钮：写什么，点了以后系统把后面这句话送回来。演示用的不带按钮，点了也不碰真的数据
     pub fn toast_acts(&self, note: &Note) -> Vec<(&'static str, String)> {
         if note.demo { return vec![]; }
+        if note.is_mail() { return vec![(T!("标为已读"), self.mail_words("read", &note.letters))]; }
         let list = note.charges.iter().map(|r| format!("{}|{}", r.subscription, r.charge.day.iso())).collect::<Vec<_>>().join(";");
         let mut acts = vec![];
         if let [r] = &note.charges[..] {
@@ -211,6 +250,7 @@ impl App {
     pub fn clicked(&mut self, words: &str) {
         self.refresh_day();
         let (what, list) = words.split_once('|').unwrap_or((words, ""));
+        if matches!(what, "mail" | "read") { return self.mail_clicked(what, list); }
         let list: Vec<_> = list.split(';').filter_map(|x| x.split_once('|').and_then(|(id, day)| Some((Id::parse(id)?, Day::parse(day)?)))).collect();
         if !matches!(what, "ok" | "paid" | "two" | "tomorrow") { return self.orders.push(Order::Home); }
         for &(id, day) in &list {

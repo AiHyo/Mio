@@ -308,6 +308,17 @@ fn restore_cuts_old_ties() {
 }
 
 #[test]
+fn restore_brings_its_own_filter() {
+    let mut a = app();
+    let file = a.export();
+    a.set_primary_only(false);
+    a.offer(file.as_bytes(), Where::Window);
+    let ask = a.window.ask.clone().unwrap();
+    (ask.choices[1].act)(&mut a);
+    assert!(a.settings().primary_only && a.mail.primary_only);
+}
+
+#[test]
 fn restore_unties_half_filled_card() {
     let mut a = app();
     let id = put(&mut a, "Claude", "20", "2026-12-29");

@@ -359,7 +359,9 @@ impl man::Wire for Wire {
                 if !got.is_empty() { return Event::Data(got); }
                 if !open { return Event::Closed; }
             }
-            match unsafe { WaitForMultipleObjects(&[self.wake.0, self.road.0, self.stirred()], false, left(until)) } {
+            // 没连着时不听连接的动静：断开那一刻留下的信号没人收，会一直响
+            let all = [self.wake.0, self.road.0, self.stirred()];
+            match unsafe { WaitForMultipleObjects(&all[..if self.line.is_some() { 3 } else { 2 }], false, left(until)) } {
                 WAIT_OBJECT_0 => return Event::Poke,
                 WAIT_TIMEOUT => return Event::Late,
                 e if e.0 == WAIT_OBJECT_0.0 + 1 => return Event::Road,

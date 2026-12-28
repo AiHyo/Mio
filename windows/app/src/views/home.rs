@@ -6,9 +6,10 @@ use mio_core::reminders::{Later, upcoming_total};
 use mio_core::subscription::{Status, Subscription};
 use mio_core::{T, money};
 
-use super::{WIDTH, cards, drop, pick};
+use super::{WIDTH, cards, drop, mail, pick};
 use crate::App;
 use crate::art::cat::Pose;
+use crate::model::mail::Tab;
 use crate::model::nav::{Page, Where, key};
 use crate::model::{Order, Pane, Paw, brand};
 use crate::ui::node::*;
@@ -18,13 +19,18 @@ use crate::ui::parts::*;
 const AT: Where = Where::Panel;
 
 pub fn view(a: &App) -> Node {
+    let subs = a.tab == Tab::Subs;
+    let unread = a.mail.unread().len();
+    let badge = if a.mail.is_stuck() { "!".into() } else if unread == 0 { String::new() } else if unread > 99 { "99+".into() } else { unread.to_string() };
     let head = row((
-        text(T!("订阅")).font(15.0, 650).role(Role::Heading).pad((6.0, 0.0, 0.0, 0.0)),
+        segments("tab", &[(Tab::Subs, T!("订阅").to_owned(), String::new()), (Tab::Mail, T!("邮件").to_owned(), badge)], a.tab, App::turn_to),
         space(),
-        square(Glyph::Plus, T!("添加订阅"), true, |a| a.add(AT)),
-        square(Glyph::Tune, T!("设置"), false, |a| a.orders.push(Order::Manage(None))),
+        subs.then(|| square(Glyph::Plus, T!("添加订阅"), true, |a| a.add(AT)).key("plus").enter(Enter::grow(0.8)).leave(Enter::grow(0.8))),
+        square(Glyph::Tune, T!("设置"), false, move |a| a.orders.push(Order::Manage((!subs).then_some(Pane::Mail)))),
     ));
-    let body = col((hero(a), list(a))).pad((12.0, 0.0, 12.0, 12.0));
+    let side = if subs { -46.0 } else { 46.0 };
+    let list = if subs { list(a) } else { mail::list(a) }.key(("tab", a.tab)).enter(Enter::from(side, 0.0)).leave(Enter::from(side, 0.0));
+    let body = col((hero(a), list)).pad((12.0, 0.0, 12.0, 12.0));
     col((head.gap(6.0).pad((12.0, 12.0, 12.0, 6.0)).min_h(48.0), scroll(body).key("scroll").grow()))
 }
 
@@ -33,7 +39,10 @@ fn hero(a: &App) -> Node {
     let count = a.active().len();
     let show = a.settings().show_cat;
     let room = WIDTH - 24.0 - 10.0 - if show { 112.0 } else { 10.0 };
-    let (top, big, small) = if count == 0 {
+    let (top, big, small) = if a.tab == Tab::Mail {
+        let (top, big, small) = mail::summary(a);
+        (top, big, text(small).small())
+    } else if count == 0 {
         (T!("订阅"), T!("还没有").to_owned(), text(T!("记下第一个，扣款前会提醒你")).small())
     } else {
         let sums = upcoming_total(a.subs(), a.today, 30);
@@ -46,10 +55,10 @@ fn hero(a: &App) -> Node {
     };
     let words = col((text(top).color(p.fg2), rolling(&big, 30.0, room, 650, p.fg).h(36.0), small)).gap(1.0).w(room + 10.0).pad((10.0, 9.0, 0.0, 0.0)).at(0.0, 0.0);
     let puss = show.then(|| cat(a.settings().coat, pose(a), true).w(104.0).at(-0.0, 16.0).label(T!("摸摸猫")).role(Role::Button).key("cat"));
-    stack((words, puss)).h(98.0).key("hero").z(2)
+    stack((words, puss)).h(98.0).key("hero").tag("hero").z(2)
 }
 
-fn pose(a: &App) -> Pose { if a.joyful { Pose::Joy } else if !a.subs().is_empty() && a.due_count() == 0 { Pose::Sleep } else { Pose::Awake } }
+fn pose(a: &App) -> Pose { if a.joyful { Pose::Joy } else if a.tab == Tab::Mail { mail::pose(a) } else if !a.subs().is_empty() && a.due_count() == 0 { Pose::Sleep } else { Pose::Awake } }
 
 fn list(a: &App) -> Node {
     let p = palette();
@@ -73,7 +82,7 @@ fn list(a: &App) -> Node {
 }
 
 /// 猫盖的章
-fn paw(size: f32, of: Paw) -> Node {
+pub fn paw(size: f32, of: Paw) -> Node {
     let p = palette();
     glyph(Glyph::Paw, size).color(if of == Paw::Paid { p.ok } else { p.due }).tilt(-14.0).enter(Enter::grow(2.1)).lively().key("stamp")
 }

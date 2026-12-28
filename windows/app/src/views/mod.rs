@@ -2,6 +2,8 @@
 mod cards;
 mod form;
 mod home;
+mod letter;
+mod mail;
 mod manage;
 #[cfg_attr(not(windows), allow(dead_code))]
 pub mod note;
@@ -12,6 +14,7 @@ use mio_core::database::Coat;
 
 use crate::App;
 use crate::model::Order;
+use crate::model::album::Room;
 use crate::art::cat::Pose;
 use crate::art::shape::{EAR, Fur, LINE, NOSE, PAW, SKULL};
 use crate::model::nav::{Ask, Toast, Where};
@@ -23,6 +26,8 @@ use crate::ui::parts::*;
 pub use manage::{BAR, view as window};
 
 pub const WIDTH: f32 = 384.0;
+/// 信那一页：整张卡片多宽，里面的字多宽
+pub const LETTER: Room = Room { card: 360.0, inner: 332.0, scale: 1.0 };
 
 /// 托盘上面的面板
 pub fn panel(a: &App) -> Node {

@@ -11,8 +11,14 @@
  "小圆点": "Dot",
  "数字": "Number",
  "系统通知": "Windows",
+ "Mio 只用它读新邮件、改已读状态。密码由 Windows 加密，存在这台电脑的“凭据管理器”里。直接连 Google，不经过别的服务器。": "Mio only uses it to read new mail and mark it as read. Windows encrypts the password and keeps it in Credential Manager on this PC, and Mio talks to Google directly.",
+ "不再收到邮件提醒，这台电脑上保存的密码和邮件摘要会一起删掉。": "Mail notifications stop, and the password and message previews on this PC are deleted.",
  "复制": "Copy",
  "复制全文": "Copy all text",
  "复制链接": "Copy link",
- "已复制": "Copied"
+ "已复制": "Copied",
+ "密码没能存进凭据管理器": "Couldn’t save the password to Credential Manager",
+ "密码没删掉，请到“凭据管理器”里删掉“Mio”": "Couldn’t delete the password. Remove “Mio” in Credential Manager",
+ "这台电脑上只留发件人、标题和一行摘要，30 天后自动清掉。": "This PC only keeps the sender, subject and one line, and clears them after 30 days.",
+ "Mio，%d 封未读邮件": "Mio, %d unread"
 }
