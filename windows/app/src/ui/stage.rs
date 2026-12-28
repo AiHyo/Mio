@@ -95,6 +95,8 @@ pub struct Puppet {
     /// 画布上的一格合多少
     pub unit: f32,
     wake: Wake,
+    /// 在被盖住的那一页上
+    hidden: bool,
 }
 
 /// 鼠标停着的那块要亮起来。at 是相对那一层的位置；group 一样的共用一块，换行时滑过去
@@ -273,6 +275,12 @@ impl Stage {
             }
         }
         for id in gone { self.layers.remove(&id); }
+        // 被盖住的那一页，猫也歇着
+        for (id, p) in &mut self.cats {
+            let hidden = tree.trail(*id).is_empty();
+            if p.hidden && !hidden { p.wake = Wake::Now; }
+            p.hidden = hidden;
+        }
         for g in self.glows.iter_mut().chain([&mut self.ring]) { if g.as_ref().is_some_and(|g| !self.layers.contains_key(&g.layer)) { *g = None; } }
         self.sweep(t)
     }
@@ -616,7 +624,7 @@ impl Stage {
         cat.stir(t);
         cat.live(t);
         let base = Matrix3x2 { m11: k, m12: 0.0, m21: 0.0, m22: k, m31: (ROOM.0 * k).round() - left * k, m32: (ROOM.1 * k).round() - top * k };
-        self.cats.insert(n.id, Puppet { cat, kept: Kept::default(), sprite, surface, size, base, unit, wake: Wake::Now });
+        self.cats.insert(n.id, Puppet { cat, kept: Kept::default(), sprite, surface, size, base, unit, wake: Wake::Now, hidden: false });
         self.beat(t)?;
         Ok(())
     }
@@ -634,7 +642,7 @@ impl Stage {
         self.sweep(t)?;
         let gfx = self.gfx.clone();
         for p in self.cats.values_mut() {
-            if matches!(p.wake, Wake::At(when) if when > t) || p.wake == Wake::Never { continue; }
+            if p.hidden || matches!(p.wake, Wake::At(when) if when > t) || p.wake == Wake::Never { continue; }
             p.wake = p.cat.tick(t);
             let (cat, kept, base) = (&p.cat, &mut p.kept, p.base);
             gfx.draw(&p.surface, None, 1.0, (0.0, 0.0), |ctx| {
@@ -644,8 +652,9 @@ impl Stage {
                 Ok(())
             })?;
         }
-        let next = self.leaving.iter().map(|l| l.0).chain(self.cats.values().filter_map(|p| if let Wake::At(t) = p.wake { Some(t) } else { None })).reduce(f64::min);
-        Ok(if self.cats.values().any(|p| p.wake == Wake::Now) { Wake::Now } else { next.map_or(Wake::Never, Wake::At) })
+        let awake = || self.cats.values().filter(|p| !p.hidden);
+        let next = self.leaving.iter().map(|l| l.0).chain(awake().filter_map(|p| if let Wake::At(t) = p.wake { Some(t) } else { None })).reduce(f64::min);
+        Ok(if awake().any(|p| p.wake == Wake::Now) { Wake::Now } else { next.map_or(Wake::Never, Wake::At) })
     }
 
     /// 那一层在窗口里的位置

@@ -250,7 +250,7 @@ impl Shell {
             Event::Beat(h) => {
                 if let Some(c) = self.card.as_mut().filter(|c| c.host.hwnd == h) { return c.host.pulsed(); }
                 if let Some(m) = self.menu.as_mut().filter(|m| m.host.hwnd == h) { return m.host.pulsed(); }
-                if let Some(w) = self.window.as_mut().filter(|w| w.host.hwnd == h) { return if w.away { Ok(()) } else { w.host.pulsed() }; }
+                if let Some(w) = self.window.as_mut().filter(|w| w.host.hwnd == h) { return w.host.pulsed(); }
                 let done = self.panel.as_mut().filter(|p| p.host.hwnd == h).map_or(Ok(false), Panel::pulsed)?;
                 if done { self.panel = None; }
                 Ok(())
@@ -517,7 +517,7 @@ impl Shell {
 
     fn render(&mut self) -> Result<()> {
         if self.window.is_some() && self.app.manage.pane == Pane::General && self.app.memory.is_none() { self.app.memory = Some(service::memory()); }
-        let shown = [(Where::Panel, self.panel.as_mut().filter(|p| !p.is_closing()).map(|p| &mut p.host)), (Where::Window, self.window.as_mut().filter(|w| !w.away).map(|w| &mut w.host))];
+        let shown = [(Where::Panel, self.panel.as_mut().filter(|p| !p.is_closing()).map(|p| &mut p.host)), (Where::Window, self.window.as_mut().filter(|w| !w.host.away).map(|w| &mut w.host))];
         for (at, host) in shown {
             let Some(host) = host else { continue };
             host.render(&self.app, true)?;

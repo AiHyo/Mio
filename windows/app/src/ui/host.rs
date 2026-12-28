@@ -104,6 +104,8 @@ pub struct Host {
     pulse: Option<Pulse>,
     /// 窗口自己还在动，不能停
     pub gliding: bool,
+    /// 收成了最小化，什么都不画
+    pub away: bool,
     /// 离开输入框、鼠标来去时该做的事，做完手上的再做
     pub owed: Vec<Act>,
 }
@@ -116,7 +118,7 @@ const ROLLING: Spring = Spring::new(0.3, 1.0);
 impl Host {
     pub fn new(hwnd: HWND, size: (f32, f32), view: fn(&App) -> Node, look: Look) -> Result<Self> {
         let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
-        Ok(Self { hwnd, stage: Stage::new(hwnd, scale, look.calm)?, tree: blank(0.0, 0.0), view, size, top: 0.0, rolls: HashMap::new(), mouse: None, hover: None, press: None, focus: None, ring: false, trap: None, over: None, edit: None, tip: None, pulse: None, gliding: false, owed: vec![] })
+        Ok(Self { hwnd, stage: Stage::new(hwnd, scale, look.calm)?, tree: blank(0.0, 0.0), view, size, top: 0.0, rolls: HashMap::new(), mouse: None, hover: None, press: None, focus: None, ring: false, trap: None, over: None, edit: None, tip: None, pulse: None, gliding: false, away: false, owed: vec![] })
     }
 
     fn scale(&self) -> f32 { self.stage.scale }
@@ -552,7 +554,7 @@ impl Host {
     /// 该画的画了，再约好下次什么时候来
     pub fn beat(&mut self) -> Result<()> {
         let t = now();
-        let wake = self.stage.beat(t)?;
+        let wake = if self.away { Wake::Never } else { self.stage.beat(t)? };
         if wake == Wake::Now || self.gliding {
             if self.pulse.is_none() { self.pulse = Some(Pulse::new(self.hwnd)); }
             return Ok(());
