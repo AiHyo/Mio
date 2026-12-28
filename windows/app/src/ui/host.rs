@@ -526,10 +526,13 @@ impl Host {
 
     /// 不打了
     pub fn leave_edit(&mut self) -> Result<()> {
-        let done = self.field().and_then(|f| f.done.clone());
+        let (change, done) = self.field().map(|f| (f.change.clone(), f.done.clone())).unzip();
         let Some(e) = self.edit.take() else { return Ok(()) };
-        self.owed.extend(done);
         if unsafe { GetFocus() } == e.hwnd { let _ = unsafe { SetFocus(Some(self.hwnd)) }; }
+        // 焦点一走，输入法才把拼到一半的字交出来，这里不收就没了
+        let text = read(e.hwnd);
+        if let Some(c) = change.filter(|_| text != e.value) { self.owed.push(Rc::new(move |a: &mut App| c(a, text.clone()))); }
+        self.owed.extend(done.flatten());
         drop(e);
         self.relight()
     }

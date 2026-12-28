@@ -6,9 +6,9 @@ use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Accessibility::UiaRootObjectId;
-use windows::Win32::UI::Controls::{EM_GETCUEBANNER, EM_GETRECT, EM_GETSEL, EM_POSFROMCHAR, MARGINS, WM_MOUSELEAVE};
+use windows::Win32::UI::Controls::{EM_GETCUEBANNER, EM_GETRECT, EM_GETSEL, EM_POSFROMCHAR, EM_REPLACESEL, MARGINS, WM_MOUSELEAVE};
 use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
-use windows::Win32::UI::Input::Ime::{GCS_COMPSTR, GCS_CURSORPOS, GCS_RESULTSTR, ImmGetCompositionStringW, ImmGetContext, ImmReleaseContext};
+use windows::Win32::UI::Input::Ime::{CPS_COMPLETE, GCS_COMPSTR, GCS_CURSORPOS, GCS_RESULTSTR, IME_COMPOSITION_STRING, ImmGetCompositionStringW, ImmGetContext, ImmNotifyIME, ImmReleaseContext, NI_COMPOSITIONSTR};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -247,14 +247,26 @@ unsafe extern "system" fn edit(h: HWND, m: u32, w: WPARAM, l: LPARAM, _: usize, 
                     post(Event::Down(parent, p.x, p.y, false));
                 }
             }
-            WM_KILLFOCUS => { let _ = PostMessageW(Some(parent), WM_LEFT, WPARAM(h.0 as _), LPARAM(0)); }
+            WM_KILLFOCUS => {
+                // 拼到一半就走，让输入法把已经打的交出来，不然整个没了
+                if SPELLING.get() {
+                    let ime = ImmGetContext(h);
+                    let _ = ImmNotifyIME(ime, NI_COMPOSITIONSTR, CPS_COMPLETE, 0);
+                    let _ = ImmReleaseContext(h, ime);
+                }
+                let _ = PostMessageW(Some(parent), WM_LEFT, WPARAM(h.0 as _), LPARAM(0));
+            }
             _ => {}
         }
         if m == WM_IME_COMPOSITION {
             // 整格重画，删短了才不留下旧的
             let _ = InvalidateRect(Some(h), None, true);
-            // 选好的词交给输入框，还在拼的自己画
-            return if l.0 as u32 & GCS_RESULTSTR.0 != 0 { DefSubclassProc(h, m, w, LPARAM(GCS_RESULTSTR.0 as isize)) } else { LRESULT(0) };
+            // 选好的词当场放进去，还在拼的自己画。交给系统放会晚一步，那时可能已经换到别的格了
+            if l.0 as u32 & GCS_RESULTSTR.0 != 0 {
+                let words: Vec<u16> = spelt(h, GCS_RESULTSTR).into_iter().chain([0]).collect();
+                SendMessageW(h, EM_REPLACESEL, Some(WPARAM(1)), Some(LPARAM(words.as_ptr() as isize)));
+            }
+            return LRESULT(0);
         }
         DefSubclassProc(h, m, w, l)
     }
@@ -273,12 +285,21 @@ unsafe fn draw(h: HWND, paint: impl FnOnce(HDC)) {
     }
 }
 
+/// 输入法手上的字：还在拼的，或者刚选好的
+unsafe fn spelt(h: HWND, which: IME_COMPOSITION_STRING) -> Vec<u16> {
+    unsafe {
+        let ime = ImmGetContext(h);
+        let mut words = vec![0u16; ImmGetCompositionStringW(ime, which, None, 0).max(0) as usize / 2];
+        ImmGetCompositionStringW(ime, which, Some(words.as_mut_ptr() as _), words.len() as u32 * 2);
+        let _ = ImmReleaseContext(h, ime);
+        words
+    }
+}
+
 /// 正在拼的字。不让输入法自己画，它会盖一块白底在上面，深色下很扎眼
 unsafe fn spell(h: HWND) {
     unsafe {
-        let ime = ImmGetContext(h);
-        let mut words = vec![0u16; ImmGetCompositionStringW(ime, GCS_COMPSTR, None, 0).max(0) as usize / 2];
-        ImmGetCompositionStringW(ime, GCS_COMPSTR, Some(words.as_mut_ptr() as _), words.len() as u32 * 2);
+        let (words, ime) = (spelt(h, GCS_COMPSTR), ImmGetContext(h));
         let caret = (ImmGetCompositionStringW(ime, GCS_CURSORPOS, None, 0) as usize & 0xFFFF).min(words.len());
         let _ = ImmReleaseContext(h, ime);
         if words.is_empty() { return; }
@@ -324,4 +345,8 @@ unsafe fn hint(h: HWND) {
     }
 }
 
-pub fn watch_edit(h: HWND) { let _ = unsafe { SetWindowSubclass(h, Some(edit), 1, 0) }; }
+pub fn watch_edit(h: HWND) {
+    // 上一格拼到一半就没了的话，记号还留着
+    SPELLING.set(false);
+    let _ = unsafe { SetWindowSubclass(h, Some(edit), 1, 0) };
+}
