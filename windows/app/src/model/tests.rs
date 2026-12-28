@@ -217,6 +217,10 @@ fn cards() {
     a.choose_brand(AT, None, Some("visa"));
     a.typed_card(AT, None, Slot::Tail, "4111 1111 1111 1234");
     assert_eq!(a.panel.sheet(page).unwrap().typed(Slot::Tail), Some("1234"), "只留末四位");
+    a.start_group(AT, page);
+    a.name_group(AT, page, "招商银行 4111 1111 1111 1234");
+    assert_eq!(a.group_of(AT, page), "招商银行 1234", "分组名里粘了整个卡号");
+    a.end_group(AT, page, false);
     a.typed_card(AT, None, Slot::Tail, "abc");
     assert_eq!(a.panel.card.as_ref().unwrap().last4(), "1234");
     a.finish_card(AT);

@@ -357,5 +357,5 @@ fn names<'a>(all: impl Iterator<Item = &'a str>) -> Vec<String> {
 /// 分组名别太长：汉字算两格，最多 24 格
 pub fn short(s: &str) -> String {
     let mut room = 24;
-    s.chars().take_while(|c| { room -= if c.is_ascii() { 1 } else { 2 }; room >= 0 }).collect()
+    mio_core::card::safe(s).chars().take_while(|c| { room -= if c.is_ascii() { 1 } else { 2 }; room >= 0 }).collect()
 }

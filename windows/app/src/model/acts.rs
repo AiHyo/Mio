@@ -491,7 +491,7 @@ impl App {
             // 正在改的，凑够四位再存
             if digits != last4 && (id.is_none() || digits.len() == 4 || digits.is_empty() && !brand.is_empty()) { self.edit_card(at, id, true, |c| c.set_last4(&digits)); }
         } else {
-            let safe = short(&card::safe(text));
+            let safe = short(text);
             if let Some(s) = self.nav_mut(at).sheet_mut(page) { s.put(slot, safe.clone()); }
             let name = safe.trim();
             if (id.is_none() || !name.is_empty()) && name != brand { self.edit_card(at, id, true, |c| c.set_brand(name)); }
