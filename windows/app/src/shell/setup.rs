@@ -121,18 +121,24 @@ pub fn remove() {
     service::erase();
     worker::erase();
     let _ = fs::remove_file(link());
-    let _ = fs::remove_dir_all(cache());
-    if all { let _ = fs::remove_dir_all(folder()); }
+    let (aside, data) = (cache(), folder());
+    for f in ["mail.json", "mail.new", "update.txt"] { let _ = fs::remove_file(aside.join(f)); }
+    // 有的公司电脑把两处指到同一个文件夹
+    if all || fs::canonicalize(&aside).ok() != fs::canonicalize(&data).ok() { let _ = fs::remove_dir_all(aside); }
+    if all { let _ = fs::remove_dir_all(data); }
     unsafe { let _ = RegDeleteTreeW(HKEY_CURRENT_USER, ENTRY); }
     if is_home() { vanish(); }
 }
 
 /// 正开着的程序删不掉自己：先挪到临时文件夹，等自己走了，再由系统的命令行删掉
 fn vanish() {
-    let (exe, gone) = (place(), std::env::temp_dir().join(format!("Mio-{}.exe", std::process::id())));
+    let exe = place();
     for n in [update::OLD, update::FRESH] { let _ = fs::remove_file(exe.with_file_name(n)); }
-    if fs::rename(&exe, &gone).is_err() { return; }
+    // 临时文件夹在别的盘上时挪不过去，就挪到上一层
+    let Some(gone) = [Some(std::env::temp_dir()), exe.ancestors().nth(2).map(Path::to_path_buf)].into_iter().flatten().map(|d| d.join(format!("Mio-{}.exe", std::process::id()))).find(|to| fs::rename(&exe, to).is_ok()) else { return };
     // 里面要是有别人放的东西，就留着这个文件夹
     let _ = exe.parent().map(fs::remove_dir);
-    let _ = Command::new("cmd.exe").raw_arg(r#"/d /c "for /l %i in (1,1,20) do @(ping -n 2 127.0.0.1 >nul & del /f /q "%MIO_GONE%" & if not exist "%MIO_GONE%" exit)""#).env("MIO_GONE", &gone).creation_flags(CREATE_NO_WINDOW.0).current_dir(std::env::temp_dir()).spawn();
+    // 从系统文件夹里跑，不会错拿别处同名的程序
+    let tools = known(&FOLDERID_System);
+    let _ = Command::new(tools.join("cmd.exe")).raw_arg(r#"/d /c "for /l %i in (1,1,20) do @(ping -n 2 127.0.0.1 >nul & del /f /q "%MIO_GONE%" & if not exist "%MIO_GONE%" exit)""#).env("MIO_GONE", &gone).creation_flags(CREATE_NO_WINDOW.0).current_dir(&tools).spawn();
 }
