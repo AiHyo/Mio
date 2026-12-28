@@ -123,7 +123,7 @@ impl App {
     pub fn land_update(&mut self) -> bool {
         let Ok(want) = std::fs::read_to_string(self.update_note()) else { return false };
         let _ = std::fs::remove_file(self.update_note());
-        let words = if want == VERSION { T!("已更新到 %@", VERSION) } else { T!("没有更新成，现在这版照常用。也可以自己下载新版").into() };
+        let words = if !is_newer(&want, VERSION) { T!("已更新到 %@", VERSION) } else { T!("没有更新成，现在这版照常用。也可以自己下载新版").into() };
         self.say(Some(Where::Panel), words, None);
         true
     }
