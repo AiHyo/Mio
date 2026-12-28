@@ -165,6 +165,14 @@ pub fn busy() -> (bool, bool) {
 /// 锁屏、解锁时来说一声
 pub fn watch_session(home: HWND) { let _ = unsafe { WTSRegisterSessionNotification(home, NOTIFY_FOR_THIS_SESSION) }; }
 
+/// 鼠标底下是哪个窗口
+pub fn under() -> HWND {
+    let mut p = POINT::default();
+    unsafe {
+        let _ = GetCursorPos(&mut p);
+        GetAncestor(WindowFromPoint(p), GA_ROOT)
+    }
+}
 /// 鼠标左键正按着，不管按在哪个窗口上
 pub fn is_pressing() -> bool { unsafe { GetAsyncKeyState(i32::from(VK_LBUTTON.0)) < 0 } }
 /// 系统的截图界面是不是正开着。头一次用时，它会先让 PickerHost 问一句许可

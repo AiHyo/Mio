@@ -104,6 +104,8 @@ pub struct Shell {
     left: f64,
     /// 应用自己排的事，已经约好的下一次
     next: Option<f64>,
+    /// 面板没能到最前面时，最前面的是谁、面板什么时候打开的
+    stray: (HWND, f64),
     /// 上次画面出错重来是什么时候
     mended: f64,
     /// 数据动过，窗口要重新摆
@@ -123,6 +125,8 @@ const SILENT: usize = 4;
 const SNIP: usize = 6;
 /// 面板丢了焦点，鼠标还按着：可能是去拖图来的，松手再决定收不收
 const HOLD: usize = 7;
+/// 面板是自己打开的，系统没让它到最前面，也就不会有“丢了焦点”：自己看着人有没有去点别处
+const STRAY: usize = 8;
 
 thread_local! { static SHELL: RefCell<Option<Shell>> = const { RefCell::new(None) }; }
 
@@ -186,7 +190,7 @@ fn start() -> Result<()> {
                 return Ok(());
             }
         };
-        let mut shell = Shell { app, tray: Tray::default(), panel: None, window: None, card: None, menu: None, hooked: [None; 2], sight: Sight::Closed, locked: false, schedule: Schedule::default(), toasts: Toasts::default(), post: Post::default(), couriers: vec![], reader: None, looked: 0, snip: (false, 0), brief, called, held: false, worn: None, left: -1.0, next: None, mended: f64::MIN, stale: false, said: (0, 0), queue: None };
+        let mut shell = Shell { app, tray: Tray::default(), panel: None, window: None, card: None, menu: None, hooked: [None; 2], sight: Sight::Closed, locked: false, schedule: Schedule::default(), toasts: Toasts::default(), post: Post::default(), couriers: vec![], reader: None, looked: 0, snip: (false, 0), stray: (HWND::default(), 0.0), brief, called, held: false, worn: None, left: -1.0, next: None, mended: f64::MIN, stale: false, said: (0, 0), queue: None };
         shell.app.look = system::look();
         shell.app.mail.file = system::cache().join("mail.json");
         if !quiet { shell.app.orders.push(Order::Open); }
@@ -310,14 +314,7 @@ impl Shell {
             Event::Left(h, edit) => self.host(h, |a| a.left(edit)),
             Event::Active(h, on) => {
                 if !on && self.is_menu(h) { self.menu = None; }
-                if !on && !system::crowd() && self.at(h) == Some(Where::Panel) {
-                    if system::is_pressing() && self.app.takes_picture(Where::Panel) {
-                        unsafe { SetTimer(Some(HOME.get()), HOLD, 40, None) };
-                        return Ok(());
-                    }
-                    self.left = now();
-                    self.close()?;
-                }
+                if !on && !system::crowd() && self.at(h) == Some(Where::Panel) { self.leave_panel()?; }
                 if !on && self.is_window(h) { self.stale |= self.app.manage.recording.take().is_some(); }
                 // 可能刚从系统设置里回来
                 if on && self.is_window(h) {
@@ -364,6 +361,18 @@ impl Shell {
                 if self.panel.as_ref().is_none_or(|p| p.host.hwnd == front) || self.app.scan.reading.is_some() { return Ok(()); }
                 self.left = now();
                 self.close()
+            }
+            Event::Timer(h, STRAY) if h == HOME.get() => {
+                let (front, over) = (unsafe { GetForegroundWindow() }, system::under());
+                let Some(p) = self.panel.as_ref().filter(|p| !p.is_closing() && p.host.hwnd != front) else {
+                    let _ = unsafe { KillTimer(Some(h), STRAY) };
+                    return Ok(());
+                };
+                // 刚打开的那一会儿，系统还在换最前面的窗口
+                if front.is_invalid() || now() - self.stray.1 < 1.0 { self.stray.0 = front; }
+                if front == self.stray.0 && (over == p.host.hwnd || !system::is_pressing()) { return Ok(()); }
+                let _ = unsafe { KillTimer(Some(h), STRAY) };
+                self.leave_panel()
             }
             Event::Clip => {
                 if self.app.scan.snip.is_some() && clip::has_picture() { self.snipped(true) } else { Ok(()) }
@@ -808,9 +817,24 @@ impl Shell {
         self.brief = false;
         let panel = Panel::open(&self.app, views::panel, self.app.look)?;
         clip::welcome(panel.host.hwnd);
+        let front = unsafe { GetForegroundWindow() };
+        if front != panel.host.hwnd && !system::crowd() {
+            self.stray = (front, now());
+            unsafe { SetTimer(Some(HOME.get()), STRAY, 50, None) };
+        }
         self.panel = Some(panel);
         self.stale = true;
         Ok(())
+    }
+
+    /// 人去别处了，面板收起。可能是去拖图来的，等松手再说
+    fn leave_panel(&mut self) -> Result<()> {
+        if system::is_pressing() && self.app.takes_picture(Where::Panel) {
+            unsafe { SetTimer(Some(HOME.get()), HOLD, 40, None) };
+            return Ok(());
+        }
+        self.left = now();
+        self.close()
     }
 
     pub fn close(&mut self) -> Result<()> {
