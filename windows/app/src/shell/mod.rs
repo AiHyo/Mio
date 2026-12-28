@@ -246,8 +246,8 @@ fn start() -> Result<()> {
 impl Shell {
     fn take(&mut self, e: Event) -> Result<()> {
         let quiet = matches!(e, Event::Move(..) | Event::Leave(_) | Event::Beat(_));
-        // 鼠标动个不停时，系统的定时器一直轮不上
-        if self.app.soonest().is_some_and(|t| t <= now()) { self.stale |= self.app.tick(now()); }
+        // 鼠标动个不停时，系统的定时器一直轮不上。锁屏的事要先记下，再看到点的
+        if !matches!(e, Event::Session(_)) && self.app.soonest().is_some_and(|t| t <= now()) { self.stale |= self.app.tick(now()); }
         #[cfg(feature = "rehearse")]
         let line = if let Event::Line(l) = &e { Some(l.clone()) } else { None };
         let done = self.handle(e).and_then(|()| self.settle());
