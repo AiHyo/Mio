@@ -178,8 +178,11 @@ unsafe fn take_over(one: HANDLE) -> bool {
     // 卡死了才强制退出，而且先问过
     mio_core::language::choose(&Default::default(), &system::languages());
     let force = system::Ask { title: T!("之前开着的 Mio 没有反应"), text: T!("可以强制退出它，再打开这一份。最后几秒的改动可能没存上。"), buttons: &[T!("强制退出"), T!("取消")], tick: None };
+    let stuck = window::home();
     if system::ask(&force).is_none_or(|a| a.0 != 0) { return false; }
-    window::dismiss(0);
+    // 问的工夫里，它可能缓过来了，也可能已经换了一个
+    if window::knock() { return false; }
+    if window::home() == stuck { window::dismiss(0); }
     unsafe { WaitForSingleObject(one, 5_000) != WAIT_TIMEOUT }
 }
 
