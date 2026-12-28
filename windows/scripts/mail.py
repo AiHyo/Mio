@@ -119,6 +119,17 @@ def 一封取不了不拖累别的():
     g = Gmail(); g.put(subject='甲'); bad = g.put(subject='乙'); g.put(subject='丙'); g.refuse = tuple(f'UID FETCH {x}' for x in [f'101,{bad.uid},103', f'{bad.uid} ']); m = Man(g).live(); same(m.names(), ['丙', '甲']); m.quit()
 
 @scene
+def 全都不给时_问几封就停_下次再问():
+    g = Gmail(); g.refuse = 'UID FETCH'
+    for i in range(30): g.put(subject=f'第 {i} 封', quiet=True)
+    m = Man(g).live(); g.settle(); n = g.count('UID FETCH'); assert n <= 20, n; g.refuse = None; m.say('check'); m.until('能问了就都列出来', lambda: m.unread() == 30); m.quit()
+
+@scene
+def 有一封大得收不下_跳过它():
+    g = Gmail(); g.put(subject='甲'); g.put(subject='长' * 1_000_000); g.put(subject='乙'); m = Man(g).live(); m.until('别的照样列出来', lambda: sorted(m.names()) == ['乙', '甲'] and m.state == 'live', 20); g.settle(); n = g.count('AUTHENTICATE'); assert n <= 4, n
+    g.put('Chase <bank@example.com>', '账单'); m.until('照常收信', lambda: m.fresh == [['账单']]); same(g.count('AUTHENTICATE'), n); m.quit()
+
+@scene
 def 不让挂着等也不会反复登录():
     g = Gmail(); m = Man(g).live(); g.refuse = 'IDLE'; g.drop(); time.sleep(7); n = g.count('AUTHENTICATE'); assert n <= 4, n; g.refuse = None; g.put('Chase <bank@example.com>', '账单'); m.until('恢复后补上', lambda: m.fresh == [['账单']], 10); m.quit()
 

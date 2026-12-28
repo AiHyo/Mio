@@ -220,6 +220,10 @@ pub struct Mailman<W: Wire> {
     state: Option<State>,
     /// 最近一分钟里核对的时刻
     rounds: Vec<Instant>,
+    /// 回答太长，收不下；从那以后一封封问，好知道是哪封。这几封不再问
+    flooded: bool,
+    single: bool,
+    giants: HashSet<u32>,
 }
 
 struct Photo {
@@ -252,7 +256,7 @@ impl<W: Wire> Mailman<W> {
         Self {
             wire, line, tell: Box::new(tell), clock, pace: 1, account: account.into(), password: password.into(), trusted, shelf, primary_only,
             replies: VecDeque::new(), reader: Reader::default(), linked: false, shaky: None, tag: 0, intake: 0, asks: VecDeque::new(), shapes: HashMap::new(), photos: VecDeque::new(), bite: 200_000, bodies: HashMap::new(), order: vec![], eyed: None, missing: HashSet::new(), slips: 0,
-            inside: false, serving: false, arrived: false, changed: false, stale: true, count: 0, upcoming: 0, looks: vec![], waited: None, era: 0, noted: HashMap::new(), dirty: false, state: None, rounds: vec![],
+            inside: false, serving: false, arrived: false, changed: false, stale: true, count: 0, upcoming: 0, looks: vec![], waited: None, era: 0, noted: HashMap::new(), dirty: false, state: None, rounds: vec![], flooded: false, single: false, giants: HashSet::new(),
         }
     }
 
@@ -345,12 +349,12 @@ impl<W: Wire> Mailman<W> {
                 Event::Data(d) => {
                     self.intake += d.len();
                     self.reader.feed(&d);
-                    if self.intake >= FLOOD { self.lose(); return Signal::Closed; }
+                    if self.intake >= FLOOD { self.flooded = true; self.lose(); return Signal::Closed; }
                     loop {
                         match self.reader.next() {
                             Ok(Some(r)) => self.replies.push_back(r),
                             Ok(None) => break,
-                            Err(_) => { self.lose(); return Signal::Closed; }
+                            Err(_) => { self.flooded = true; self.lose(); return Signal::Closed; }
                         }
                     }
                 }
@@ -517,6 +521,7 @@ impl<W: Wire> Mailman<W> {
             self.shelf = Shelf { account: self.shelf.account.clone(), validity, ..Shelf::default() };
             self.line.desk.lock().unwrap().marks.clear();
             self.shapes.clear();
+            self.giants.clear();
             self.bodies.clear();
             self.order.clear();
             self.missing.clear();
@@ -688,7 +693,7 @@ impl<W: Wire> Mailman<W> {
         let new = self.fetch(&ids)?;
         if mine != self.era { return Ok(()); }
         // 找的时候又来了新的，就还不能挪。有一时取不到的，停在它前面，下次核对时再取、再说
-        if let Some(top) = top && self.looks.is_empty() { self.shelf.next = ids.iter().copied().find(|n| !new.iter().any(|l| l.id == *n)).unwrap_or(top.saturating_add(1)); }
+        if let Some(top) = top && self.looks.is_empty() { self.shelf.next = ids.iter().copied().find(|n| !self.giants.contains(n) && !new.iter().any(|l| l.id == *n)).unwrap_or(top.saturating_add(1)); }
         self.keep(new.clone(), new);
         Ok(())
     }
@@ -746,16 +751,28 @@ impl<W: Wire> Mailman<W> {
         Ok(all)
     }
 
-    fn headers(&mut self, ids: &[u32]) -> Outcome<Vec<Reply>> { self.command(&format!("UID FETCH {} (UID FLAGS INTERNALDATE X-GM-THRID BODYSTRUCTURE BODY.PEEK[HEADER.FIELDS (FROM SUBJECT)])", list(ids))) }
+    fn headers(&mut self, ids: &[u32]) -> Outcome<Vec<Reply>> {
+        self.flooded = false;
+        let r = self.command(&format!("UID FETCH {} (UID FLAGS INTERNALDATE X-GM-THRID BODYSTRUCTURE BODY.PEEK[HEADER.FIELDS (FROM SUBJECT)])", list(ids)));
+        if self.flooded { if let [one] = ids { self.giants.insert(*one); self.single = false; } else { self.single = true; } }
+        r
+    }
 
     /// 只取发件人、标题和正文开头一小段。用 PEEK，不会变成已读
     fn fetch(&mut self, ids: &[u32]) -> Outcome<Vec<Letter>> {
+        let ids = &ids.iter().copied().filter(|id| !self.giants.contains(id)).collect::<Vec<_>>()[..];
         let mut heads = vec![];
-        for some in ids.chunks(100) {
-            // 有一封取不了，就改成一封封取，别让它拖累其他的
+        // 有一封取不了，就改成一封封取，别让它拖累其他的。连着几封都不给，是嫌我们问得多，下次再说
+        let mut turned = 0;
+        for some in ids.chunks(if self.single { 1 } else { 100 }) {
+            if turned >= 5 { break; }
             match allowed(self.headers(some))? {
-                Some(r) => heads.extend(r),
-                None => for id in some.iter().filter(|_| some.len() > 1) { heads.extend(allowed(self.headers(&[*id]))?.unwrap_or_default()); },
+                Some(r) => { heads.extend(r); turned = 0; }
+                None if some.len() == 1 => turned += 1,
+                None => for id in some {
+                    if turned >= 5 { break; }
+                    if let Some(r) = allowed(self.headers(&[*id]))? { heads.extend(r); turned = 0; } else { turned += 1; }
+                },
             }
         }
         let brief = &ids[ids.len().saturating_sub(SNIPPETS)..];
