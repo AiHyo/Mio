@@ -84,3 +84,12 @@ impl<T: Blend> Track<T> {
         }
     }
 }
+
+/// 演练时把动画放慢几倍，好一帧帧地看
+#[cfg(feature = "rehearse")]
+pub fn slow() -> f64 {
+    static SLOW: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
+    *SLOW.get_or_init(|| std::env::var("MIO_SLOW").ok().and_then(|s| s.parse().ok()).unwrap_or(1.0))
+}
+#[cfg(not(feature = "rehearse"))]
+pub const fn slow() -> f64 { 1.0 }

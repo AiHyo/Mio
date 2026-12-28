@@ -38,6 +38,8 @@ pub struct Palette {
     pub btn: Color,
     /// 浮层自己的底色，盖在系统的毛玻璃上
     pub glass: Color,
+    /// 通知卡片盖在毛玻璃上的一层
+    pub veil: Color,
     pub ring: Color,
     pub stroke: Color,
     pub stroke2: Color,
@@ -56,12 +58,12 @@ impl Palette {
         if dark {
             Self {
                 dark, fg: white(1000), fg2: white(790), fg3: white(500), line: white(85), fill: white(60), fill2: white(100), red: Color::rgb(0xFF99A4), kill: Color::rgb(0xC42B1C), accent: accent.1, on: black(1000), ok: Color::rgb(0x5AD08C),
-                raised: Color::rgb(0x454545), win: Color::rgb(0x202020), group: white(50), card: white(55), btn: white(80), glass: Color(0x99282B2E), ring: black(500), stroke: white(80), stroke2: white(200), knob: white(780), paper: Color::rgb(0x1F1F1F), due: Color::rgb(0xF29A55),
+                raised: Color::rgb(0x454545), win: Color::rgb(0x202020), group: white(50), card: white(55), btn: white(80), glass: Color(0x99282B2E), veil: Color(0xCC2A2D30), ring: black(500), stroke: white(80), stroke2: white(200), knob: white(780), paper: Color::rgb(0x1F1F1F), due: Color::rgb(0xF29A55),
             }
         } else {
             Self {
                 dark, fg: black(896), fg2: black(610), fg3: black(400), line: black(80), fill: black(40), fill2: black(75), red: Color::rgb(0xC42B1C), kill: Color::rgb(0xC42B1C), accent: accent.0, on: white(1000), ok: Color::rgb(0x15803D),
-                raised: white(1000), win: Color::rgb(0xF3F3F3), group: white(720), card: white(680), btn: white(740), glass: Color(0x80F3F6F8), ring: black(130), stroke: black(90), stroke2: black(200), knob: black(600), paper: white(1000), due: Color::rgb(0xF0812F),
+                raised: white(1000), win: Color::rgb(0xF3F3F3), group: white(720), card: white(680), btn: white(740), glass: Color(0x80F3F6F8), veil: Color(0xB8F3F6F8), ring: black(130), stroke: black(90), stroke2: black(200), knob: black(600), paper: white(1000), due: Color::rgb(0xF0812F),
             }
         }
     }

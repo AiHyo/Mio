@@ -1,6 +1,7 @@
 //! 外壳：收系统的事，交给应用去改数据，再把窗口重新摆一遍；应用要系统办的事也在这里办。
 pub mod event;
 mod manager;
+mod note;
 pub mod panel;
 #[cfg(feature = "rehearse")]
 pub mod rehearse;
@@ -24,12 +25,15 @@ use crate::art::motion::now;
 use crate::art::tray::Dot;
 use crate::model::keys::{self, Combo};
 use crate::model::nav::{Where, key};
+use crate::model::alarm::{Scene, Sight};
+use crate::model::note::Note;
 use crate::model::{Order, Pane};
 use crate::ui::host::{Do, Host};
 use crate::ui::{self, Look, Palette};
 use crate::views;
 use event::{Event, HOME, Keys};
 use manager::Manager;
+use note::Card;
 use panel::Panel;
 use tray::Tray;
 
@@ -46,6 +50,10 @@ pub struct Shell {
     tray: Tray,
     panel: Option<Panel>,
     window: Option<Manager>,
+    card: Option<Card>,
+    /// 上次看时面板露出来的是什么
+    sight: Sight,
+    locked: bool,
     worn: Option<Worn>,
     /// 点图标之前面板刚因为失去焦点收起，这一下就不该再弹开
     left: f64,
@@ -56,6 +64,8 @@ pub struct Shell {
 
 /// 应用自己排的事，到点了
 const TICK: usize = 2;
+/// 下一次该看看有没有要提醒的
+const ALARM: usize = 3;
 
 thread_local! { static SHELL: RefCell<Option<Shell>> = const { RefCell::new(None) }; }
 
@@ -94,8 +104,9 @@ fn start() -> Result<()> {
                 return Ok(());
             }
         };
-        let mut shell = Shell { app, tray: Tray::default(), panel: None, window: None, worn: None, left: -1.0, stale: false, queue: None };
+        let mut shell = Shell { app, tray: Tray::default(), panel: None, window: None, card: None, sight: Sight::Closed, locked: false, worn: None, left: -1.0, stale: false, queue: None };
         shell.app.look = system::look();
+        system::watch_session(HOME.get());
         shell.settle()?;
         SHELL.set(Some(shell));
         #[cfg(feature = "rehearse")]
@@ -147,6 +158,7 @@ impl Shell {
                 _ => Ok(()),
             },
             Event::Beat(h) => {
+                if let Some(c) = self.card.as_mut().filter(|c| c.host.hwnd == h) { return c.host.pulsed(); }
                 if let Some(w) = self.window.as_mut().filter(|w| w.host.hwnd == h) { return if w.away { Ok(()) } else { w.host.pulsed() }; }
                 let done = self.panel.as_mut().filter(|p| p.host.hwnd == h).map_or(Ok(false), Panel::pulsed)?;
                 if done { self.panel = None; }
@@ -156,9 +168,14 @@ impl Shell {
                 self.stale |= self.app.tick(now());
                 Ok(())
             }
+            Event::Timer(h, ALARM) if h == HOME.get() => self.ring(),
             Event::Timer(h, _) => self.host(h, Host::beat),
             Event::Scale(h, _) => {
                 if let Some(w) = self.window.as_mut().filter(|w| w.host.hwnd == h) { return w.rescale(&self.app); }
+                if self.card.as_ref().is_some_and(|c| c.host.hwnd == h) {
+                    self.app.gone();
+                    return Ok(());
+                }
                 self.panel = None;
                 self.app.rest();
                 Ok(())
@@ -171,14 +188,33 @@ impl Shell {
             }
             Event::Look => {
                 let look = system::look();
-                self.stale |= look != self.app.look;
+                if look != self.app.look {
+                    self.stale = true;
+                    self.app.gone();
+                }
                 self.app.look = look;
                 Ok(())
             }
             Event::Clock | Event::Woke => {
                 self.app.zone = system::zone();
-                self.app.refresh_day();
-                self.stale = true;
+                (self.stale, self.app.edited) = (true, true);
+                Ok(())
+            }
+            Event::Session(what) => {
+                match what {
+                    WTS_SESSION_LOCK | WTS_CONSOLE_DISCONNECT | WTS_REMOTE_DISCONNECT => self.locked = true,
+                    // 刚解锁时桌面还没露出来，等一下再看
+                    WTS_SESSION_UNLOCK | WTS_CONSOLE_CONNECT | WTS_REMOTE_CONNECT => {
+                        self.locked = false;
+                        self.wait(1.2);
+                    }
+                    _ => {}
+                }
+                Ok(())
+            }
+            Event::Stirred => {
+                system::watch_mouse(HOME.get(), false);
+                self.app.linger(12.0);
                 Ok(())
             }
             Event::Again => self.open(),
@@ -189,7 +225,7 @@ impl Shell {
 
     fn hosts(&mut self) -> impl Iterator<Item = &mut Host> {
         let panel = self.panel.as_mut().filter(|p| !p.is_closing()).map(|p| &mut p.host);
-        panel.into_iter().chain(self.window.as_mut().map(|w| &mut w.host))
+        self.card.as_mut().map(|c| &mut c.host).into_iter().chain(panel).chain(self.window.as_mut().map(|w| &mut w.host))
     }
     fn host<T: Default>(&mut self, h: HWND, f: impl FnOnce(&mut Host) -> Result<T>) -> Result<T> { self.hosts().find(|x| x.hwnd == h).map_or(Ok(T::default()), f) }
     /// 演练时看的是最前面的那个
@@ -220,12 +256,52 @@ impl Shell {
             self.owed();
             for o in std::mem::take(&mut self.app.orders) { self.obey(o)?; }
             self.dress();
+            let sight = self.sight();
+            if std::mem::take(&mut self.app.edited) || sight != self.sight {
+                self.sight = sight;
+                self.ring()?;
+            }
+            self.deal()?;
             if !std::mem::take(&mut self.stale) { break; }
             self.render()?;
         }
         unsafe {
             if let Some(at) = self.app.soonest() { SetTimer(Some(HOME.get()), TICK, ((at - now()) * 1000.0).max(0.0) as u32 + 10, None); } else { let _ = KillTimer(Some(HOME.get()), TICK); }
         }
+        Ok(())
+    }
+
+    // ---- 到点提醒 ----
+
+    fn sight(&self) -> Sight { if self.panel.as_ref().is_none_or(Panel::is_closing) { Sight::Closed } else if self.app.at_home() { Sight::Home } else { Sight::Away } }
+
+    /// 看看有没有该弹的，再排好下一次。平时只挂着一个定时器，没有轮询
+    fn ring(&mut self) -> Result<()> {
+        let (away, full) = system::busy();
+        let day = self.app.today;
+        // 屏保关掉时系统不会来说，和全屏一样隔一会儿看一次
+        let duty = self.app.duty(Scene { locked: self.locked, full: full || away && !self.locked, sight: self.sight });
+        self.stale |= day != self.app.today;
+        self.wait((duty.next - self.app.now()) as f64);
+        if let Some(n) = self.app.note(&duty.now, false) { self.send(n); }
+        Ok(())
+    }
+    fn wait(&self, seconds: f64) { unsafe { SetTimer(Some(HOME.get()), ALARM, (seconds.clamp(0.05, 43_200.0) * 1000.0) as u32, None) }; }
+
+    fn send(&mut self, note: Note) { self.app.present(note); }
+
+    /// 该亮的卡片还没开窗口就开，换了、收了的就拆
+    fn deal(&mut self) -> Result<()> {
+        let want = self.app.show.as_ref().map(|s| s.id);
+        if self.card.as_ref().map(|c| c.id) == want { return Ok(()); }
+        self.card = None;
+        system::watch_mouse(HOME.get(), false);
+        let Some(id) = want else { return Ok(()) };
+        self.ready()?;
+        let (card, icon) = Card::open(&self.app, id)?;
+        self.card = Some(card);
+        self.app.rise(icon);
+        self.stale = true;
         Ok(())
     }
 
@@ -258,6 +334,7 @@ impl Shell {
             if let Some(id) = nav.focus.take().and_then(|k| host.tagged(k)) { host.write(id)?; }
             if let Some(id) = nav.reveal.take().and_then(|k| host.tagged(k)) { host.reveal(id)?; }
         }
+        if let Some(c) = &mut self.card { c.host.render(&self.app, true)?; }
         Ok(())
     }
 
@@ -326,12 +403,15 @@ impl Shell {
         Ok(())
     }
 
-    pub fn open(&mut self) -> Result<()> {
+    pub fn open(&mut self) -> Result<()> { self.lift(true) }
+    /// resume 是接着上次没填完的那一页，不然就从首页开始
+    fn lift(&mut self, resume: bool) -> Result<()> {
         if self.panel.as_ref().is_some_and(|p| !p.is_closing()) { return Ok(()); }
         self.panel = None;
         self.ready()?;
+        self.app.fold();
         self.app.refresh_day();
-        self.app.panel.resume();
+        if resume { self.app.panel.resume(); }
         self.panel = Some(Panel::open(&self.app, views::panel, self.app.look)?);
         self.stale = true;
         Ok(())
@@ -372,6 +452,21 @@ impl Shell {
     fn obey(&mut self, o: Order) -> Result<()> {
         match o {
             Order::Open => self.open(),
+            Order::Home => {
+                if self.sight() == Sight::Away { self.app.panel.rest(); }
+                self.stale = true;
+                self.lift(false)
+            }
+            Order::Try => {
+                if let Some(n) = self.app.try_note() { self.send(n); }
+                Ok(())
+            }
+            Order::Expire => {
+                // 人不在电脑前，等鼠标动了再从头数
+                if system::idle() > 20.0 { system::watch_mouse(HOME.get(), true) } else { self.app.fold() }
+                self.stale = true;
+                Ok(())
+            }
             Order::Close => self.close(),
             Order::Manage(pane) => self.manage(pane),
             Order::Visit(link) => {

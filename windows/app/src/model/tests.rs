@@ -10,7 +10,9 @@ use mio_core::money::{self, Amount};
 use mio_core::store::Store;
 use mio_core::subscription::{Cycle, Status, Unit};
 
+use super::alarm::{Duty, Scene, Sight};
 use super::nav::{Page, Slot, Where};
+use super::note::Phase;
 use super::*;
 
 const AT: Where = Where::Panel;
@@ -309,4 +311,91 @@ fn newer_file_is_left_alone() {
     let r = App::load(Store::new(&dir), Rc::new(|_: Moment| 0), 0, vec![]);
     assert!(matches!(r, Err(Source::Newer)));
     assert_eq!(fs::read(dir.join("mio.json")).unwrap(), raw);
+}
+
+/// 每天九点提醒、提前三天和一天的一条，加上它的扣款日
+fn due_app(minute: i64) -> (App, Id) {
+    let mut a = app_in(folder(), "2026-12-24", 12 * 60);
+    let id = put(&mut a, "Claude Pro", "20", "2026-12-28");
+    a.change(id, false, |s| s.leads = vec![3, 1]);
+    a.shift += at("2026-12-25", minute) - at("2026-12-24", 12 * 60);
+    a.refresh_day();
+    (a, id)
+}
+fn run(a: &mut App, seconds: f64) { while let Some(t) = a.soonest().filter(|t| *t <= now() + seconds) { std::thread::sleep(std::time::Duration::from_secs_f64((t - now()).max(0.0))); a.tick(now()); } }
+
+#[test]
+fn alarm_rings_or_holds() {
+    let free = Scene::default();
+    let (mut a, id) = due_app(8 * 60 + 59);
+    assert_eq!(a.duty(free), Duty { now: vec![], next: at("2026-12-25", 9 * 60), held: false });
+    assert_eq!(a.spare(false), Some(at("2026-12-25", 9 * 60) + 45));
+    a.shift += 60;
+    let d = a.duty(free);
+    assert_eq!((d.now.len(), d.held, d.next), (1, false, at("2026-12-26", 0)));
+    // 锁着、面板开在别的页面，都先不弹；全屏时隔一会儿看一次
+    assert_eq!(a.duty(Scene { locked: true, ..free }), Duty { now: vec![], next: at("2026-12-26", 0), held: true });
+    assert_eq!(a.duty(Scene { sight: Sight::Away, ..free }).held, true);
+    let full = a.duty(Scene { full: true, ..free });
+    assert!(full.held && full.next - a.now() <= 30);
+    // 要退出了，压着的马上补
+    assert!(a.spare(true).unwrap() - a.now() <= 61);
+    // 首页看到了就不再弹
+    assert_eq!(a.duty(Scene { sight: Sight::Home, ..free }).now, vec![]);
+    assert_eq!((sub(&a, id).told.map(|t| t.on), a.duty(free).next), (Day::parse("2026-12-25"), at("2026-12-26", 0)));
+}
+
+#[test]
+fn night_waits_for_morning() {
+    let (mut a, id) = due_app(22 * 60 + 58);
+    a.reminded(None, None);
+    a.snooze(id, None, a.now() + 180, None);
+    a.shift += 240;
+    let d = a.duty(Scene::default());
+    assert_eq!((d.now.len(), d.held, d.next), (0, true, at("2026-12-26", 0)));
+    assert_eq!(a.spare(false), Some(at("2026-12-26", 8 * 60 + 30) + 45));
+    assert_eq!(a.spare(true), Some(at("2026-12-26", 8 * 60 + 30) + 45));
+    a.shift += 3600;
+    assert_eq!(a.duty(Scene::default()).next, at("2026-12-26", 8 * 60 + 30));
+}
+
+#[test]
+fn note_says_and_does() {
+    let (mut a, id) = due_app(9 * 60);
+    let list = a.duty(Scene::default()).now;
+    let note = a.note(&list, false).unwrap();
+    assert_eq!((&*note.title, &note.lines[..]), ("Claude Pro 3 天后扣款", &["$20.00".to_string()][..]));
+    a.present(note.clone());
+    a.rise(300.0);
+    assert!(a.duty(Scene::default()).now.is_empty(), "正亮着的不再弹一张");
+    assert_eq!(sub(&a, id).told, None, "还没展开，不算提醒过");
+    run(&mut a, 0.6);
+    assert_eq!((a.show.as_ref().unwrap().phase, sub(&a, id).told.map(|t| t.on)), (Phase::Open, Day::parse("2026-12-25")));
+    a.note_seen();
+    assert_eq!(sub(&a, id).handled, Day::parse("2026-12-28"));
+    run(&mut a, 0.5);
+    assert!(a.show.is_none());
+    // 样品不碰数据，正亮着时来了真的就换成真的
+    let demo = a.sample().unwrap();
+    a.present(demo);
+    a.rise(300.0);
+    a.note_paid();
+    assert_eq!(sub(&a, id).paid, None);
+}
+
+#[test]
+fn notes_merge() {
+    let (mut a, _) = due_app(9 * 60);
+    let first = a.duty(Scene::default()).now;
+    a.present(a.note(&first, false).unwrap());
+    a.rise(0.0);
+    run(&mut a, 0.6);
+    let id = put(&mut a, "iCloud+", "9.99", "2026-12-26");
+    let c = sub(&a, id).next(a.today);
+    let more = [mio_core::reminders::Reminder { subscription: id, charge: c, date: a.now(), reached: None }];
+    a.present(a.note(&more, false).unwrap());
+    run(&mut a, 0.5);
+    let s = a.show.as_ref().unwrap();
+    assert_eq!((s.phase, &*s.note.title, s.note.lines.len()), (Phase::Hidden, "2 个订阅快扣款了", 2));
+    assert!(s.note.lines[0].starts_with("iCloud+ 明天扣款，$9.99"));
 }

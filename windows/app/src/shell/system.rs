@@ -13,8 +13,12 @@ use windows::Win32::Globalization::{GetUserPreferredUILanguages, MUI_LANGUAGE_NA
 use windows::Win32::Graphics::Dxgi::*;
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::Registry::*;
+use windows::Win32::System::RemoteDesktop::*;
+use windows::Win32::System::SystemInformation::GetTickCount;
 use windows::Win32::System::Time::*;
 use windows::Win32::UI::Controls::*;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+use windows::Win32::UI::Input::*;
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -101,6 +105,28 @@ pub fn refuse(why: &Source, file: &Path) {
     let ask = TASKDIALOGCONFIG { cbSize: size_of::<TASKDIALOGCONFIG>() as u32, dwFlags: TDF_ALLOW_DIALOG_CANCELLATION | TDF_SIZE_TO_CONTENT, pszWindowTitle: w!("Mio"), pszMainInstruction: PCWSTR(title.as_ptr()), pszContent: PCWSTR(text.as_ptr()), cButtons: 2, pButtons: buttons.as_ptr(), nDefaultButton: 1, ..Default::default() };
     let mut chosen = 0;
     if unsafe { TaskDialogIndirect(&ask, Some(&mut chosen), None, None) }.is_ok() && chosen == 100 { reveal(file); }
+}
+
+/// 锁着屏或者开着屏保；正在全屏看片、打游戏、放幻灯
+pub fn busy() -> (bool, bool) {
+    match unsafe { SHQueryUserNotificationState() } {
+        Ok(QUNS_NOT_PRESENT) => (true, false),
+        Ok(QUNS_BUSY | QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_PRESENTATION_MODE) => (false, true),
+        _ => (false, false),
+    }
+}
+/// 锁屏、解锁时来说一声
+pub fn watch_session(home: HWND) { let _ = unsafe { WTSRegisterSessionNotification(home, NOTIFY_FOR_THIS_SESSION) }; }
+
+/// 多少秒没碰键盘鼠标了
+pub fn idle() -> f64 {
+    let mut last = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, ..Default::default() };
+    if unsafe { GetLastInputInfo(&mut last) }.as_bool() { f64::from(unsafe { GetTickCount() }.wrapping_sub(last.dwTime)) / 1000.0 } else { 0.0 }
+}
+/// 等鼠标动一下。只听鼠标，不听键盘；动过一次就不听了
+pub fn watch_mouse(home: HWND, on: bool) {
+    let mouse = RAWINPUTDEVICE { usUsagePage: 1, usUsage: 2, dwFlags: if on { RIDEV_INPUTSINK } else { RIDEV_REMOVE }, hwndTarget: if on { home } else { HWND::default() } };
+    let _ = unsafe { RegisterRawInputDevices(&[mouse], size_of::<RAWINPUTDEVICE>() as u32) };
 }
 
 fn number(path: PCWSTR, name: PCWSTR) -> Option<u32> {

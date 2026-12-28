@@ -14,7 +14,7 @@ use windows_numerics::{Matrix3x2, Vector2, Vector3};
 use super::node::{Color, Enter, Kind, Node, Rect};
 use super::palette;
 use crate::art::cat::{self, Cat, Wake, Xf};
-use crate::art::motion::{BASE, POP, Spring, now};
+use crate::art::motion::{BASE, POP, Spring, now, slow};
 use crate::art::pen::{Brush, Kept};
 use crate::gfx::{Gfx, Paint};
 
@@ -54,8 +54,20 @@ struct Art {
     size: (i32, i32),
 }
 
+/// 会变形的玻璃。形状只有一份，底、边、内容的裁切都照着它，动起来就不会错开
+struct Glass {
+    shape: CompositionRoundedRectangleGeometry,
+    shadow: SpriteVisual,
+    at: Rect,
+}
+/// 珠子多大
+const BEAD: f32 = 38.0;
+/// 弹簧会冲过头一点，四周多留这么多
+const SPILL: f32 = 12.0;
+
 struct Layer {
     visual: ContainerVisual,
+    glass: Option<Glass>,
     /// 装孩子的那一层，滚动时挪它
     inside: Option<ContainerVisual>,
     plate: Option<(SpriteVisual, Plate)>,
@@ -63,6 +75,8 @@ struct Layer {
     thumb: Option<SpriteVisual>,
     at: Vector3,
     size: Vector2,
+    /// 从哪一点放大、缩小
+    center: Vector3,
     opacity: f32,
     kids: Vec<u64>,
     up: u64,
@@ -121,7 +135,7 @@ pub struct Stage {
 }
 
 fn value<T: Into<IReference<T>> + RuntimeType>(v: T) -> IReference<T> { v.into() }
-fn span(seconds: f64) -> TimeSpan { TimeSpan { duration: (seconds * 1e7) as i64 } }
+fn span(seconds: f64) -> TimeSpan { TimeSpan { duration: (seconds * slow() * 1e7) as i64 } }
 /// 系统弹簧说的“周期”是角频率的倒数，不是来回一次的时间（实测曲线对出来的）
 fn period(s: Spring) -> TimeSpan { span(s.response / TAU) }
 
@@ -164,12 +178,13 @@ impl Stage {
         v.cast::<Visual>()?.StartAnimation(h!("Offset"), &a)
     }
 
-    fn stretch(&self, v: &impl Interface, to: Vector2, s: Spring) -> Result<()> {
+    fn stretch(&self, v: &impl Interface, to: Vector2, s: Spring) -> Result<()> { self.spring(v, h!("Size"), to, s) }
+    fn spring(&self, v: &impl Interface, name: &HSTRING, to: Vector2, s: Spring) -> Result<()> {
         let a = self.gfx.compositor.CreateSpringVector2Animation()?;
         a.SetPeriod(period(s))?;
         a.SetDampingRatio(s.damping as f32)?;
         a.SetFinalValue(&value(to))?;
-        v.cast::<Visual>()?.StartAnimation(h!("Size"), &a)
+        v.cast::<CompositionObject>()?.StartAnimation(name, &a)
     }
 
     pub fn fade(&self, v: &impl Interface, to: f32, time: f64, delay: f64) -> Result<()> {
@@ -180,9 +195,9 @@ impl Stage {
         v.cast::<Visual>()?.StartAnimation(h!("Opacity"), &a)
     }
 
-    fn swell(&self, v: &impl Interface, size: Vector2, from: Option<f32>, to: f32, s: Spring, wait: f32) -> Result<()> {
+    fn swell(&self, v: &impl Interface, center: Vector3, from: Option<f32>, to: f32, s: Spring, wait: f32) -> Result<()> {
         let v: Visual = v.cast()?;
-        v.SetCenterPoint(Vector3 { x: size.x / 2.0, y: size.y / 2.0, z: 0.0 })?;
+        v.SetCenterPoint(center)?;
         if let Some(k) = from { v.SetScale(Vector3 { x: k, y: k, z: 1.0 })?; }
         let a = self.gfx.compositor.CreateSpringVector3Animation()?;
         a.SetPeriod(period(s))?;
@@ -245,7 +260,7 @@ impl Stage {
                     self.fade(&l.visual, 0.0, time, 0.0)?;
                     if !self.calm && l.leave != Enter::FADE {
                         self.slide(&l.visual, Vector3 { x: l.at.x + self.px(l.leave.x), y: l.at.y + self.px(l.leave.y), z: 0.0 }, BASE, 0.0)?;
-                        if l.leave.scale != 1.0 { self.swell(&l.visual, l.size, None, l.leave.scale, BASE, 0.0)?; }
+                        if l.leave.scale != 1.0 { self.swell(&l.visual, l.center, None, l.leave.scale, BASE, 0.0)?; }
                     }
                 }
                 self.leaving.push((t + time, up.inside.as_ref().unwrap().Children()?, l.visual.cast()?));
@@ -270,18 +285,19 @@ impl Stage {
         let r = n.rect;
         let at = Vector3 { x: self.px(r.x) - self.px(origin.0), y: self.px(r.y) - self.px(origin.1), z: 0.0 };
         let size = Vector2 { x: self.px(r.x + r.w) - self.px(r.x), y: self.px(r.y + r.h) - self.px(r.y) };
+        let center = if let Kind::Bubble { bead: Some(x), .. } = n.kind { Vector3 { x: self.px(x), y: size.y - self.px(BEAD / 2.0), z: 0.0 } } else { Vector3 { x: size.x / 2.0, y: size.y / 2.0, z: 0.0 } };
         let mut l = match old {
             Some(l) => l,
-            None => Layer { visual: c.CreateContainerVisual()?, inside: None, plate: None, art: None, thumb: None, at, size, opacity: n.opacity, kids: vec![], up, leave: n.leave, round: 0 },
+            None => Layer { visual: c.CreateContainerVisual()?, inside: None, glass: None, plate: None, art: None, thumb: None, at, size, center, opacity: n.opacity, kids: vec![], up, leave: n.leave, round: 0 },
         };
-        (l.round, l.leave) = (self.round, n.leave);
+        (l.round, l.leave, l.center) = (self.round, n.leave, center);
         let (moving, v, spring) = (animated && !self.calm, l.visual.clone(), if n.lively { POP } else { BASE });
         if new {
             v.SetSize(size)?;
             v.SetOpacity(n.opacity)?;
             if n.clip { v.SetClip(&c.CreateInsetClip()?)?; }
             if n.tilt != 0.0 {
-                v.SetCenterPoint(Vector3 { x: size.x / 2.0, y: size.y / 2.0, z: 0.0 })?;
+                v.SetCenterPoint(center)?;
                 v.SetRotationAngleInDegrees(n.tilt)?;
             }
             v.SetOffset(at)?;
@@ -291,7 +307,7 @@ impl Stage {
                     v.SetOffset(Vector3 { x: at.x + self.px(e.x), y: at.y + self.px(e.y), z: 0.0 })?;
                     self.slide(&v, at, spring, e.wait)?;
                 }
-                if moving && e.scale != 1.0 { self.swell(&v, size, Some(e.scale), 1.0, spring, e.wait)?; }
+                if moving && e.scale != 1.0 { self.swell(&v, center, Some(e.scale), 1.0, spring, e.wait)?; }
                 v.SetOpacity(0.0)?;
                 self.fade(&v, n.opacity, 0.16, f64::from(e.wait))?;
             }
@@ -303,7 +319,9 @@ impl Stage {
 
         // 底板
         let dim = if n.enabled { dim } else { dim * 0.4 };
-        if let Some(p) = Plate::of(n, dim) {
+        if let Kind::Bubble { bead, glass } = n.kind {
+            self.bubble(n, &mut l, bead, glass, moving && !new)?;
+        } else if let Some(p) = Plate::of(n, dim) {
             let out = self.px(p.out());
             let full = Vector2 { x: size.x + out * 2.0, y: size.y + out * 2.0 };
             let brush = self.plate(p)?;
@@ -353,6 +371,78 @@ impl Stage {
         }
         self.layers.insert(n.id, l);
         Ok(v)
+    }
+
+    fn bubble(&mut self, n: &Node, l: &mut Layer, bead: Option<f32>, glass: bool, moving: bool) -> Result<()> {
+        let c = self.gfx.compositor.clone();
+        let (w, h) = (n.rect.w, n.rect.h);
+        let (at, radius) = match bead {
+            Some(x) => (Rect::new((x - BEAD / 2.0).clamp(0.0, w - BEAD), h - BEAD, BEAD, BEAD), BEAD / 2.0),
+            None => (Rect::new(0.0, 0.0, w, h), n.radius),
+        };
+        let pair = |x: f32, y: f32| Vector2 { x: self.px(x), y: self.px(y) };
+        let (spot, size, round) = (pair(at.x, at.y), pair(at.w, at.h), Vector2 { x: radius * self.scale, y: radius * self.scale });
+        let shade = Plate { bg: Color::CLEAR, stroke: (Color::CLEAR, 0), under: (Color::CLEAR, 0), radius: radius.to_bits(), shadow: true };
+        let out = self.px(shade.out());
+        let (cast, long) = (Vector3 { x: spot.x - out, y: spot.y - out, z: 0.0 }, Vector2 { x: size.x + out * 2.0, y: size.y + out * 2.0 });
+        let spill = self.px(SPILL);
+        let full = Vector2 { x: self.px(w) + spill * 2.0, y: self.px(h) + spill * 2.0 };
+        let shadow = self.plate(shade)?;
+        if let Some(g) = &mut l.glass {
+            if g.at == at { return Ok(()); }
+            g.at = at;
+            g.shadow.SetBrush(&shadow)?;
+            if moving {
+                self.spring(&g.shape, h!("Offset"), spot, BASE)?;
+                self.spring(&g.shape, h!("Size"), size, BASE)?;
+                self.spring(&g.shape, h!("CornerRadius"), round, BASE)?;
+                self.slide(&g.shadow, cast, BASE, 0.0)?;
+                return self.stretch(&g.shadow, long, BASE);
+            }
+        } else {
+            let ink = |c: Color| windows::UI::Color { A: (c.0 >> 24) as u8, R: (c.0 >> 16) as u8, G: (c.0 >> 8) as u8, B: c.0 as u8 };
+            let shape = c.CreateRoundedRectangleGeometry()?;
+            let clip = |by: f32| -> Result<CompositionGeometricClip> {
+                let k = c.CreateGeometricClipWithGeometry(&shape)?;
+                k.SetOffset(Vector2 { x: by, y: by })?;
+                Ok(k)
+            };
+            let kids = l.visual.Children()?;
+            let under = c.CreateSpriteVisual()?;
+            under.SetBrush(&shadow)?;
+            kids.InsertAtTop(&under)?;
+            if glass {
+                let back = c.CreateSpriteVisual()?;
+                back.SetBrush(&c.CreateHostBackdropBrush()?)?;
+                back.SetSize(full)?;
+                back.SetOffset(Vector3 { x: -spill, y: -spill, z: 0.0 })?;
+                back.SetClip(&clip(spill)?)?;
+                kids.InsertAtTop(&back)?;
+            }
+            let face = c.CreateSpriteShapeWithGeometry(&shape)?;
+            face.SetFillBrush(&c.CreateColorBrushWithColor(ink(n.bg))?)?;
+            if let Some((color, width)) = n.stroke {
+                face.SetStrokeBrush(&c.CreateColorBrushWithColor(ink(color))?)?;
+                face.SetStrokeThickness((width * self.scale).round().max(1.0))?;
+            }
+            face.SetOffset(Vector2 { x: spill, y: spill })?;
+            let drawn = c.CreateShapeVisual()?;
+            drawn.SetSize(full)?;
+            drawn.SetOffset(Vector3 { x: -spill, y: -spill, z: 0.0 })?;
+            drawn.Shapes()?.Append(&face)?;
+            kids.InsertAtTop(&drawn)?;
+            let inside = c.CreateContainerVisual()?;
+            inside.SetClip(&clip(0.0)?)?;
+            kids.InsertAtTop(&inside)?;
+            l.inside = Some(inside);
+            l.glass = Some(Glass { shape, shadow: under, at });
+        }
+        let g = l.glass.as_ref().unwrap();
+        g.shape.SetOffset(spot)?;
+        g.shape.SetSize(size)?;
+        g.shape.SetCornerRadius(round)?;
+        g.shadow.SetOffset(cast)?;
+        g.shadow.SetSize(long)
     }
 
     fn art(&mut self, l: &mut Layer, paints: Vec<Paint>) -> Result<()> {

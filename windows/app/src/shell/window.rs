@@ -47,6 +47,8 @@ pub enum Frame {
     Panel,
     /// 管理窗口：有标题栏，能拖、能缩放
     Window,
+    /// 猫送来的卡片：窗口透明，点了也不抢焦点
+    Note,
 }
 
 pub fn create(frame: Frame, look: Look) -> Result<HWND> {
@@ -54,9 +56,15 @@ pub fn create(frame: Frame, look: Look) -> Result<HWND> {
         // 没有 WS_CAPTION，系统只给一块灰，不给毛玻璃
         Frame::Panel => (WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOREDIRECTIONBITMAP, WS_POPUP | WS_CAPTION | WS_CLIPCHILDREN, DWMSBT_TRANSIENTWINDOW),
         Frame::Window => (WS_EX_APPWINDOW | WS_EX_NOREDIRECTIONBITMAP, WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, DWMSBT_MAINWINDOW),
+        Frame::Note => (WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP, WS_POPUP, DWMSBT_NONE),
     };
     unsafe {
         let h = CreateWindowExW(ex, w!("Mio"), w!("Mio"), style, 0, 0, 0, 0, None, None, Some(GetModuleHandleW(None)?.into()), None)?;
+        if frame == Frame::Note {
+            // 自己拿窗口后面的画面来做毛玻璃
+            attribute(h, DWMWA_USE_HOSTBACKDROPBRUSH, 1);
+            return Ok(h);
+        }
         DwmExtendFrameIntoClientArea(h, &MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 })?;
         attribute(h, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND.0);
         attribute(h, DWMWA_SYSTEMBACKDROP_TYPE, back.0);
@@ -179,6 +187,11 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         }
         WM_TRAY => post(Event::Tray(l.0 as u32 & 0xFFFF, i32::from(w.0 as i16), i32::from((w.0 >> 16) as i16))),
         WM_SETTINGCHANGE | WM_DISPLAYCHANGE | WM_THEMECHANGED | WM_DWMCOLORIZATIONCOLORCHANGED if h == HOME.get() => post(Event::Look),
+        WM_WTSSESSION_CHANGE if h == HOME.get() => post(Event::Session(w.0 as u32)),
+        WM_INPUT if h == HOME.get() => {
+            post(Event::Stirred);
+            return unsafe { DefWindowProcW(h, m, w, l) };
+        }
         WM_TIMECHANGE if h == HOME.get() => post(Event::Clock),
         WM_POWERBROADCAST if h == HOME.get() && matches!(w.0 as u32, PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND) => post(Event::Woke),
         _ if m == TASKBAR.get() && h == HOME.get() => post(Event::Taskbar),

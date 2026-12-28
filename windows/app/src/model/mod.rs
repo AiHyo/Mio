@@ -1,7 +1,9 @@
 //! 全部数据和操作，不碰系统：在 Mac 上也能编译、测试。界面只读它、调它；要系统做的事记成一条条“吩咐”，由外壳去办。
 pub mod acts;
+pub mod alarm;
 pub mod keys;
 pub mod nav;
+pub mod note;
 #[cfg(test)]
 mod tests;
 
@@ -19,11 +21,12 @@ use mio_core::reminders::Plan;
 use mio_core::store::{Source, Store};
 use mio_core::subscription::{Status, Subscription};
 
-use crate::art::motion::now;
+use crate::art::motion::{now, slow};
 use crate::ui::node::Act;
 use crate::ui::parts::Look as Style;
 use crate::ui::{ACCENT, Look};
 use nav::{Ask, Choice, Nav, Where};
+use note::Show;
 
 /// 管理窗口左边的目录
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
@@ -55,6 +58,8 @@ pub struct Manage {
 #[derive(Clone, PartialEq, Debug)]
 pub enum Order {
     Open,
+    /// 打开面板的首页
+    Home,
     Close,
     /// 打开管理窗口；空着是回到上次看的那一项
     Manage(Option<Pane>),
@@ -66,6 +71,8 @@ pub enum Order {
     Pin,
     /// 来一条试试
     Try,
+    /// 卡片停够时间了：人在就收起来，不在就等人回来
+    Expire,
     /// 换打开面板的快捷键
     Hotkey(Option<String>),
     Quit,
@@ -86,6 +93,9 @@ pub enum Tag {
     Trouble,
     Joy,
     Stamp,
+    Note,
+    Seen,
+    Expire,
     Toast(Where),
     Focus(Where),
 }
@@ -109,6 +119,9 @@ pub struct App {
     pub pinned: Option<bool>,
     /// 系统允不允许发通知
     pub notes: Option<bool>,
+    /// 猫送来的卡片
+    pub show: Option<Show>,
+    shows: u32,
     /// 占了多少内存，打开“通用”时量一次
     pub memory: Option<usize>,
     /// 第一次打开，什么都还没有
@@ -148,6 +161,8 @@ impl App {
             login: None,
             pinned: None,
             notes: None,
+            show: None,
+            shows: 0,
             memory: None,
             fresh: from == Source::Fresh,
             orders: vec![],
@@ -232,13 +247,14 @@ impl App {
         self.window.rest();
         self.manage.search.clear();
         (self.manage.recording, self.over, self.memory) = (false, None, None);
-        if self.timers.iter().any(|t| t.1 == Tag::Save) { self.save(); }
+        if self.is_waiting(Tag::Save) { self.save(); }
     }
 
     pub fn after(&mut self, seconds: f64, tag: Tag, act: impl Fn(&mut Self) + 'static) {
         self.cancel(tag);
-        self.timers.push((now() + seconds, tag, Rc::new(act)));
+        self.timers.push((now() + seconds * slow(), tag, Rc::new(act)));
     }
+    fn is_waiting(&self, tag: Tag) -> bool { self.timers.iter().any(|t| t.1 == tag) }
     pub fn cancel(&mut self, tag: Tag) { self.timers.retain(|t| t.1 != tag); }
     /// 下一件排着的事在什么时候
     pub fn soonest(&self) -> Option<f64> { self.timers.iter().map(|t| t.0).reduce(f64::min) }

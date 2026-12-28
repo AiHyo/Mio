@@ -55,7 +55,7 @@ impl Node {
                 }
                 (w, h)
             }
-            Kind::Stack => {
+            Kind::Stack | Kind::Bubble { .. } => {
                 let (mut w, mut h) = (0.0_f32, 0.0_f32);
                 for k in &mut self.kids {
                     let s = k.measure(gfx, inner);
@@ -124,7 +124,7 @@ impl Node {
                     y += h + gap;
                 }
             }
-            Kind::Stack => {
+            Kind::Stack | Kind::Bubble { .. } => {
                 for k in &mut self.kids {
                     let (w, h) = k.measure(gfx, r.w);
                     let spot = if let Some((x, y)) = k.at {

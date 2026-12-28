@@ -48,6 +48,10 @@ pub enum Event {
     /// 改了时间或时区
     Clock,
     Woke,
+    /// 锁屏、解锁、切换用户
+    Session(u32),
+    /// 人回来了：鼠标动了一下
+    Stirred,
     /// 又开了一个 Mio
     Again,
     #[cfg(feature = "rehearse")]

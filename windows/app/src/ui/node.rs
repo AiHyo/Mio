@@ -135,6 +135,8 @@ pub enum Kind {
     Field(Field),
     Scroll,
     Cat { coat: Coat, pose: Pose, whole: bool },
+    /// 会变形的玻璃：bead 有值时是一颗珠子，停在底边的这个横坐标上；没有就铺满。里面的东西不跟着动，只露出它盖住的部分
+    Bubble { bead: Option<f32>, glass: bool },
 }
 
 /// 输入框外面那一圈
@@ -349,6 +351,8 @@ pub fn space() -> Node { node(Kind::Row, ()).grow() }
 /// 空出一段
 pub fn blank(w: f32, h: f32) -> Node { node(Kind::Row, ()).size(w, h) }
 pub fn cat(coat: Coat, pose: Pose, whole: bool) -> Node { Node { layer: true, ..node(Kind::Cat { coat, pose, whole }, ()) } }
+
+pub fn bubble(bead: Option<f32>, glass: bool, inside: impl Put) -> Node { Node { layer: true, ..node(Kind::Bubble { bead, glass }, inside) } }
 
 pub fn text(words: impl AsRef<str>) -> Node {
     let t = Text { words: words.as_ref().into(), size: 14.0, weight: 400, color: super::palette().fg, lines: 1, align: Align::Start, display: false, height: 20.0 };

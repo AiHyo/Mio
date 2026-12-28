@@ -1,0 +1,185 @@
+//! 猫送来的那张卡片：写什么、走到哪一步、点了做什么。从托盘上的猫那里升起一颗珠子，长成卡片，看完再缩回去。
+use mio_core::T;
+use mio_core::day::{Day, Moment};
+use mio_core::language as say;
+use mio_core::money;
+use mio_core::reminders::Reminder;
+use mio_core::subscription::Charge;
+
+use super::nav::Where;
+use super::{App, Order, Tag};
+
+/// 一条要送出去的通知。猫咪卡片和系统通知用同样的内容
+#[derive(Clone, PartialEq, Debug)]
+pub struct Note {
+    pub charges: Vec<Reminder>,
+    pub title: String,
+    pub lines: Vec<String>,
+    /// 弹出的那一天，“明天扣款”从它算起
+    pub day: Day,
+    /// “来一条试试”：只看样子，按钮不碰真的数据
+    pub demo: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Phase {
+    /// 窗口还没开
+    Hidden,
+    Bead,
+    Open,
+    /// 缩回珠子
+    Shrink,
+    Gone,
+}
+
+/// 正在亮着的那张
+pub struct Show {
+    pub id: u32,
+    pub note: Note,
+    pub phase: Phase,
+    /// 托盘图标在卡片里的横坐标
+    pub icon: f32,
+    /// 点了“稍后”，正在挑时间
+    pub later: bool,
+    hover: bool,
+    /// 等这张收回去再送的
+    next: Option<Note>,
+}
+
+/// 停多久自己收起
+const STAY: f64 = 12.0;
+
+impl App {
+    /// 说的订阅都不在了，就没什么可送的
+    pub fn note(&self, list: &[Reminder], demo: bool) -> Option<Note> {
+        let day = self.today;
+        let items: Vec<_> = list.iter().filter_map(|r| self.db.sub(r.subscription).map(|s| (*r, s))).collect();
+        let what = |c: Charge| {
+            let soon = say::relative(c.day - day);
+            say::inline(&if c.trial_end { T!("%@试用到期", &soon) } else { T!("%@扣款", &soon) })
+        };
+        let (title, lines) = match &items[..] {
+            [] => return None,
+            [(r, s)] => {
+                let card = self.card(s.card).map(say::card);
+                (format!("{} {}", s.name, what(r.charge)), vec![[Some(money::text(s.amount, &s.currency)), card].into_iter().flatten().collect::<Vec<_>>().join(T!("，"))])
+            }
+            all => {
+                let mut lines: Vec<_> = all.iter().take(3).map(|(r, s)| format!("{} {}{}{}", s.name, what(r.charge), T!("，"), money::text(s.amount, &s.currency))).collect();
+                if all.len() > 3 { lines.push(T!("还有 %d 个", all.len() - 3)); }
+                (T!("%d 个订阅快扣款了", all.len()), lines)
+            }
+        };
+        Some(Note { charges: items.iter().map(|i| i.0).collect(), title, lines, day, demo })
+    }
+
+    /// 拿第一个订阅做样子
+    pub fn sample(&self) -> Option<Note> {
+        let s = self.active().into_iter().next()?;
+        self.note(&[Reminder { subscription: s.id, charge: s.coming(self.today), date: self.now(), reached: None }], true)
+    }
+
+    fn up(&self) -> Option<&Show> { self.show.as_ref().filter(|s| !matches!(s.phase, Phase::Shrink | Phase::Gone)) }
+    pub fn is_showing(&self, r: &Reminder) -> bool { self.up().is_some_and(|s| !s.note.demo && s.note.charges.iter().any(|c| (c.subscription, c.charge.day) == (r.subscription, r.charge.day))) }
+
+    /// 送一张出去。正亮着一张时，把两张的内容并在一起，收回去重新送
+    pub fn present(&mut self, note: Note) {
+        let Some(s) = &self.show else {
+            self.shows += 1;
+            self.show = Some(Show { id: self.shows, note, phase: Phase::Hidden, icon: 0.0, later: false, hover: false, next: None });
+            return;
+        };
+        if self.up().is_none() || note.demo && !s.note.demo {
+            // 真的提醒不排队：等这张收完会重新算一遍该弹什么
+            if note.demo { self.show.as_mut().unwrap().next = Some(note); }
+        } else if s.note == note {
+            self.linger(STAY);
+        } else {
+            let mut list = note.charges.clone();
+            if !s.note.demo { list.extend(s.note.charges.iter().filter(|r| !note.charges.iter().any(|n| n.subscription == r.subscription)).copied()); }
+            list.sort_by_key(|r| r.charge.day);
+            self.show.as_mut().unwrap().next = self.note(&list, note.demo);
+            self.fold();
+        }
+    }
+
+    fn step(&mut self, id: u32, phase: Phase) { if let Some(s) = self.show.as_mut().filter(|s| s.id == id) { s.phase = phase; } }
+
+    /// 窗口开好了，珠子升起来
+    pub fn rise(&mut self, icon: f32) {
+        let calm = self.look.calm;
+        let Some(s) = self.show.as_mut().filter(|s| s.phase == Phase::Hidden) else { return };
+        (s.icon, s.phase) = (icon, if calm { Phase::Open } else { Phase::Bead });
+        let id = s.id;
+        if calm { self.spread(id); } else { self.after(0.11, Tag::Note, move |a| { a.step(id, Phase::Open); a.spread(id); }); }
+    }
+    /// 展开了，字都看得见才算提醒过
+    fn spread(&mut self, id: u32) {
+        self.after(0.4, Tag::Seen, move |a| {
+            let Some((list, day)) = a.show.as_ref().filter(|s| s.id == id && !s.note.demo).map(|s| (s.note.charges.clone(), s.note.day)) else { return };
+            a.reminded(Some(&list), Some(day));
+        });
+        self.linger(STAY);
+    }
+
+    /// 停够时间就收起。指针停在上面，等它移开
+    pub fn linger(&mut self, seconds: f64) {
+        self.after(seconds, Tag::Expire, |a| if a.up().is_some_and(|s| !s.hover) { a.orders.push(Order::Expire); });
+    }
+    pub fn hover_note(&mut self, on: bool) {
+        let Some(s) = &mut self.show else { return };
+        s.hover = on;
+        if !on && self.up().is_some() && !self.is_waiting(Tag::Expire) { self.linger(2.0); }
+    }
+
+    pub fn fold(&mut self) {
+        if self.up().is_none() { return; }
+        let calm = self.look.calm;
+        let s = self.show.as_mut().unwrap();
+        let (id, opened) = (s.id, s.phase != Phase::Hidden);
+        self.cancel(Tag::Seen);
+        self.cancel(Tag::Expire);
+        if !opened { return self.gone(); }
+        if calm { return self.sink(id); }
+        self.step(id, Phase::Shrink);
+        self.after(0.2, Tag::Note, move |a| a.sink(id));
+    }
+    fn sink(&mut self, id: u32) {
+        self.step(id, Phase::Gone);
+        self.after(0.18, Tag::Note, |a| a.gone());
+    }
+    /// 收完了。压着的、排着的，外壳会再来问一遍
+    pub fn gone(&mut self) {
+        for t in [Tag::Note, Tag::Seen, Tag::Expire] { self.cancel(t); }
+        let next = self.show.take().and_then(|s| s.next);
+        self.edited = true;
+        if let Some(n) = next { self.present(n); }
+    }
+
+    /// 点了卡片上的按钮。样品只收起来，不碰数据
+    fn answer(&mut self, act: impl Fn(&mut Self, &Reminder)) {
+        let Some(s) = self.up() else { return };
+        if !s.note.demo { for r in s.note.charges.clone() { act(self, &r); } }
+        self.fold();
+    }
+    pub fn note_seen(&mut self) { self.answer(|a, r| a.handle(r.subscription, Some(r.charge.day), None)); }
+    pub fn note_paid(&mut self) { self.answer(|a, r| a.pay(r.subscription, Some(r.charge.day), None)); }
+    pub fn note_later(&mut self, until: Moment) { self.answer(|a, r| a.snooze(r.subscription, Some(r.charge.day), until, None)); }
+    /// 点了卡片别的地方，去面板首页看
+    pub fn note_open(&mut self) {
+        if self.up().is_none() { return; }
+        self.fold();
+        self.orders.push(Order::Home);
+    }
+    pub fn note_choose(&mut self, on: bool) {
+        if let Some(s) = &mut self.show { s.later = on; }
+        self.linger(STAY);
+    }
+
+    /// 设置里的“来一条试试”
+    pub fn try_note(&mut self) -> Option<Note> {
+        let note = self.sample();
+        if note.is_none() { self.say(Some(Where::Window), T!("没有要提醒的订阅"), None); }
+        note
+    }
+}

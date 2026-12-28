@@ -1,12 +1,10 @@
 //! 托盘上面的面板。打开时才搭界面，关掉就整个拆掉，不在后台占内存。
 use windows::Win32::Foundation::*;
-use windows::Win32::Graphics::Gdi::*;
-use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::*;
 
-use super::tray::Tray;
+use super::tray::{Dock, Tray};
 use super::window::{Frame, create};
 use crate::App;
 use crate::art::motion::{BASE, How, Track, now};
@@ -32,24 +30,13 @@ pub struct Panel {
 impl Panel {
     pub fn open(app: &App, view: fn(&App) -> Node, look: Look) -> Result<Self> {
         let hwnd = create(Frame::Panel, look)?;
+        let Dock { area, scale: k, left, top, .. } = Tray::dock();
         unsafe {
-            // 图标在哪个屏幕，就开在哪个屏幕
-            let at = Tray::place().map_or(POINT::default(), |r| POINT { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 });
-            let screen = MonitorFromPoint(at, MONITOR_DEFAULTTOPRIMARY);
-            let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-            let _ = GetMonitorInfoW(screen, &mut info);
-            let (mut dpi, mut same) = (96, 96);
-            let _ = GetDpiForMonitor(screen, MDT_EFFECTIVE_DPI, &mut dpi, &mut same);
-            let k = dpi as f32 / 96.0;
-            let (work, all) = (info.rcWork, info.rcMonitor);
-            // 任务栏自动隐藏时，工作区就是整个屏幕，自己给它留出地方
-            let bottom = if work.bottom == all.bottom && work.top == all.top && work.left == all.left && work.right == all.right { work.bottom - (48.0 * k) as i32 } else { work.bottom };
-            let height = HEIGHT.min((bottom - work.top) as f32 / k - GAP * 2.0);
+            let height = HEIGHT.min((area.bottom - area.top) as f32 / k - GAP * 2.0);
             let (w, h) = ((WIDTH * k).round() as i32, (height * k).round() as i32);
             let gap = (GAP * k).round() as i32;
-            // 任务栏在左边、上边的，就靠着那个角
-            let x = if work.left > all.left { work.left + gap } else { work.right - w - gap };
-            let y = if work.top > all.top { work.top + gap } else { bottom - h - gap };
+            let x = if left { area.left + gap } else { area.right - w - gap };
+            let y = if top { area.top + gap } else { area.bottom - h - gap };
             // 先放到那个屏幕上，缩放才是对的
             SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE)?;
             let mut host = Host::new(hwnd, (w as f32 / k, h as f32 / k), view, look)?;

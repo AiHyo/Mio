@@ -9,6 +9,17 @@ use windows::core::*;
 use super::event::{HOME, WM_TRAY};
 use crate::art::tray::{Look, draw};
 
+/// 面板、卡片摆在哪：托盘所在的屏幕，除去任务栏
+pub struct Dock {
+    pub area: RECT,
+    pub scale: f32,
+    /// 任务栏在左边、上边，东西就靠着那个角
+    pub left: bool,
+    pub top: bool,
+    /// 图标正中的横坐标。收在小箭头里时为空
+    pub icon: Option<i32>,
+}
+
 #[derive(Default)]
 pub struct Tray {
     shown: Option<(Look, String)>,
@@ -60,6 +71,23 @@ impl Tray {
     pub fn place() -> Option<RECT> {
         let id = NOTIFYICONIDENTIFIER { cbSize: size_of::<NOTIFYICONIDENTIFIER>() as u32, hWnd: HOME.get(), uID: ID, ..Default::default() };
         unsafe { Shell_NotifyIconGetRect(&id) }.ok()
+    }
+
+    pub fn dock() -> Dock {
+        let place = Self::place();
+        // 图标在哪个屏幕，就开在哪个屏幕
+        let at = place.map_or(POINT::default(), |r| POINT { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 });
+        let (mut info, mut dpi, mut same) = (MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() }, 96, 96);
+        unsafe {
+            let screen = MonitorFromPoint(at, MONITOR_DEFAULTTOPRIMARY);
+            let _ = GetMonitorInfoW(screen, &mut info);
+            let _ = GetDpiForMonitor(screen, MDT_EFFECTIVE_DPI, &mut dpi, &mut same);
+        }
+        let (scale, mut area, all) = (dpi as f32 / 96.0, info.rcWork, info.rcMonitor);
+        let (left, top) = (area.left > all.left, area.top > all.top);
+        // 任务栏自动隐藏时，工作区就是整个屏幕，自己给它留出地方
+        if area == all { area.bottom -= (48.0 * scale) as i32; }
+        Dock { area, scale, left, top, icon: place.map(|_| at.x) }
     }
 }
 

@@ -3,6 +3,8 @@ mod cards;
 mod form;
 mod home;
 mod manage;
+#[cfg_attr(not(windows), allow(dead_code))]
+pub mod note;
 mod pages;
 
 use mio_core::T;
@@ -16,6 +18,7 @@ use crate::ui::node::*;
 use crate::ui::palette;
 use crate::ui::parts::*;
 
+#[cfg(windows)]
 pub use manage::{BAR, view as window};
 
 pub const WIDTH: f32 = 384.0;

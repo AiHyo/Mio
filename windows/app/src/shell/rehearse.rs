@@ -71,6 +71,11 @@ pub fn line(app: &mut Shell, l: &str) -> Result<()> {
                 println!("hit {} {r:?}", unsafe { SendMessageW(h, WM_NCHITTEST, None, Some(LPARAM((y << 16 | x & 0xFFFF) as isize))).0 });
             }
         }
+        "card" => match &app.app.show {
+            Some(s) => println!("card {:?} {}", s.phase, s.note.title),
+            None => println!("card none"),
+        },
+        "idle" => println!("idle {:.1} {:?}", super::system::idle(), super::system::busy()),
         "look" => println!("look {:?}", app.app.look),
         "quit" => unsafe { PostQuitMessage(0) },
         _ => println!("unknown {l}"),
