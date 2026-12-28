@@ -582,8 +582,12 @@ impl App {
 
     /// 写全了才换上去，写到一半出错也不碰原来的那份
     pub fn export_to(&self, path: &std::path::Path) -> std::io::Result<()> {
-        let temp = path.with_extension("mio-tmp");
-        std::fs::write(&temp, self.export()).and_then(|()| std::fs::rename(&temp, path)).inspect_err(|_| { let _ = std::fs::remove_file(&temp); })
+        use std::io::Write;
+        let temp = path.with_file_name(format!("{}.{}", path.file_name().unwrap_or_default().to_string_lossy(), Id::new()));
+        let mut file = std::fs::File::create_new(&temp)?;
+        let done = file.write_all(self.export().as_bytes()).and_then(|()| file.sync_all());
+        drop(file);
+        done.and_then(|()| std::fs::rename(&temp, path)).inspect_err(|_| { let _ = std::fs::remove_file(&temp); })
     }
 
     /// 选好了一份备份。看得懂的先问一句，再替换
