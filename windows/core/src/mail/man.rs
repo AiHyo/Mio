@@ -661,7 +661,7 @@ impl<W: Wire> Mailman<W> {
         if let Some(b) = self.bodies.get(&id) { return Ok(Some((**b).clone())); }
         // 最多取六段
         let mut parts: Vec<&Part> = vec![];
-        for p in shape.pieces.iter().flat_map(|p| p.html.iter().chain(&p.plain)) { if !parts.contains(&p) { parts.push(p); } }
+        for p in shape.pieces.iter().flat_map(|p| p.html.iter().chain(&p.plain)) { if parts.len() > 6 { break; } if !parts.contains(&p) { parts.push(p); } }
         let more = parts.len() > 6;
         parts.truncate(6);
         if parts.is_empty() { return Ok(Some(Body::read(&shape, |_| None))); }

@@ -505,8 +505,10 @@ impl Node {
     }
     /// 点了用浏览器打开。停在上面时写着去哪个网站
     pub fn visit(self, url: &Arc<Url>) -> Self {
-        let go = url.clone();
-        Self { address: Some(url.clone()), ..self.role(Role::Link).tip(url.host()) }.on(move |a| a.orders.push(Order::Visit(go.to_string())))
+        let (go, host) = (url.clone(), url.host());
+        // 长得离谱的只写末尾，是谁的网站看末尾就知道
+        let tail = host.char_indices().rev().nth(79).map_or(host, |(i, _)| &host[i..]);
+        Self { address: Some(url.clone()), ..self.role(Role::Link).tip(tail) }.on(move |a| a.orders.push(Order::Visit(go.to_string())))
     }
     pub fn alt(self, act: impl Fn(&mut App) + 'static) -> Self { Self { alt: Some(Rc::new(act)), ..self } }
     pub fn over(self, act: impl Fn(&mut App, bool) + 'static) -> Self { Self { over: Some(Rc::new(act)), ..self } }

@@ -173,7 +173,7 @@ impl Body {
         let mut sum = 0;
         for b in &self.blocks {
             for r in b.cells.iter().flatten() { sum += size_of::<Run>() + r.text.len() + r.link.as_ref().map_or(0, &mut url); }
-            for p in &b.pictures { sum += size_of::<Picture>() + p.alt.len() + p.link.as_ref().map_or(0, &mut url) + if let Source::Web(u) = &p.source { url(u) } else { 0 }; }
+            for p in &b.pictures { sum += size_of::<Picture>() + p.alt.len() + p.link.as_ref().map_or(0, &mut url) + match &p.source { Source::Web(u) => url(u), Source::Part(p) => p.name.len() + p.id.len(), Source::Cid(id) => id.len() }; }
         }
         sum + self.files.iter().chain(&self.trackers).chain(&self.named).map(String::len).sum::<usize>()
     }

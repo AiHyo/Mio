@@ -523,7 +523,6 @@ fn 很怪的邮件也很快() {
     for piece in ["x", "\u{301}"] { quick("标签", 1, &|| assert_eq!(seen(&format!("<style>b.a{{display:none}}</style><x{} class=\"{}\">字", piece.repeat(150_000 / piece.len()), "a ".repeat(75_000))), "字")); }
 }
 
-/// 商标的说明不用再念一遍发件人；别的说明一句都不能少
 /// 一条很长的链接拆成很多截，也只算一份；一个标签上写几万项，也不慢
 #[test]
 fn 占多少内存() {
@@ -533,9 +532,12 @@ fn 占多少内存() {
     let many = |sep: &str, end: &str| (0..40_000).map(|i| format!("k{i}{sep}1{end}")).collect::<String>();
     let start = std::time::Instant::now();
     assert_eq!(seen(&format!("<p {}>甲</p><p style='{}'>乙</p>", many("=", " "), many(":", ";"))), "甲\n\n乙");
+    // 用得到的写在最后，也照样算
+    assert_eq!(seen(&format!("<p {} hidden>甲</p><p style='{};display:none'>乙</p><p>丙</p>", many("=", " "), many(":", ";"))), "丙");
     assert!(start.elapsed().as_secs_f64() < 2.0, "{:?}", start.elapsed());
 }
 
+/// 商标的说明不用再念一遍发件人；别的说明一句都不能少
 #[test]
 fn 只是商标() {
     for (say, from, want) in [("Webshare", "Webshare", true), ("webshare Logo", "Webshare", true), ("Acme logo", "Acme Support", true), ("DMIT Logo", "DMIT, Inc.", true), ("logo", "Acme", true), ("X logo", "Example Shop", false), ("Support", "Acme Support", false), ("别家 logo", "Acme", false), ("Catálogo", "Acme", false), ("今天有优惠", "Acme", false)] {
