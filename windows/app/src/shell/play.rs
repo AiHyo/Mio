@@ -366,7 +366,7 @@ pub fn line(s: &mut Shell, l: &str) -> Result<()> {
         "text" => for h in s.hosts() {
             for n in shown(h) {
                 println!("字 {}", json!(n.spoken()));
-                if let Some(t) = n.tip.as_deref().filter(|_| n.role == Role::Link) { println!("去处 {}", json!([n.address.as_deref(), t])); }
+                if let Some(t) = n.tip.as_deref().filter(|_| n.role == Role::Link) { println!("去处 {}", json!([n.address.as_ref().map(|u| u.as_str()), t])); }
             }
         },
         "state" => println!("状态 {}", state(s)),

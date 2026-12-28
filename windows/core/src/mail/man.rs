@@ -145,6 +145,8 @@ const MOST_ROUNDS: usize = 20;
 /// 面板里不用滚动就能看到的这几封，正文提前取好，点开不用等。连同刚看过的，最多留这么多封
 const FRONT: usize = 10;
 const MOST_BODIES: usize = 14;
+/// 提前取好的，一封最多占这么多内存
+const HEAVY: usize = 500_000;
 
 const fn secs(n: u64) -> Duration { Duration::from_secs(n) }
 fn now() -> Instant { Instant::now() }
@@ -612,7 +614,7 @@ impl<W: Wire> Mailman<W> {
             let before = self.slips;
             self.slips += 1;
             self.missing.insert(id);
-            if let Some(Some(b)) = allowed(self.body(id, secs(10)))? { self.store(id, Arc::new(b)); }
+            if let Some(Some(b)) = allowed(self.body(id, secs(10)))? && b.weight() < HEAVY { self.store(id, Arc::new(b)); }
             if self.bodies.contains_key(&id) { self.missing.remove(&id); } else { self.slips = before; }
         }
         Ok(())

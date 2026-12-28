@@ -165,6 +165,20 @@ pub struct Body {
     pub(super) named: HashSet<String>,
 }
 
+impl Body {
+    /// 大约占多少内存。同一条链接只算一次
+    pub fn weight(&self) -> usize {
+        let mut seen = HashSet::new();
+        let mut url = |u: &Arc<Url>| if seen.insert(Arc::as_ptr(u)) { u.as_str().len() } else { 0 };
+        let mut sum = 0;
+        for b in &self.blocks {
+            for r in b.cells.iter().flatten() { sum += size_of::<Run>() + r.text.len() + r.link.as_ref().map_or(0, &mut url); }
+            for p in &b.pictures { sum += size_of::<Picture>() + p.alt.len() + p.link.as_ref().map_or(0, &mut url) + if let Source::Web(u) = &p.source { url(u) } else { 0 }; }
+        }
+        sum + self.files.iter().chain(&self.trackers).chain(&self.named).map(String::len).sum::<usize>()
+    }
+}
+
 /// 最多显示这么多字、这么多段、这么多张图
 pub const MOST: usize = 30_000;
 pub(super) const MOST_BLOCKS: usize = 800;

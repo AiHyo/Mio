@@ -188,7 +188,7 @@ impl Reader<'_> {
                 } else { value = word(&mut i, b">"); }
                 if a.iter().any(|(k, _)| *k == key) { continue; }
             } else if key.is_empty() { i += 1; continue; } else if let Some(old) = a.iter_mut().find(|(k, _)| *k == key) { old.1.clear(); continue; }
-            a.push((key, value.into()));
+            if a.len() < MOST_KEYS { a.push((key, value.into())); }
         };
         self.i = i;
         found.map(|()| (name, Attrs(a)))
@@ -528,6 +528,9 @@ impl Reader<'_> {
     }
 }
 
+/// 一个标签上最多看这么多项。没有谁会写这么多，再多只会拖慢
+const MOST_KEYS: usize = 300;
+
 /// 写在标签上的样式，只看用得到的几项
 struct Css(Vec<(String, String)>);
 
@@ -538,7 +541,7 @@ impl Css {
             // 开头就是冒号的，冒号不算
             let Some((k, v)) = d.trim_start_matches(':').split_once(':').filter(|(k, v)| !k.is_empty() && !v.is_empty()) else { continue };
             let (k, v) = (icu::trim(k), icu::trim(&v.replace("!important", "")).to_owned());
-            if let Some(old) = all.iter_mut().find(|(o, _)| o == k) { old.1 = v } else { all.push((k.into(), v)) }
+            if let Some(old) = all.iter_mut().find(|(o, _)| o == k) { old.1 = v } else if all.len() < MOST_KEYS { all.push((k.into(), v)) }
         }
         Self(all)
     }

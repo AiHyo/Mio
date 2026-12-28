@@ -1,5 +1,6 @@
 //! 在面板里看一封信：抬头、一段一段的正文、图，和寄信的商家有哪个订阅。
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use mio_core::brands;
 use mio_core::day::Day;
@@ -296,14 +297,20 @@ fn plate(x: &Picture, tone: i32, wide: bool) -> Option<u32> {
 /// 有粗有细、带链接的一段字
 fn written(runs: &[Run], size: f32, tone: Color, title: bool) -> Node {
     let p = palette();
-    let (mut spans, mut links, mut from) = (vec![], vec![], 0);
+    let (mut spans, mut from) = (vec![], 0);
+    let mut links: Vec<(&Arc<_>, (u32, u32), String)> = vec![];
     for r in runs {
         let n = r.text.encode_utf16().count() as u32;
         spans.push(Span { words: r.text.as_str().into(), size: if r.code { size - 0.5 } else { size }, weight: if title || r.bold { 600 } else { 400 }, color: if r.link.is_some() { p.link() } else { tone }, mono: r.code });
-        if let Some(url) = &r.link { links.push(link((from, from + n), &r.text).visit(url)); }
+        // 一条链接里有粗有细的，还是一条
+        match (&r.link, links.last_mut()) {
+            (Some(url), Some((to, part, words))) if part.1 == from && Arc::ptr_eq(to, url) => { part.1 += n; words.push_str(&r.text); }
+            (Some(url), _) => links.push((url, (from, from + n), r.text.clone())),
+            _ => {}
+        }
         from += n;
     }
-    rich(spans, links)
+    rich(spans, links.into_iter().map(|(url, part, words)| link(part, words).visit(url)).collect())
 }
 
 /// 太长的一段分成几截，尽量在换行、空格的地方断开

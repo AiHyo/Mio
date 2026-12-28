@@ -1,6 +1,7 @@
 //! 界面的描述：一棵由行、列、文字、图标组成的树。每次有变化就整棵重写一遍，和上一棵比较之后只改不同的地方。
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use mio_core::database::Coat;
 use mio_core::mail::web::Url;
@@ -298,7 +299,7 @@ pub struct Node {
     /// 链接占上级那段字里的第几个到第几个；折了行就不是一整块，按这几块算
     pub part: Option<(u32, u32)>,
     /// 链接去哪，右键能复制
-    pub address: Option<Rc<str>>,
+    pub address: Option<Arc<Url>>,
     pub spots: Vec<Rect>,
     pub rect: Rect,
     pub(super) wants: (f32, f32, f32),
@@ -503,10 +504,9 @@ impl Node {
         Self { act: Some(Rc::new(act)), role, ..self }
     }
     /// 点了用浏览器打开。停在上面时写着去哪个网站
-    pub fn visit(self, url: &Url) -> Self {
-        let to: Rc<str> = url.to_string().into();
-        let go = to.clone();
-        Self { address: Some(to), ..self.role(Role::Link).tip(url.host()) }.on(move |a| a.orders.push(Order::Visit(go.to_string())))
+    pub fn visit(self, url: &Arc<Url>) -> Self {
+        let go = url.clone();
+        Self { address: Some(url.clone()), ..self.role(Role::Link).tip(url.host()) }.on(move |a| a.orders.push(Order::Visit(go.to_string())))
     }
     pub fn alt(self, act: impl Fn(&mut App) + 'static) -> Self { Self { alt: Some(Rc::new(act)), ..self } }
     pub fn over(self, act: impl Fn(&mut App, bool) + 'static) -> Self { Self { over: Some(Rc::new(act)), ..self } }

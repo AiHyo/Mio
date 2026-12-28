@@ -522,6 +522,18 @@ fn 很怪的邮件也很快() {
 }
 
 /// 商标的说明不用再念一遍发件人；别的说明一句都不能少
+/// 一条很长的链接拆成很多截，也只算一份；一个标签上写几万项，也不慢
+#[test]
+fn 占多少内存() {
+    let far = "a".repeat(100_000);
+    let b = read(&format!("<a href='https://e.com/{far}'>{}</a>", "<b>x</b>y".repeat(5_000)));
+    assert!((100_000..2_000_000).contains(&b.weight()), "{}", b.weight());
+    let many = |sep: &str, end: &str| (0..40_000).map(|i| format!("k{i}{sep}1{end}")).collect::<String>();
+    let start = std::time::Instant::now();
+    assert_eq!(seen(&format!("<p {}>甲</p><p style='{}'>乙</p>", many("=", " "), many(":", ";"))), "甲\n\n乙");
+    assert!(start.elapsed().as_secs_f64() < 2.0, "{:?}", start.elapsed());
+}
+
 #[test]
 fn 只是商标() {
     for (say, from, want) in [("Webshare", "Webshare", true), ("webshare Logo", "Webshare", true), ("Acme logo", "Acme Support", true), ("DMIT Logo", "DMIT, Inc.", true), ("logo", "Acme", true), ("X logo", "Example Shop", false), ("Support", "Acme Support", false), ("别家 logo", "Acme", false), ("Catálogo", "Acme", false), ("今天有优惠", "Acme", false)] {
