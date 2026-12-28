@@ -290,13 +290,12 @@ impl Page {
         }
         let past = std::iter::once(i).chain(self.row(i)).any(|c| self.cells[c].days.iter().any(|d| d.value.days.iter().all(|x| *x < today)) || self.label(c) == Some(Past));
         let near = self.tag(i, true);
-        for k in 0..prices.len() {
+        for p in &mut prices {
             // 到期、出账说的是日期，和金额是什么没关系
-            let role = own(&prices[k].spots).filter(|w| !matches!(w, Expiry | Statement)).or_else(|| near.and_then(|t| self.label(t)));
-            let cycle = prices[k].value.cycle.or_else(|| self.follow(i)).or_else(|| near.filter(|t| self.cells[*t].beats.len() == 1).map(|t| self.cells[t].beats[0].cycle));
+            let role = own(&p.spots).filter(|w| !matches!(w, Expiry | Statement)).or_else(|| near.and_then(|t| self.label(t)));
+            let cycle = p.value.cycle.or_else(|| self.follow(i)).or_else(|| near.filter(|t| self.cells[*t].beats.len() == 1).map(|t| self.cells[t].beats[0].cycle));
             // 自己这半句，或者它的标签，写着是估的
-            let rough = prices[k].spots.iter().any(|(r, at)| ROUGH.hits(&cell.reads[*r].text[cell.reads[*r].clause(at)])) || near.is_some_and(|t| self.cells[t].says(&ROUGH));
-            let p = &mut prices[k];
+            let rough = p.spots.iter().any(|(r, at)| ROUGH.hits(&cell.reads[*r].text[cell.reads[*r].clause(at)])) || near.is_some_and(|t| self.cells[t].says(&ROUGH));
             (p.cell, p.role, p.value.cycle, p.rough) = (i, role, cycle, rough);
             p.weight = if p.value.amount == Default::default() || p.value.minus || p.value.other || cell.pitch { 0 } else { weight(role, cycle.is_some(), past) };
         }
