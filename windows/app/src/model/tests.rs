@@ -436,3 +436,25 @@ fn toast_says_and_does() {
     // 样品不带按钮
     assert!(a.toast_acts(&a.sample().unwrap()).is_empty());
 }
+
+/// 界面上的每句话，四种译文里都有，占位的个数也对得上
+#[test]
+fn every_word_is_translated() {
+    fn files(at: &std::path::Path, all: &mut Vec<std::path::PathBuf>) {
+        for f in std::fs::read_dir(at).unwrap().map(|f| f.unwrap().path()) { if f.is_dir() { files(&f, all) } else if f.extension().is_some_and(|x| x == "rs") { all.push(f) } }
+    }
+    let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let (mut all, mut keys) = (vec![], std::collections::BTreeSet::new());
+    for d in ["src", "../core/src"] { files(&here.join(d), &mut all); }
+    for f in all.iter().filter(|f| !f.ends_with("tests.rs")) {
+        for part in std::fs::read_to_string(f).unwrap().split("T!(\"").skip(1) { keys.insert(part.split('"').next().unwrap().to_owned()); }
+    }
+    assert!(keys.len() > 200);
+    let holes = |s: &str| ["%@", "%d"].map(|h| s.matches(h).count());
+    for lang in mio_core::language::Lang::ALL.into_iter().skip(1) {
+        for k in &keys {
+            let Some(words) = lang.look(k) else { panic!("{} 没有“{k}”", lang.title()) };
+            assert_eq!(holes(k), holes(words), "{}：{k}", lang.title());
+        }
+    }
+}

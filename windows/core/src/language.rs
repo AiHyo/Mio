@@ -55,7 +55,7 @@ impl Lang {
         }
     }
 
-    fn look(self, key: &str) -> Option<&'static str> {
+    pub fn look(self, key: &str) -> Option<&'static str> {
         let find = |t: Table| t.binary_search_by(|(k, _)| (*k).cmp(key)).ok().map(|i| t[i].1);
         match self {
             ZhHans => None,

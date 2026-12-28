@@ -67,8 +67,8 @@ class Mio:
             if l.startswith('node '): spots.append(Spot(l))
         return spots
     def find(self, name, role=None):
-        for s in self.tree():
-            if name in s.name and (role is None or s.role.startswith(role)): return s
+        # 大框的名字里也含着里面的字，名字最短的才是要找的那个
+        if all := [s for s in self.tree() if name in s.name and (role is None or s.role.startswith(role))]: return min(all, key=lambda s: len(s.name))
         raise SystemExit(f'画面上没有 {name}')
     def mem(self): return tuple(map(float, self.ask('mem', 'mem').split()[1:]))
     def move(self, x, y): self.q.move(x, y, SCREEN)
