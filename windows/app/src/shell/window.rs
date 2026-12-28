@@ -5,6 +5,7 @@ use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, TerminateProcess, WaitForSingleObject};
 use windows::Win32::UI::Accessibility::UiaRootObjectId;
 use windows::Win32::UI::Controls::{EM_GETCUEBANNER, EM_GETRECT, EM_GETSEL, EM_POSFROMCHAR, EM_REPLACESEL, MARGINS, WM_MOUSELEAVE};
 use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
@@ -23,6 +24,7 @@ thread_local! {
     /// 任务栏重启时系统群发的消息，编号是临时定的
     static TASKBAR: Cell<u32> = const { Cell::new(0) };
     static AGAIN: Cell<u32> = const { Cell::new(0) };
+    static LEAVE: Cell<u32> = const { Cell::new(0) };
     /// 鼠标现在该是什么样：平常的空着，别的是系统里的编号
     pub static SHAPE: Cell<Option<PCWSTR>> = const { Cell::new(None) };
     /// 输入法正在拼字，还没选词
@@ -43,6 +45,23 @@ pub fn knock() -> bool {
         heard == 1
     }
 }
+fn leave_message() -> u32 { unsafe { RegisterWindowMessageW(w!("Mio.Leave")) } }
+/// 请已经开着的那个退出，等它走完。装新的、卸载之前用
+pub fn dismiss() {
+    unsafe {
+        let Ok(home) = FindWindowW(w!("Mio"), w!("Mio.Home")) else { return };
+        let mut id = 0;
+        GetWindowThreadProcessId(home, Some(&mut id));
+        let Ok(other) = OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_TERMINATE, false, id) else { return };
+        let _ = PostMessageW(Some(home), leave_message(), WPARAM(0), LPARAM(0));
+        // 听不懂这句话的旧版、卡住的，只好直接关掉。数据都是写全了才换上去的，断在哪都不会坏
+        if WaitForSingleObject(other, 5_000) == WAIT_TIMEOUT {
+            let _ = TerminateProcess(other, 0);
+            WaitForSingleObject(other, 2_000);
+        }
+        let _ = CloseHandle(other);
+    }
+}
 /// 退出。刚答应了要出来的，就不走了
 pub fn leave() {
     if !super::event::is_called() { go(); }
@@ -57,6 +76,7 @@ pub fn register() -> Result<()> {
     unsafe {
         TASKBAR.set(RegisterWindowMessageW(w!("TaskbarCreated")));
         AGAIN.set(again_message());
+        LEAVE.set(leave_message());
         let class = WNDCLASSW { lpfnWndProc: Some(proc), hInstance: GetModuleHandleW(None)?.into(), lpszClassName: w!("Mio"), hCursor: LoadCursorW(None, IDC_ARROW)?, ..Default::default() };
         if RegisterClassW(&class) == 0 { return Err(Error::from_thread()); }
         // 普通的隐藏窗口，不是“只收消息”的那种：群发的消息只有它收得到
@@ -246,6 +266,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         WM_TIMECHANGE if h == HOME.get() => post(Event::Clock),
         WM_POWERBROADCAST if h == HOME.get() && matches!(w.0 as u32, PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND) => post(Event::Woke),
         _ if m == TASKBAR.get() && h == HOME.get() => post(Event::Taskbar),
+        _ if m == LEAVE.get() && h == HOME.get() => go(),
         // 回答收没收下：正要退出时收下也没用，让来的那个自己开
         _ if m == AGAIN.get() && h == HOME.get() => {
             if LEAVING.get() { return LRESULT(0); }

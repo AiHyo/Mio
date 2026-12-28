@@ -5,6 +5,7 @@ use windows::Data::Xml::Dom::XmlDocument;
 use windows::UI::Notifications::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::Com::*;
+use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RegDeleteTreeW};
 use windows::Win32::UI::Notifications::*;
 use windows::core::*;
 
@@ -104,6 +105,15 @@ fn xml(app: &App, note: &Note) -> String {
     let safe = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;");
     let acts: String = app.toast_acts(note).iter().map(|(words, what)| format!(r#"<action content="{}" arguments="{}" activationType="background"/>"#, safe(words), safe(what))).collect();
     format!(r#"<toast launch="{}"><visual><binding template="ToastGeneric"><text>{}</text><text>{}</text></binding></visual><actions>{acts}</actions></toast>"#, safe(&app.toast_words(note)), safe(&note.title), safe(&note.lines.join("\n")))
+}
+
+/// 卸载时把登记过的、还留在通知中心里的都删掉
+pub fn erase() {
+    let _ = ToastNotificationManager::History().and_then(|h| h.ClearWithId(APP));
+    let app = APP.to_string_lossy();
+    for path in [format!(r"Software\Classes\AppUserModelId\{app}"), format!(r"Software\Classes\CLSID\{{{CLASS:?}}}"), format!(r"Software\Microsoft\Windows\CurrentVersion\Notifications\Settings\{app}")] {
+        unsafe { let _ = RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(path)); }
+    }
 }
 
 /// 告诉系统：这个应用叫什么、图标在哪、点了通知该起动谁

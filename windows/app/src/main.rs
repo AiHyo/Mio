@@ -16,12 +16,13 @@ pub use model::App;
 fn main() {}
 #[cfg(windows)]
 fn main() {
-    use shell::{pictures, scan, update, worker::serve};
+    use shell::{pictures, scan, setup, update, worker::serve};
     match std::env::args().nth(1).as_deref() {
         Some(pictures::FETCH) => serve(pictures::fetch, 120),
         Some(pictures::DRAW) => serve(pictures::draw, 120),
         Some(scan::READ) => serve(scan::read, 120),
         Some(update::UPDATE) => serve(update::run, 1800),
+        Some(setup::REMOVE) => setup::remove(),
         _ => shell::run(),
     }
 }

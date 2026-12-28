@@ -13,6 +13,7 @@ use windows::Win32::Globalization::{GetUserPreferredUILanguages, MUI_LANGUAGE_NA
 use windows::Win32::Graphics::Dxgi::*;
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::DataExchange::*;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Memory::*;
 use windows::Win32::System::Ole::CF_UNICODETEXT;
 use windows::Win32::System::Registry::*;
@@ -51,10 +52,11 @@ pub fn home_words() -> String {
 }
 /// 启动时带的参数，后面跟着的那个值
 pub fn argument(name: &str) -> Option<String> { std::env::args().skip_while(|a| a != name).nth(1) }
-fn known(id: &GUID) -> PathBuf {
+/// 系统的某个文件夹。新电脑上可能还没建过，就建一个。真问不到只好退出：路径不全，会写错、删错地方
+pub fn known(id: &GUID) -> PathBuf {
     unsafe {
-        let Ok(p) = SHGetKnownFolderPath(id, KNOWN_FOLDER_FLAG(0), None) else { return PathBuf::new() };
-        let path = p.to_hstring().to_os_string().into();
+        let Ok(p) = SHGetKnownFolderPath(id, KF_FLAG_CREATE | KF_FLAG_DONT_VERIFY, None) else { std::process::exit(1) };
+        let path: PathBuf = p.to_hstring().to_os_string().into();
         CoTaskMemFree(Some(p.0 as _));
         path
     }
@@ -147,11 +149,35 @@ pub fn refuse(why: &Source, file: &Path) {
     };
     #[cfg(feature = "rehearse")]
     if crowd() { return println!("打不开：{title}"); }
-    let (title, text, quit, show) = (HSTRING::from(title), HSTRING::from(text), HSTRING::from(T!("退出")), HSTRING::from(T!("在文件夹中显示")));
-    let buttons = [TASKDIALOG_BUTTON { nButtonID: 1, pszButtonText: PCWSTR(quit.as_ptr()) }, TASKDIALOG_BUTTON { nButtonID: 100, pszButtonText: PCWSTR(show.as_ptr()) }];
-    let ask = TASKDIALOGCONFIG { cbSize: size_of::<TASKDIALOGCONFIG>() as u32, dwFlags: TDF_ALLOW_DIALOG_CANCELLATION | TDF_SIZE_TO_CONTENT, pszWindowTitle: w!("Mio"), pszMainInstruction: PCWSTR(title.as_ptr()), pszContent: PCWSTR(text.as_ptr()), cButtons: 2, pButtons: buttons.as_ptr(), nDefaultButton: 1, ..Default::default() };
-    let mut chosen = 0;
-    if unsafe { TaskDialogIndirect(&ask, Some(&mut chosen), None, None) }.is_ok() && chosen == 100 { reveal(file); }
+    if ask(&Ask { title, text, buttons: &[T!("退出"), T!("在文件夹中显示")], tick: None }).is_some_and(|a| a.0 == 1) { reveal(file); }
+}
+
+/// 系统自带的那种对话框：标题、说明、几个按钮，有时下面还有一格能勾
+pub struct Ask<'a> {
+    pub title: &'a str,
+    pub text: &'a str,
+    pub buttons: &'a [&'a str],
+    pub tick: Option<&'a str>,
+}
+/// 点了第几个按钮、勾没勾。关掉、按 Esc 是空的
+pub fn ask(a: &Ask) -> Option<(usize, bool)> {
+    let wide = |s: &str| HSTRING::from(s);
+    let (title, text, tick, words) = (wide(a.title), wide(a.text), a.tick.map(wide), a.buttons.iter().map(|b| wide(b)).collect::<Vec<_>>());
+    let buttons: Vec<_> = words.iter().zip(100..).map(|(w, id)| TASKDIALOG_BUTTON { nButtonID: id, pszButtonText: PCWSTR(w.as_ptr()) }).collect();
+    let (mut chosen, mut on) = (0, BOOL(0));
+    unsafe {
+        let me = GetModuleHandleW(None).ok()?;
+        let icon = LoadIconWithScaleDown(Some(me.into()), PCWSTR(1 as _), 48, 48).unwrap_or_default();
+        let with = TASKDIALOGCONFIG {
+            cbSize: size_of::<TASKDIALOGCONFIG>() as u32, hInstance: me.into(), dwFlags: TDF_ALLOW_DIALOG_CANCELLATION | TDF_SIZE_TO_CONTENT | TDF_USE_HICON_MAIN, pszWindowTitle: w!("Mio"),
+            Anonymous1: TASKDIALOGCONFIG_0 { hMainIcon: icon }, pszMainInstruction: PCWSTR(title.as_ptr()), pszContent: PCWSTR(text.as_ptr()), pszVerificationText: tick.as_ref().map_or(PCWSTR::null(), |t| PCWSTR(t.as_ptr())),
+            cButtons: buttons.len() as u32, pButtons: buttons.as_ptr(), nDefaultButton: 100, ..Default::default()
+        };
+        let done = TaskDialogIndirect(&with, Some(&mut chosen), None, Some(&mut on));
+        let _ = DestroyIcon(icon);
+        done.ok()?;
+    }
+    usize::try_from(chosen - 100).ok().map(|n| (n, on.as_bool()))
 }
 
 /// 锁着屏或者开着屏保；正在全屏看片、打游戏、放幻灯

@@ -60,23 +60,35 @@ pub fn follow() {
     if old.split('"').nth(1).is_some_and(|p| !Path::new(p).exists()) { let _ = write(RUN, NAME, &command()); }
 }
 
+/// 装到了新地方：开着“开机时打开”的，以后打开装好的那份
+pub fn rehome(exe: &Path) { if words(RUN, NAME).is_some() { let _ = write(RUN, NAME, &format!("\"{}\" {BACKGROUND}", exe.display())); } }
+/// 卸载时删掉系统替它记着的：开机启动、图标露不露出来
+pub fn erase() {
+    unsafe {
+        let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN, NAME);
+        let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, APPROVED, NAME);
+        for path in icons() { let _ = RegDeleteTreeW(HKEY_CURRENT_USER, &path); }
+    }
+}
+
 /// 图标是不是一直露在任务栏上。系统还没记下它，或者是 Windows 10，就答不上来
-pub fn pinned() -> Option<bool> {
+pub fn pinned() -> Option<bool> { icons().iter().map(|path| super::system::number(PCWSTR(path.as_ptr()), w!("IsPromoted")) == Some(1)).reduce(|a, b| a || b) }
+
+/// 系统给这个程序的图标记在哪几处
+fn icons() -> Vec<HSTRING> {
     let me = me().to_lowercase();
     // 系统记的路径，开头可能换成了一串编号
     let same = |p: String| { let p = p.to_lowercase(); if p.starts_with('{') { p.split_once('}').is_some_and(|x| me.ends_with(x.1)) } else { p == me } };
-    let mut key = HKEY::default();
-    unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, &HSTRING::from(TRAY), None, KEY_READ, &mut key) }.ok().ok()?;
-    let (mut i, mut found) = (0, None);
-    loop {
+    let (mut key, mut all) = (HKEY::default(), vec![]);
+    if unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, &HSTRING::from(TRAY), None, KEY_READ, &mut key) }.is_err() { return all; }
+    for i in 0.. {
         let (mut name, mut size) = ([0u16; 64], 64);
         if unsafe { RegEnumKeyExW(key, i, Some(PWSTR(name.as_mut_ptr())), &mut size, None, None, None, None) }.is_err() { break; }
-        i += 1;
         let path = HSTRING::from(format!(r"{TRAY}\{}", String::from_utf16_lossy(&name[..size as usize])));
-        if words(PCWSTR(path.as_ptr()), w!("ExecutablePath")).is_some_and(same) { found = Some(found == Some(true) || super::system::number(PCWSTR(path.as_ptr()), w!("IsPromoted")) == Some(1)); }
+        if words(PCWSTR(path.as_ptr()), w!("ExecutablePath")).is_some_and(same) { all.push(path); }
     }
     let _ = unsafe { RegCloseKey(key) };
-    found
+    all
 }
 
 /// 换成这个快捷键；空着是不要了。被别的应用占着就回答假

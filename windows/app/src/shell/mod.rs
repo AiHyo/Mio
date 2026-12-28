@@ -17,6 +17,7 @@ pub mod scan;
 mod schedule;
 mod secrets;
 mod service;
+pub mod setup;
 pub mod speak;
 pub mod system;
 mod toast;
@@ -181,6 +182,7 @@ fn start() -> Result<()> {
     let brief = called || std::env::args().any(|a| a == REMIND);
     // 自己点开的要打开面板；系统带起来的，安静待着
     let quiet = brief || std::env::args().any(|a| a == BACKGROUND);
+    if setup::greet() { return Ok(()); }
     unsafe {
         let one = CreateMutexW(None, true, w!("Mio.Running"))?;
         if GetLastError() == ERROR_ALREADY_EXISTS && !system::crowd() && (quiet || !take_over(one)) { return Ok(()); }
@@ -204,6 +206,7 @@ fn start() -> Result<()> {
         play::prepare(&shell.app);
         if !brief && !system::crowd() {
             service::follow();
+            setup::follow();
             if !update::tidy() { shell.app.after(5.0, Tag::Tidy, |_| { update::tidy(); }); }
         }
         system::watch_session(HOME.get());

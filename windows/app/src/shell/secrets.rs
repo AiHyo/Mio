@@ -54,3 +54,13 @@ pub fn delete(account: &str) -> bool {
     if super::rehearse::broken("secret").is_err() { return false; }
     unsafe { CredDeleteW(&name(account), CRED_TYPE_GENERIC, None) }.map_or_else(|e| e.code() == ERROR_NOT_FOUND.to_hresult(), |()| true)
 }
+
+/// 卸载时，存过的都删掉
+pub fn erase() {
+    unsafe {
+        let (mut n, mut all) = (0, std::ptr::null_mut());
+        if CredEnumerateW(&name("*"), None, &mut n, &mut all).is_err() { return; }
+        for c in std::slice::from_raw_parts(all, n as usize) { let _ = CredDeleteW((**c).TargetName, CRED_TYPE_GENERIC, None); }
+        CredFree(all.cast());
+    }
+}

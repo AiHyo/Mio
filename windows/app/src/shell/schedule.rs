@@ -55,6 +55,9 @@ impl Schedule {
 /// 所有用户的任务放在一起，名字里带上是谁的
 fn name() -> BSTR { format!("Mio ({})", std::env::var("USERNAME").unwrap_or_default()).into() }
 
+/// 卸载时把留在系统里的那条删掉
+pub fn erase() { let _ = tell(None); }
+
 fn tell(words: Option<String>) -> Result<()> {
     unsafe {
         let ready = CoInitializeEx(None, COINIT_MULTITHREADED);

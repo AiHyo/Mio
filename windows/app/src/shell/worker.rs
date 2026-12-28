@@ -31,16 +31,19 @@ macro_rules! late {
 pub(super) use late;
 late! { "userenv.dll";
     CreateAppContainerProfile(name: PCWSTR, title: PCWSTR, about: PCWSTR, abilities: *const c_void, count: u32, sid: *mut PSID) -> HRESULT;
+    DeleteAppContainerProfile(name: PCWSTR) -> HRESULT;
     DeriveAppContainerSidFromAppContainerName(name: PCWSTR, sid: *mut PSID) -> HRESULT;
 }
 
-/// 箱子在系统里登记的名字。什么本事都不给，上网、读文件都没有。卸载时要一起删掉
+/// 箱子在系统里登记的名字。什么本事都不给，上网、读文件都没有
 const CAGE: PCWSTR = w!("AiHyo.Mio.Pictures");
 fn cage() -> Result<PSID> {
     let mut sid = PSID::default();
     unsafe { DeriveAppContainerSidFromAppContainerName(CAGE, &mut sid) }.ok()?;
     Ok(sid)
 }
+
+pub fn erase() { let _ = unsafe { DeleteAppContainerProfile(CAGE) }; }
 
 /// 开一个关在箱子里的。头一次要先登记；几趟同时登记会互相打断，所以开不起来才登记，隔一会儿再试
 pub fn enclose(mode: &str, input: &impl AsRawHandle, output: &impl AsRawHandle, bag: Option<&Bag>) -> Result<OwnedHandle> {
