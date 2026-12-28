@@ -157,7 +157,12 @@ impl App {
     /// 收完了。压着的、排着的，外壳会再来问一遍
     pub fn gone(&mut self) {
         for t in [Tag::Note, Tag::Seen, Tag::Expire] { self.cancel(t); }
-        let next = self.show.take().and_then(|s| s.next);
+        // 收起的这一会儿里，已经处理掉的就不再说了
+        let next = self.show.take().and_then(|s| s.next).and_then(|n| {
+            if n.demo { return Some(n); }
+            let list: Vec<_> = n.charges.into_iter().filter(|r| self.current(r.subscription, Some(r.charge.day)).is_some_and(|s| s.handled != Some(r.charge.day) && s.paid != Some(r.charge.day))).collect();
+            self.note(&list, false)
+        });
         self.edited = true;
         if let Some(n) = next { self.present(n); }
     }

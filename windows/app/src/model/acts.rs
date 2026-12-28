@@ -191,7 +191,7 @@ impl App {
     // ---- 订阅 ----
 
     /// due 是通知所属的那一期；日期后来改过的，旧通知就不再起作用
-    fn current(&self, id: Id, due: Option<Day>) -> Option<&Subscription> { self.db.sub(id).filter(|s| s.ended.is_none() && due.is_none_or(|d| d == s.next(self.today).day)) }
+    pub(super) fn current(&self, id: Id, due: Option<Day>) -> Option<&Subscription> { self.db.sub(id).filter(|s| s.ended.is_none() && due.is_none_or(|d| d == s.next(self.today).day)) }
 
     pub fn handle(&mut self, id: Id, due: Option<Day>, at: Option<Where>) {
         let Some(next) = self.current(id, due).map(|s| s.next(self.today)) else { return };
