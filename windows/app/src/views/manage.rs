@@ -169,11 +169,13 @@ fn spot(a: &App, c: &Card) -> Node {
     const WIDTH: f32 = 172.0;
     let id = c.id;
     let subs: Vec<Subscription> = a.subs_on(id).into_iter().cloned().collect();
-    let used = if subs.is_empty() { vec![text(T!("没有订阅在用")).small()] } else { vec![text(T!("%d 个订阅", subs.len())), text(say::ahead(&subs, a.today)).small().lines(2)] };
+    let lines = if subs.is_empty() { vec![T!("没有订阅在用").to_owned()] } else { vec![T!("%d 个订阅", subs.len()), say::ahead(&subs, a.today)] };
+    let label = [say::spoken(c)].into_iter().chain(lines.iter().cloned()).collect::<Vec<_>>().join(", ");
+    let used: Vec<Node> = lines.into_iter().enumerate().map(|(i, l)| if i == 0 && !subs.is_empty() { text(l) } else { text(l).small().lines(2) }).collect();
     let up = if a.over == Some(id) && !a.look.calm { 0.0 } else { 4.0 };
     let high = (WIDTH / cards::RATIO).round() + 4.0;
     let face = stack(cards::face(c, WIDTH).at(0.0, up).key("face").lively()).size(WIDTH, high);
-    col((face, col(used).gap(1.0).min_h(38.0).pad((4.0, 0.0)))).gap(9.0).w(WIDTH).key(id).tag(id).label(say::spoken(c)).enter(Enter::grow(0.9)).leave(Enter::grow(0.9)).over(super::home::over_of(id)).on(move |a| a.push(AT, Page::Card(Some(id))))
+    col((face, col(used).gap(1.0).min_h(38.0).pad((4.0, 0.0)))).gap(9.0).w(WIDTH).key(id).tag(id).label(label).enter(Enter::grow(0.9)).leave(Enter::grow(0.9)).over(super::home::over_of(id)).on(move |a| a.push(AT, Page::Card(Some(id))))
 }
 
 // ---- 设置 ----
