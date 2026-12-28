@@ -53,7 +53,7 @@ pub fn greet() -> bool {
 }
 
 fn install(mine: &[u8]) -> Result<()> {
-    window::dismiss();
+    window::dismiss(5_000);
     let (exe, fresh) = (place(), place().with_file_name(update::FRESH));
     if let Some(p) = exe.parent() { fs::create_dir_all(p)?; }
     // 照内容写一份，不照文件复制：复制会把“从网上下载”的记号也带过去，每次打开都要问
@@ -96,7 +96,7 @@ pub fn follow() {
 pub fn remove() {
     say::choose(&Settings::default(), &languages());
     let Some((0, all)) = ask(&Ask { title: T!("卸载 Mio？"), text: T!("以后不再提醒，也不再收新邮件。存着的 Gmail 密码会一起删掉。"), buttons: &[T!("卸载"), T!("取消")], tick: Some(T!("订阅和设置也一起删掉")) }) else { return };
-    window::dismiss();
+    window::dismiss(5_000);
     toast::erase();
     schedule::erase();
     secrets::erase();

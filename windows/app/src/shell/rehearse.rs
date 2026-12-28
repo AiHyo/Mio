@@ -133,6 +133,7 @@ pub fn line(app: &mut Shell, l: &str) -> Result<()> {
             }
         }
         "break" => BROKEN.set(rest.into()),
+        "hang" => std::thread::sleep(Duration::from_secs(600)),
         "look" => println!("look {:?}", app.app.look),
         "quit" => super::window::leave(),
         _ => println!("unknown {l}"),

@@ -170,11 +170,17 @@ pub fn ending() { SHELL.with(|s| if let Ok(mut s) = s.try_borrow_mut() && let So
 
 /// 请已经开着的那个出来。它可能还没准备好，也可能正要走：不应声就等一会儿，它走了就自己来
 unsafe fn take_over(one: HANDLE) -> bool {
-    for _ in 0..30 {
+    let start = now();
+    while now() - start < 8.0 {
         if window::knock() { return false; }
         if unsafe { WaitForSingleObject(one, 100) } != WAIT_TIMEOUT { return true; }
     }
-    false
+    // 卡死了才强制退出，而且先问过
+    mio_core::language::choose(&Default::default(), &system::languages());
+    let force = system::Ask { title: T!("之前开着的 Mio 没有反应"), text: T!("可以强制退出它，再打开这一份。最后几秒的改动可能没存上。"), buttons: &[T!("强制退出"), T!("取消")], tick: None };
+    if system::ask(&force).is_none_or(|a| a.0 != 0) { return false; }
+    window::dismiss(0);
+    unsafe { WaitForSingleObject(one, 5_000) != WAIT_TIMEOUT }
 }
 
 fn start() -> Result<()> {
