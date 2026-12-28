@@ -384,14 +384,14 @@ impl Shell {
                 self.close()
             }
             Event::Timer(h, STRAY) if h == HOME.get() => {
-                let (front, over) = (unsafe { GetForegroundWindow() }, system::under());
+                let (front, over, pressed) = (unsafe { GetForegroundWindow() }, system::under(), system::has_pressed());
                 let Some(p) = self.panel.as_ref().filter(|p| !p.is_closing() && p.host.hwnd != front) else {
                     let _ = unsafe { KillTimer(Some(h), STRAY) };
                     return Ok(());
                 };
                 // 刚打开的那一会儿，系统还在换最前面的窗口
                 if front.is_invalid() || now() - self.stray.1 < 1.0 { self.stray.0 = front; }
-                if front == self.stray.0 && (over == p.host.hwnd || !system::is_pressing()) { return Ok(()); }
+                if front == self.stray.0 && (over == p.host.hwnd || !pressed) { return Ok(()); }
                 let _ = unsafe { KillTimer(Some(h), STRAY) };
                 self.leave_panel()
             }
@@ -857,6 +857,7 @@ impl Shell {
         let front = unsafe { GetForegroundWindow() };
         if front != panel.host.hwnd && !system::crowd() {
             self.stray = (front, now());
+            system::has_pressed();
             unsafe { SetTimer(Some(HOME.get()), STRAY, 50, None) };
         }
         self.panel = Some(panel);

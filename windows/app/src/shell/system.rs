@@ -22,7 +22,7 @@ use windows::Win32::System::SystemInformation::GetTickCount;
 use windows::Win32::System::Threading::{OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
 use windows::Win32::System::Time::*;
 use windows::Win32::UI::Controls::*;
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetLastInputInfo, LASTINPUTINFO, VK_LBUTTON};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetLastInputInfo, LASTINPUTINFO, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON};
 use windows::Win32::UI::Input::*;
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::*;
@@ -201,6 +201,8 @@ pub fn under() -> HWND {
 }
 /// 鼠标左键正按着，不管按在哪个窗口上
 pub fn is_pressing() -> bool { unsafe { GetAsyncKeyState(i32::from(VK_LBUTTON.0)) < 0 } }
+/// 上次问过以后，鼠标哪个键按下过没有。触摸板轻点一下只有十几毫秒，光看正按着的会漏掉
+pub fn has_pressed() -> bool { [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON].map(|k| unsafe { GetAsyncKeyState(i32::from(k.0)) } != 0).contains(&true) }
 /// 系统的截图界面是不是正开着。头一次用时，它会先让 PickerHost 问一句许可
 pub fn is_snipping() -> bool {
     unsafe {
