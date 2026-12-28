@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use mio_core::day::Day;
 use mio_core::mail::body::{Block, Body, Kind, MOST, Picture, Rank, Source, plain};
 use mio_core::mail::imap::{Part, PicturePart, Piece, Reader, Refusal, Reply, Shape, Token, Trouble};
-use mio_core::mail::picture::{Answer, Order, Size, TALLEST, site};
+use mio_core::mail::picture::{Answer, Order, Parcel, Size, TALLEST, What, follow, site};
 use mio_core::mail::web::Url;
 use mio_core::mail::{Letter, html, mime, track};
 use mio_core::money;
@@ -677,6 +677,26 @@ fn 哪些网址去得() {
         ("https://e.com/a.png", Some("https://e.com/a.png")), (" http://e.com/a.png ", Some("https://e.com/a.png")), ("//cdn.e.com/a", Some("https://cdn.e.com/a")), ("HTTP://E.com/a b", Some("https://E.com/a%20b")), ("https://e.com:443/a", Some("https://e.com:443/a")), ("https://xn--fsqu00a.xn--0zwm56d/a", Some("https://xn--fsqu00a.xn--0zwm56d/a")),
         ("https://192.168.1.1/a", None), ("https://0x7f000001/a", None), ("https://[::1]/a", None), ("https://localhost/a", None), ("https://nas.local/a", None), ("https://router.lan/a", None), ("https://10.0.0.1.home/a", None), ("https://e.com:8443/a", None), ("https://me:pw@e.com/a", None), ("ftp://e.com/a", None), ("file:///etc/passwd", None), ("data:image/png;base64,AA", None), ("a.png", None), ("", None),
     ] { assert_eq!(site(s).as_ref().map(Url::as_str), want, "{s}"); }
+}
+
+#[test]
+fn 网站说转去哪儿() {
+    let from = site("https://e.com/a/b.png?x=1").unwrap();
+    for (to, want) in [
+        ("https://cdn.e.com/c.png", Some("https://cdn.e.com/c.png")), ("http://cdn.e.com/c.png", Some("https://cdn.e.com/c.png")), ("//cdn.e.com/c", Some("https://cdn.e.com/c")), ("/c.png?y=2", Some("https://e.com/c.png?y=2")), ("c.png", Some("https://e.com/a/c.png")), ("?y=2", Some("https://e.com/a/b.png?y=2")),
+        ("https://192.168.1.1/a.png", None), ("https://localhost/a", None), ("file:///etc/passwd", None), ("ftp://e.com/a", None), ("https://e.com:8443/a", None),
+    ] { assert_eq!(follow(&from, to).as_ref().map(Url::as_str), want, "{to}"); }
+    assert_eq!(follow(&site("https://e.com").unwrap(), "c.png").unwrap().as_str(), "https://e.com/c.png");
+}
+
+#[test]
+fn 交给小进程的每一件() {
+    let (mut all, order) = (vec![], Order { id: 3, from: "https://e.com/图.png".into(), size: Size { width: Some(600.0), most: Some(0.0), free: true, ..Size::default() }, room: 360.0, inner: 332.0, scale: 1.5 });
+    let some = [Parcel { what: What::Ask, order: order.clone(), data: vec![] }, Parcel { what: What::Whole, order: Order { from: String::new(), ..order.clone() }, data: vec![7; 70_000] }, Parcel { what: What::Lost, order, data: vec![] }];
+    for p in &some { p.write(&mut all).unwrap(); }
+    let mut from = &all[..];
+    for p in &some { assert_eq!(&Parcel::read(&mut from).unwrap(), p); }
+    assert!(Parcel::read(&mut from).is_err() && Parcel::read(&mut &all[..40]).is_err());
 }
 
 #[test]

@@ -15,4 +15,4 @@ pub use model::App;
 #[cfg(not(windows))]
 fn main() {}
 #[cfg(windows)]
-fn main() { shell::run(); }
+fn main() { if !shell::pictures::run() { shell::run(); } }

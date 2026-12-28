@@ -6,6 +6,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicIsize, Ordering};
 
 use mio_core::mail::man::News;
+use mio_core::mail::picture::Answer;
 use windows::Win32::Foundation::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -96,6 +97,9 @@ pub fn post(e: Event) {
 pub enum Far {
     /// 第几任收信的线程说了什么
     Mail(usize, News),
+    /// 第几趟取图交回来一张；这一趟都完了
+    Picture(usize, Answer, Vec<u8>),
+    Fetched(usize),
     /// 点了系统通知，后面是点了什么
     Clicked(String),
     /// 选好了要存到哪、要读哪个

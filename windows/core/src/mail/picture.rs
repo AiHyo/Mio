@@ -1,4 +1,6 @@
 //! 请取图小进程办的事，和它交回来的东西。
+use std::io::{self, Read, Write};
+
 use super::text::cut_prefix;
 use super::web::Url;
 use crate::icu;
@@ -56,6 +58,65 @@ pub fn site(s: &str) -> Option<Url> {
     let end = host.rsplit('.').next().unwrap_or_default();
     let named = end.chars().count() > 1 && (end.chars().all(char::is_alphabetic) || end.starts_with("xn--"));
     (named && !["local", "localhost", "internal", "lan", "home", "arpa"].contains(&end)).then_some(u)
+}
+
+/// 网站说要转去哪儿。照样只认该去的地方
+pub fn follow(from: &Url, to: &str) -> Option<Url> {
+    let to = icu::trim(to);
+    let scheme = to.split_once(':').is_some_and(|(a, _)| !a.is_empty() && a.bytes().all(|b| b.is_ascii_alphanumeric() || b"+-.".contains(&b)));
+    if scheme || to.starts_with("//") { return site(to); }
+    let keep = match to.as_bytes().first() {
+        Some(b'/') => "",
+        Some(b'?' | b'#') | None => from.path(),
+        _ => &from.path()[..from.path().rfind('/').map_or(0, |i| i + 1)],
+    };
+    site(&format!("https://{}{}{to}", from.host(), if keep.is_empty() && !to.starts_with('/') { "/" } else { keep }))
+}
+
+/// 一路传下去的一件：Mio 交给取图的，取图的再交给拆图的
+#[derive(Clone, PartialEq, Debug)]
+pub struct Parcel {
+    pub what: What,
+    pub order: Order,
+    pub data: Vec<u8>,
+}
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum What {
+    /// 上网去取
+    Ask,
+    /// 还在路上，先到了开头
+    Head,
+    Whole,
+    /// 没取到
+    Lost,
+}
+
+impl Parcel {
+    pub fn write(&self, to: &mut impl Write) -> io::Result<()> {
+        let (o, s) = (&self.order, self.order.size);
+        let mut head = vec![self.what as u8, s.free as u8];
+        for n in [o.id, o.from.len(), self.data.len()] { head.extend((n as u32).to_le_bytes()); }
+        for n in [s.width, s.height, s.most, s.tallest] { head.extend(n.unwrap_or(f64::NAN).to_le_bytes()); }
+        for n in [o.room, o.inner, o.scale] { head.extend(n.to_le_bytes()); }
+        head.extend(o.from.as_bytes());
+        to.write_all(&head)?;
+        to.write_all(&self.data)
+    }
+
+    pub fn read(from: &mut impl Read) -> io::Result<Self> {
+        let mut head = [0; 14 + 7 * 8];
+        from.read_exact(&mut head)?;
+        let whole = |i: usize| u32::from_le_bytes(head[2 + i * 4..][..4].try_into().unwrap()) as usize;
+        let part = |i: usize| f64::from_le_bytes(head[14 + i * 8..][..8].try_into().unwrap());
+        let maybe = |i: usize| Some(part(i)).filter(|n| !n.is_nan());
+        let what = [What::Ask, What::Head, What::Whole, What::Lost].into_iter().find(|w| *w as u8 == head[0]).ok_or(io::ErrorKind::InvalidData)?;
+        let (mut name, mut data) = (vec![0; whole(1)], vec![0; whole(2)]);
+        from.read_exact(&mut name)?;
+        from.read_exact(&mut data)?;
+        let size = Size { width: maybe(0), height: maybe(1), most: maybe(2), tallest: maybe(3), free: head[1] != 0 };
+        let order = Order { id: whole(0), from: String::from_utf8(name).map_err(|_| io::ErrorKind::InvalidData)?, size, room: part(4), inner: part(5), scale: part(6) };
+        Ok(Self { what, order, data })
+    }
 }
 
 /// 交回来的一张。先报多大，好把位置留出来；取到了再报一次，后面跟着像素

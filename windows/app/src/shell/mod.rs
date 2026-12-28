@@ -5,6 +5,7 @@ mod manager;
 mod menu;
 mod note;
 pub mod panel;
+pub mod pictures;
 mod post;
 #[cfg(feature = "rehearse")]
 pub mod rehearse;
@@ -47,6 +48,7 @@ use manager::Manager;
 use menu::Menu;
 use note::Card;
 use panel::Panel;
+use pictures::Courier;
 use post::Post;
 use schedule::{REMIND, Schedule};
 use service::BACKGROUND;
@@ -76,6 +78,7 @@ pub struct Shell {
     schedule: Schedule,
     toasts: Toasts,
     post: Post,
+    couriers: Vec<Courier>,
     /// 是系统叫起来的：不放图标，办完事就走
     brief: bool,
     /// 因为点了通知被叫起来，还没听到点的是什么
@@ -161,7 +164,7 @@ fn start() -> Result<()> {
                 return Ok(());
             }
         };
-        let mut shell = Shell { app, tray: Tray::default(), panel: None, window: None, card: None, menu: None, hooked: None, sight: Sight::Closed, locked: false, schedule: Schedule::default(), toasts: Toasts::default(), post: Post::default(), brief, called, held: false, worn: None, left: -1.0, next: None, mended: f64::MIN, stale: false, said: (0, 0), queue: None };
+        let mut shell = Shell { app, tray: Tray::default(), panel: None, window: None, card: None, menu: None, hooked: None, sight: Sight::Closed, locked: false, schedule: Schedule::default(), toasts: Toasts::default(), post: Post::default(), couriers: vec![], brief, called, held: false, worn: None, left: -1.0, next: None, mended: f64::MIN, stale: false, said: (0, 0), queue: None };
         shell.app.look = system::look();
         shell.app.mail.file = system::cache().join("mail.json");
         if !quiet { shell.app.orders.push(Order::Open); }
@@ -675,6 +678,11 @@ impl Shell {
             }
             Far::Press(..) | Far::Focus(..) | Far::Fill(..) => {}
             Far::Mail(term, news) => a.mail_news(term, news),
+            Far::Picture(id, answer, pixels) => a.picture_placed(id, answer, pixels),
+            Far::Fetched(id) => {
+                self.couriers.retain(|c| c.id != id);
+                a.errand_over(id);
+            }
             Far::Load(path) => match std::fs::read(path) { Ok(b) => a.offer(&b, Where::Window), Err(e) => a.say(Some(Where::Window), T!("没有导入成功：%@", &e.to_string()), None) },
         }
     }
@@ -843,7 +851,14 @@ impl Shell {
                 Ok(())
             }
             Order::Errand(id, what) => {
-                if what == Errand::Done { self.app.errand_over(id); }
+                let at = self.couriers.iter().position(|c| c.id == id);
+                match (what, at) {
+                    (Errand::Start, _) => self.couriers.push(Courier::hire(id)),
+                    (Errand::Ask(order, data), Some(i)) => self.couriers[i].ask(order, data),
+                    (Errand::Done, Some(i)) => self.couriers[i].done(),
+                    (Errand::Stop, Some(i)) => { self.couriers.swap_remove(i); }
+                    _ => {}
+                }
                 Ok(())
             }
             Order::TryMail => {
