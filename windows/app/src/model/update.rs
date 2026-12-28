@@ -60,7 +60,7 @@ impl App {
         self.keep_update();
     }
 
-    /// 顺便看一眼，一天最多一次。不另设定时器：换了一天、唤醒、打开面板时来问
+    /// 顺便看一眼，一天最多一次；没连上网的，过一小时再查。不另设定时器：换了一天、唤醒、打开面板时来问
     pub fn glance_update(&mut self) {
         let left = self.update.next - self.now();
         // 差得比一天还远，是时钟往回拨过，不照它等
@@ -106,9 +106,8 @@ impl App {
                 _ => T!("没有更新成，现在这版照常用。也可以自己下载新版"),
             })
         };
-        let failed = found.is_none() && last != "none";
         if installing { let _ = std::fs::remove_file(self.update_note()); } else {
-            self.update.next = self.now() + if failed { DAY / 24 } else { DAY };
+            self.update.next = self.now() + if last == "fail 2001" { DAY / 24 } else { DAY };
         }
         if found.is_some() || last == "none" { self.update.found = found; }
         self.keep_update();
