@@ -290,6 +290,7 @@ impl App {
         if let Some(old) = old.filter(|o| *o != m.address) { self.leave_account(old); }
         self.after(1.0, Tag::Mail, Self::save_mail);
         self.manage.password.clear();
+        self.greet_in(1.0);
         self.smile(1.9);
         self.say(Some(Where::Window), T!("连上了，新邮件一到就提醒你"), None);
     }
@@ -375,6 +376,7 @@ impl App {
             man::State::Refused(_) => State::Broken,
         };
         if self.mail.state == State::Broken { self.mail.checked = self.now(); }
+        if self.mail.state == State::Live && self.mail.hold { self.greet_in(1.0); }
         self.follow();
     }
 
@@ -647,15 +649,15 @@ impl App {
 
     // ---- 提醒 ----
 
-    /// 刚唤醒、解锁：先核对一遍，等三秒再说压着的，在手机上读过的就不说了
+    /// 刚唤醒、解锁：先核对一遍，等三秒再说压着的，在手机上读过的就不说了。没连上就核对不了，等连上再说
     pub fn woke(&mut self) {
         self.check_mail(true);
         if self.mail.state != State::Off { self.greet_in(3.0); }
     }
     fn greet_in(&mut self, seconds: f64) {
-        if !self.has_fresh() { return; }
-        self.mail.hold = true;
-        self.after(seconds, Tag::Greet, |a| (a.mail.hold, a.edited) = (false, true));
+        self.mail.hold = self.has_fresh();
+        if !self.mail.hold { return; }
+        self.after(seconds, Tag::Greet, |a| if a.mail.state == State::Live { (a.mail.hold, a.edited) = (false, true); });
     }
     pub fn has_fresh(&self) -> bool { !self.mail.fresh.is_empty() }
     /// 面板打开了，人自己看得见

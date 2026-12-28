@@ -457,7 +457,12 @@ fn unspoken_mail_survives_restart() {
     assert!(a.has_fresh() && a.greet(Scene::default()).is_none(), "先核对一遍，在手机上读过的就不说了");
     a.save_mail();
     assert!(fs::read_to_string(&a.mail.file).unwrap().contains(r#""untold":[8]"#));
-    a.drop_fresh();
+    // 一直没连上，就核对不了，先不说；连上了才说
+    a.tick(now() + 11.0);
+    assert!(a.has_fresh() && a.greet(Scene::default()).is_none());
+    a.mail_news(1, News::State(man::State::Live));
+    a.tick(now() + 1.5);
+    assert!(a.greet(Scene::default()).is_some_and(|n| n.letters.len() == 1));
     a.flush();
     assert!(fs::read_to_string(&a.mail.file).unwrap().contains(r#""untold":[]"#));
 }
