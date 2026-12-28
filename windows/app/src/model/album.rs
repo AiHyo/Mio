@@ -48,6 +48,7 @@ pub struct Album {
     telling: HashSet<usize>,
     /// 每张要到哪一步才取
     needs: Vec<Reach>,
+    from: Vec<Source>,
 }
 
 /// 一封信的图最多占这么多内存，再来的不要
@@ -57,9 +58,11 @@ impl Album {
     /// personal 是从私人邮箱寄来的。这种信只寄给你一个人，网上的图不管叫什么，来取的都只会是你
     pub fn new(body: &Body, personal: bool) -> Self {
         let needs: Vec<_> = body.pictures().map(|p| if !matches!(p.source, Source::Web(_)) { Reach::None } else if personal || p.common().is_none() { Reach::All } else { Reach::Common }).collect();
-        Self { shots: needs.iter().map(|_| Shot { size: None, print: None, missing: false, tone: -1 }).collect(), started: false, telling: body.telling().iter().map(|p| p.id).collect(), needs }
+        Self { shots: needs.iter().map(|_| Shot { size: None, print: None, missing: false, tone: -1 }).collect(), started: false, telling: body.telling().iter().map(|p| p.id).collect(), needs, from: body.pictures().map(|p| p.source.clone()).collect() }
     }
     pub fn len(&self) -> usize { self.shots.len() }
+    /// 是不是同一封信。答应取哪些图，换了一封就不算数
+    pub fn is_like(&self, other: &Self) -> bool { self.needs == other.needs && self.from == other.from }
     pub fn shot(&self, p: &Picture) -> &Shot { &self.shots[p.id] }
 
     /// 没答应取，也没有现成的

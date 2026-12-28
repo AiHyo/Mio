@@ -7,10 +7,14 @@ use mio_core::card::{Card, Kind};
 use mio_core::database::Database;
 use mio_core::day::{Day, Moment};
 use mio_core::id::Id;
+use mio_core::mail::body::{Block, Body, Kind as What, Picture, Source as Origin};
+use mio_core::mail::picture::site;
+use mio_core::mail::imap::PicturePart;
 use mio_core::money::{self, Amount};
 use mio_core::store::Store;
 use mio_core::subscription::{Cycle, Status, Unit};
 
+use super::album::Album;
 use super::alarm::{Duty, Scene, Sight};
 use super::nav::{Page, Slot, Where};
 use super::note::Phase;
@@ -423,6 +427,24 @@ fn alarm_rings_or_holds() {
     assert_eq!(a.duty(Scene { sight: Sight::Home, ..free }).now, vec![]);
     assert_eq!((sub(&a, id).told.map(|t| t.on), a.duty(free).next), (Day::parse("2026-12-25"), at("2026-12-26", 0)));
 }
+
+
+
+#[test]
+fn leave_for_pictures_is_per_letter() {
+    let letter = |source: Origin| {
+        let mut b = Block::default();
+        (b.kind, b.pictures) = (What::Image, vec![Picture::new(source)]);
+        let mut all = Body::default();
+        all.blocks.push(b);
+        all
+    };
+    let web = |s: &str| Album::new(&letter(Origin::Web(site(s).unwrap().into())), false);
+    let own = Album::new(&letter(Origin::Part(PicturePart { number: "2".into(), id: "a@x".into(), encoding: "BASE64".into(), size: 9, name: String::new(), attached: false })), false);
+    assert!(web("https://example.com/a.png").is_like(&web("https://example.com/a.png")));
+    assert!(!own.is_like(&web("https://example.com/a.png")) && !web("https://example.com/b.png").is_like(&web("https://example.com/a.png")));
+}
+
 
 #[test]
 fn night_waits_for_morning() {

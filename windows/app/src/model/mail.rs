@@ -181,6 +181,7 @@ impl MailBox {
         if Some(&*self.shelf.account) == except { return; }
         (self.shelf, self.letters) = (Shelf::default(), vec![]);
         self.fresh.clear();
+        self.albums.clear();
     }
 
     fn mark(&mut self, ids: &[u32], unread: bool) {
@@ -191,8 +192,9 @@ impl MailBox {
 
     /// 一封信里的图。退回去再点开还在；以前看的攒多了，先放掉最早的
     fn open_album(&mut self, l: &Letter, body: &Body) {
-        let old = self.albums.iter().position(|a| a.0 == l.id).map(|i| self.albums.remove(i).1).filter(|a| a.len() == body.pictures().count());
-        let album = old.unwrap_or_else(|| Album::new(body, l.is_personal()));
+        let old = self.albums.iter().position(|a| a.0 == l.id).map(|i| self.albums.remove(i).1);
+        let new = Album::new(body, l.is_personal());
+        let album = old.filter(|a| a.is_like(&new)).unwrap_or(new);
         self.albums.retain(|a| self.bodies.contains_key(&a.0));
         let mut room = 12_000_000usize;
         for (_, a) in self.albums.iter_mut().rev() {
