@@ -459,7 +459,7 @@ impl Node {
     }
     /// 整个窗口里只有一个的，比如跟着选中项滑的那一块：换了父级也是滑过去，不是淡出再淡入
     pub fn shared(self, key: impl Hash) -> Self { Self { shared: true, ..self.key(key) } }
-    pub fn z(self, z: i8) -> Self { Self { z, ..self } }
+    pub fn z(self, z: i8) -> Self { Self { z, layer: true, ..self } }
     fn name(&mut self, key: impl Hash) {
         let mut h = DefaultHasher::new();
         key.hash(&mut h);
