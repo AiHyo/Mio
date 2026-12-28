@@ -342,6 +342,8 @@ impl App {
         match news {
             News::State(s) => self.mail_state(s),
             News::Shelf(shelf, fresh) => {
+                // 邮件编号全换了，记着旧编号的都不能再用
+                if self.mail.shelf.validity != shelf.validity { self.mail.fresh.clear(); self.mail.albums.clear(); }
                 self.mail.letters.clone_from(&shelf.letters);
                 self.mail.shelf = shelf;
                 self.edited |= !fresh.is_empty();

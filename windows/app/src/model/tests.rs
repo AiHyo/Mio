@@ -10,6 +10,8 @@ use mio_core::id::Id;
 use mio_core::mail::body::{Block, Body, Kind as What, Picture, Source as Origin};
 use mio_core::mail::picture::site;
 use mio_core::mail::imap::PicturePart;
+use mio_core::mail::man::{self, News};
+use mio_core::mail::shelf::Shelf;
 use mio_core::money::{self, Amount};
 use mio_core::store::Store;
 use mio_core::subscription::{Cycle, Status, Unit};
@@ -458,6 +460,21 @@ fn unspoken_mail_survives_restart() {
     a.drop_fresh();
     a.flush();
     assert!(fs::read_to_string(&a.mail.file).unwrap().contains(r#""untold":[]"#));
+}
+
+#[test]
+fn renumbered_mail_starts_over() {
+    let mut a = app();
+    let letter = |id: u32| format!(r#"{{"id":{id},"thread":"{id}","from":"Chase","address":"a@example.com","subject":"账单","snippet":"","date":{},"unread":true}}"#, a.now());
+    let shelf = |validity: u32| Shelf::from_json(&format!(r#"{{"account":"me@example.com","validity":{validity},"next":9,"letters":[{}]}}"#, letter(8))).unwrap();
+    let (old, same, new) = (shelf(7), shelf(7), shelf(8));
+    let first = old.letters.clone();
+    a.mail_news(0, News::Shelf(old, first));
+    assert!(a.has_fresh());
+    a.mail_news(0, News::Shelf(same, vec![]));
+    assert!(a.has_fresh());
+    a.mail_news(0, News::Shelf(new, vec![]));
+    assert!(!a.has_fresh(), "编号一样，已经是另一封信了");
 }
 
 #[test]
