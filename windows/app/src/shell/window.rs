@@ -6,8 +6,9 @@ use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Accessibility::UiaRootObjectId;
-use windows::Win32::UI::Controls::{EM_GETCUEBANNER, EM_GETRECT, MARGINS, WM_MOUSELEAVE};
+use windows::Win32::UI::Controls::{EM_GETCUEBANNER, EM_GETRECT, EM_GETSEL, EM_POSFROMCHAR, MARGINS, WM_MOUSELEAVE};
 use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
+use windows::Win32::UI::Input::Ime::{GCS_COMPSTR, GCS_CURSORPOS, GCS_RESULTSTR, ImmGetCompositionStringW, ImmGetContext, ImmReleaseContext};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -219,13 +220,14 @@ unsafe extern "system" fn edit(h: HWND, m: u32, w: WPARAM, l: LPARAM, _: usize, 
         match m {
             WM_PAINT => {
                 let done = DefSubclassProc(h, m, w, l);
-                if GetWindowTextLengthW(h) == 0 && !SPELLING.get() { hint(h); }
+                if SPELLING.get() { spell(h); } else if GetWindowTextLengthW(h) == 0 { hint(h); }
                 return done;
             }
-            // 拼字时框里还算是空的，提示的字要先让开
             WM_IME_STARTCOMPOSITION | WM_IME_ENDCOMPOSITION => {
                 SPELLING.set(m == WM_IME_STARTCOMPOSITION);
                 let _ = InvalidateRect(Some(h), None, true);
+                // 往下传，输入法就会自己画
+                if SPELLING.get() { return LRESULT(0); }
             }
             _ => {}
         }
@@ -248,7 +250,61 @@ unsafe extern "system" fn edit(h: HWND, m: u32, w: WPARAM, l: LPARAM, _: usize, 
             WM_KILLFOCUS => { let _ = PostMessageW(Some(parent), WM_LEFT, WPARAM(h.0 as _), LPARAM(0)); }
             _ => {}
         }
+        if m == WM_IME_COMPOSITION {
+            // 整格重画，删短了才不留下旧的
+            let _ = InvalidateRect(Some(h), None, true);
+            // 选好的词交给输入框，还在拼的自己画
+            return if l.0 as u32 & GCS_RESULTSTR.0 != 0 { DefSubclassProc(h, m, w, LPARAM(GCS_RESULTSTR.0 as isize)) } else { LRESULT(0) };
+        }
         DefSubclassProc(h, m, w, l)
+    }
+}
+
+/// 用输入框自己的字体，在它上面画点什么
+unsafe fn draw(h: HWND, paint: impl FnOnce(HDC)) {
+    unsafe {
+        let _ = HideCaret(Some(h));
+        let dc = GetDC(Some(h));
+        let old = SelectObject(dc, HGDIOBJ(SendMessageW(h, WM_GETFONT, None, None).0 as _));
+        paint(dc);
+        SelectObject(dc, old);
+        ReleaseDC(Some(h), dc);
+        let _ = ShowCaret(Some(h));
+    }
+}
+
+/// 正在拼的字。不让输入法自己画，它会盖一块白底在上面，深色下很扎眼
+unsafe fn spell(h: HWND) {
+    unsafe {
+        let ime = ImmGetContext(h);
+        let mut words = vec![0u16; ImmGetCompositionStringW(ime, GCS_COMPSTR, None, 0).max(0) as usize / 2];
+        ImmGetCompositionStringW(ime, GCS_COMPSTR, Some(words.as_mut_ptr() as _), words.len() as u32 * 2);
+        let caret = (ImmGetCompositionStringW(ime, GCS_CURSORPOS, None, 0) as usize & 0xFFFF).min(words.len());
+        let _ = ImmReleaseContext(h, ime);
+        if words.is_empty() { return; }
+        let p = palette();
+        draw(h, |dc| {
+            let wide = |s: &[u16]| { let mut z = SIZE::default(); let _ = GetTextExtentPoint32W(dc, s, &mut z); z.cx };
+            let (mut all, mut room, mut start) = (RECT::default(), RECT::default(), 0u32);
+            let _ = GetClientRect(h, &mut all);
+            SendMessageW(h, EM_GETRECT, None, Some(LPARAM(&raw mut room as _)));
+            SendMessageW(h, EM_GETSEL, Some(WPARAM(&raw mut start as _)), None);
+            let text: Vec<u16> = crate::ui::host::read(h).encode_utf16().collect();
+            // 接在前一个字后面，前面没字就从头开始。放不下时往左让，露出最后面的
+            let left = match (start as usize).min(text.len()).checked_sub(1) {
+                Some(i) => i32::from(SendMessageW(h, EM_POSFROMCHAR, Some(WPARAM(i)), None).0 as i16) + wide(&text[i..=i]),
+                None if GetWindowLongW(h, GWL_STYLE) & ES_RIGHT != 0 => room.right,
+                None => room.left,
+            };
+            let left = left.min(room.right - wide(&words) - 1);
+            let line = RECT { left, right: left + wide(&words), ..all };
+            SetBkColor(dc, turn(p.paper));
+            SetTextColor(dc, turn(p.fg.mix(p.paper, p.fg.a())));
+            let _ = ExtTextOutW(dc, left, 0, ETO_OPAQUE | ETO_CLIPPED, Some(&line), PCWSTR(words.as_ptr()), words.len() as u32, None);
+            SetDCBrushColor(dc, turn(p.fg2.mix(p.paper, p.fg2.a())));
+            FillRect(dc, &RECT { top: line.bottom - 1, ..line }, HBRUSH(GetStockObject(DC_BRUSH).0));
+            let _ = SetCaretPos(left + wide(&words[..caret]), 0);
+        });
     }
 }
 
@@ -260,15 +316,11 @@ unsafe fn hint(h: HWND) {
         SendMessageW(h, EM_GETRECT, None, Some(LPARAM(&raw mut at as _)));
         let n = words.iter().position(|c| *c == 0).unwrap_or(words.len());
         let side = match GetWindowLongW(h, GWL_STYLE) & (ES_RIGHT | ES_CENTER) { ES_RIGHT => DT_RIGHT, ES_CENTER => DT_CENTER, _ => DT_LEFT };
-        let _ = HideCaret(Some(h));
-        let dc = GetDC(Some(h));
-        let old = SelectObject(dc, HGDIOBJ(SendMessageW(h, WM_GETFONT, None, None).0 as _));
-        SetBkMode(dc, TRANSPARENT);
-        SetTextColor(dc, turn(p.fg2.mix(p.paper, p.fg2.a())));
-        DrawTextW(dc, &mut words[..n], &mut at, side | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
-        SelectObject(dc, old);
-        ReleaseDC(Some(h), dc);
-        let _ = ShowCaret(Some(h));
+        draw(h, |dc| {
+            SetBkMode(dc, TRANSPARENT);
+            SetTextColor(dc, turn(p.fg2.mix(p.paper, p.fg2.a())));
+            DrawTextW(dc, &mut words[..n], &mut at, side | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+        });
     }
 }
 
