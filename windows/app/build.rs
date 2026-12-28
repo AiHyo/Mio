@@ -18,15 +18,18 @@ const MANIFEST: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=mio.ico");
     if env::var("CARGO_CFG_WINDOWS").is_err() { return; }
     let out = env::var("OUT_DIR").unwrap();
     let out = Path::new(&out);
     let version = env::var("CARGO_PKG_VERSION").unwrap();
     let numbers = format!("{},0", version.replace('.', ","));
     fs::write(out.join("mio.manifest"), MANIFEST).unwrap();
+    fs::copy("mio.ico", out.join("mio.ico")).unwrap();
     let rc = format!(
         r#"#pragma code_page(65001)
 1 24 "mio.manifest"
+1 ICON "mio.ico"
 1 VERSIONINFO FILEVERSION {numbers} PRODUCTVERSION {numbers} FILEOS 0x40004 FILETYPE 1
 {{ BLOCK "StringFileInfo" {{ BLOCK "000004b0" {{ VALUE "FileDescription", "Mio" VALUE "ProductName", "Mio" VALUE "FileVersion", "{version}" VALUE "ProductVersion", "{version}" VALUE "LegalCopyright", "MIT License" VALUE "OriginalFilename", "Mio.exe" }} }} BLOCK "VarFileInfo" {{ VALUE "Translation", 0, 1200 }} }}
 "#
