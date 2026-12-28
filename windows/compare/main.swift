@@ -1,4 +1,4 @@
-// 和 Mac 版的 MioCore 一起编译，对同样的题目写出 Mac 版的答案，给 Windows 版核对。用法见 scripts/compare.sh
+// 和 Mac 版的规则一起编译，对同样的题目写出 Mac 版的答案，给 Windows 版核对。用法见 scripts/compare.sh
 import Foundation
 
 setvbuf(stdout, nil, _IOFBF, 1 << 20)
@@ -97,7 +97,7 @@ func answer(_ f: [String]) -> String {
     case "S": return subscriptions(f)
     case "B":
         do { return steady(String(decoding: try compact.encode(Store.decode(Data(f[1].utf8))), as: UTF8.self), given: f[1]) } catch Store.Problem.newer { return "newer" } catch { return "broken" }
-    default: fatalError(f[0])
+    default: return mail(f)
     }
 }
 

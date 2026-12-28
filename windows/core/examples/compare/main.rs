@@ -1,4 +1,6 @@
 //! 出随机题目，并写出 Windows 版的答案；Mac 版的答案由 compare/main.swift 写。用法见 scripts/compare.sh
+mod mail;
+
 use std::fmt::Display;
 use std::io::{self, BufRead, BufWriter, Write};
 
@@ -234,13 +236,14 @@ fn answer(f: &[&str], zones: &[Table]) -> String {
             Err(Problem::Newer) => "newer".into(),
             Err(Problem::Broken(_)) => "broken".into(),
         },
-        other => panic!("{other}"),
+        _ => mail::answer(f),
     }
 }
 
 fn cases(count: i64, seed: u64, zones: &[Table], out: &mut impl Write) -> io::Result<()> {
     let d = &mut Dice(seed);
     for _ in 0..count {
+        if d.one_in(2) { writeln!(out, "{}", mail::case(d))?; continue; }
         let zone = d.to(zones.len() as i64);
         // 时间落在 2016 到 2036 年之间
         let now = 1_451_606_400 + d.to(631_152_000);
