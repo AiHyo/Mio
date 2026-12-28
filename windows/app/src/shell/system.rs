@@ -118,6 +118,9 @@ fn accent() -> Option<(Color, Color)> {
 
 /// 没有真的显卡时（比如虚拟机），系统不画毛玻璃
 fn soft() -> bool {
+    // 虚拟机里也能让系统硬画，演练时用来看效果
+    #[cfg(feature = "rehearse")]
+    if std::env::var_os("MIO_GLASS").is_some() { return false; }
     let first = || -> Result<bool> {
         unsafe {
             let f: IDXGIFactory1 = CreateDXGIFactory1()?;
