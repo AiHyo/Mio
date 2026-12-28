@@ -1,4 +1,5 @@
 //! 面板首页：大数字和猫、快扣款的、接下来的。切换和按钮在最下面一排。
+use mio_core::database::NoteStyle;
 use mio_core::day::Day;
 use mio_core::id::Id;
 use mio_core::language as say;
@@ -173,13 +174,16 @@ pub fn update_button(a: &App, at: Where, look: Look) -> Node {
 /// 让提醒靠得住的两件事，都弄好了、或者点了叉，就不再出现
 fn setup(a: &App) -> Option<Node> {
     let p = palette();
-    if a.settings().setup_seen || a.pinned != Some(false) && a.login != Some(false) { return None; }
+    // 选了系统通知，系统却不让弹
+    let shut = a.notes == Some(false) && a.settings().note_style == NoteStyle::System;
+    if a.settings().setup_seen || !shut && a.pinned != Some(false) && a.login != Some(false) { return None; }
     let one = |g: Glyph, title: &'static str, note: &'static str, act: fn(&mut App)| {
         let mark = row(glyph(g, 18.0).color(p.fg2)).center().size(34.0, 34.0).radius(6.0).bg(p.fill);
         row((mark, col((text(title).weight(600), text(note).small().lines(0))).gap(1.0).grow(), pill(Look::Plain, T!("去打开"), act).label(format!("{} {title}", T!("去打开"))))).gap(11.0).pad((9.0, 6.0, 8.0, 6.0)).key(title)
     };
     let head = row((text(T!("让提醒更可靠")).small().weight(600).role(Role::Heading), space(), tiny(Glyph::Close, T!("不再提示"), |a| a.set(|s| s.setup_seen = true)))).pad((9.0, 3.0, 3.0, 1.0));
+    let bell = shut.then(|| one(Glyph::Bell, T!("允许系统通知"), T!("没打开，现在由猫来送"), |a| a.orders.push(Order::Visit("ms-settings:notifications".into()))));
     let pin = (a.pinned == Some(false)).then(|| one(Glyph::Paw, T!("让小猫一直露着"), T!("现在收在任务栏的小箭头里"), |a| a.orders.push(Order::Pin)));
     let login = (a.login == Some(false)).then(|| one(Glyph::Toggle, T!("开机时打开 Mio"), T!("重启电脑后不用自己开"), |a| a.orders.push(Order::Login(true))));
-    Some(card((head, pin, login)).pad(5.0).key("setup").enter(Enter::from(0.0, -10.0)))
+    Some(card((head, bell, pin, login)).pad(5.0).key("setup").enter(Enter::from(0.0, -10.0)))
 }
