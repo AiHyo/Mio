@@ -19,6 +19,7 @@ name = "mio"
 version = "0.1.0"
 dependencies = [
  "mio-core",
+ "serde_json",
  "windows",
  "windows-core",
  "windows-numerics",

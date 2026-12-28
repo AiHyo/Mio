@@ -12,10 +12,11 @@ path = "src/main.rs"
 
 [features]
 # 演练用的命令通道，正式的程序里没有
-rehearse = []
+rehearse = ["dep:serde_json"]
 
 [dependencies]
 mio-core = { path = "../core" }
+serde_json = { version = "1", optional = true }
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.101", features = [

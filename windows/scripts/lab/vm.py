@@ -7,7 +7,7 @@
   vm.py run 程序 参数…   在桌面上开一个程序，等它结束，照样输出
   vm.py put 文件 去处 | get 文件 去处
 """
-import json, os, shutil, socket, struct, subprocess, sys, time
+import json, os, shutil, socket, struct, subprocess, sys, threading, time
 from pathlib import Path
 
 DEV = Path(os.environ.get('MIO_DEV', Path.home() / 'Library/Developer/Mio')); HERE = Path(__file__).resolve().parent
@@ -51,9 +51,11 @@ class Qmp:
 
 class Lab:
     """里面那个小工具（lab/）：在桌面上开程序，两头接上。"""
+    door = threading.Lock()
     @staticmethod
     def dial(*parts, wait=10):
-        s = socket.create_connection(('127.0.0.1', PORT), wait); s.settimeout(None); s.sendall('\t'.join(parts).encode() + b'\n'); return s
+        with Lab.door: s = socket.create_connection(('127.0.0.1', PORT), wait); time.sleep(0.03)  # 一下子来好几个，虚拟机的网卡会掐掉几个
+        s.settimeout(None); s.sendall('\t'.join(parts).encode() + b'\n'); return s
     @staticmethod
     def line(s):
         out = b''

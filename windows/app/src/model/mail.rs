@@ -153,6 +153,12 @@ impl MailBox {
     /// 已经取好的正文，点开当场就有
     fn ready(&self, l: &Letter) -> Option<Arc<Body>> { self.shelf.letters.iter().any(|m| m.is_same(l)).then(|| self.bodies.get(&l.id).cloned())? }
 
+    /// 当作很久没核对过了
+    #[cfg(feature = "rehearse")]
+    pub fn age(&mut self) { self.checked = 0; }
+    #[cfg(feature = "rehearse")]
+    pub fn ready_ids(&self) -> Vec<u32> { self.letters.iter().filter(|l| self.ready(l).is_some()).map(|l| l.id).collect() }
+
     fn ticket(&mut self) -> usize {
         self.tickets += 1;
         self.tickets

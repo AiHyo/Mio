@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+"""拿 Mac 版的剧本考 Windows 版：app/scripts/rehearse.py 里的场景原样搬来，在虚拟机里真的开一份 Mio 演一遍。
+
+    scripts/play.py 断线 图     只跑名字里有这些字的
+"""
+import json, os, queue, re, subprocess, sys, tempfile, threading, time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent; MAC = HERE.parent.parent / 'scripts'
+sys.path[:0] = [str(HERE / 'lab'), str(MAC)]
+import vm
+from drive import EXE, moment
+
+AT, FAR = 'C:\\mio\\play', '10.0.2.2'  # 从虚拟机里看，这台 Mac 就是这个地址
+
+
+class Mio:
+    """和 rehearse.py 里的那个一样用。数据在虚拟机里，要看的时候搬一份出来"""
+
+    def __init__(self, subs=(), now=None, settings=None, home=None, zone='Asia/Shanghai', gmail=None, wait=0.5, mode='quiet', notes=False, locked=False, reader=None, site=None, update=None):
+        fresh = home is None; self.here = home or tempfile.mkdtemp(prefix='mio-')
+        if fresh: Path(self.here, 'mio.json').write_text(json.dumps({'subscriptions': list(subs), 'settings': {'theme': 'light', **(settings or {})}}))
+        self.there = f'{AT}\\{Path(self.here).name}'
+        for f in Path(self.here).rglob('*'):
+            if f.is_file(): vm.Lab.put(f, '\\'.join([self.there, *f.relative_to(self.here).parts]))
+        env = [f'MIO_HOME={self.there}', 'MIO_PLAY=1', f'MIO_PICS={FAR}:{site.port if site else 9}', *([f'MIO_NOW={moment(now)}'] if now else []), *([f'MIO_MAIL={FAR}:{gmail.port}', f'MIO_PASS={gmail.password}'] if gmail else [])]
+        self.p = vm.Lab.Program(*env, '--', AT + '\\Mio.exe', '--background'); self.q, self.code = queue.Queue(), None
+        threading.Thread(target=self._hear, daemon=True).start(); self.do('')
+
+    def _hear(self):
+        rest = b''
+        try:
+            while True:
+                kind, data = self.p.read()
+                if kind == 0: self.code = data; break
+                *lines, rest = (rest + data).split(b'\n')
+                for l in lines: self.q.put(l.decode('utf-8', 'replace').rstrip('\r'))
+        except (EOFError, OSError): pass
+        self.q.put(None)
+
+    def do(self, *lines):
+        out = []
+        for line in lines:
+            if isinstance(line, (int, float)): time.sleep(line); continue
+            self.p.write(line + '\n')
+            while True:
+                try: r = self.q.get(timeout=20)
+                except queue.Empty: raise AssertionError(f'Mio 卡在“{line}”') from None
+                if r is None: raise AssertionError(f'Mio 在“{line}”时退出了：{self.code}')
+                if r == f'好 {line}': break
+                if r.startswith('error'): raise AssertionError(r)
+                out.append(r)
+        return out
+
+    def _try(self, line):
+        if bad := [l for l in self.do(line) if l.startswith('没按到')]: raise AssertionError(bad[0])
+    def state(self): return json.loads(next(l for l in self.do('state') if l.startswith('状态 '))[3:])
+    def press(self, *names):
+        for n in names: self._try(f'press {n}'); time.sleep(0.45)
+    def fill(self, name, text): self._try(f'fill {name}\t{text}')
+    def text(self): return '\n'.join(json.loads(l[2:]) for l in self.do('text') if l.startswith('字 ')) + '\n'
+
+    def until(self, what, test, limit=6):
+        end = time.time() + limit
+        while time.time() < end:
+            if test(s := self.state()): return s
+            time.sleep(0.1)
+        raise AssertionError(f'等了 {limit} 秒没等到：{what}。现在是 {s}')
+
+    def fetch(self):
+        """把虚拟机里现在有的文件搬出来，没了的也去掉"""
+        found = vm.Lab.run('cmd', '/c', f'chcp 65001 >nul & dir /s /b /a-d {self.there}')[1].decode('utf-8', 'replace').split('\r\n'); names = [n[len(self.there) + 1:] for n in found if n]
+        folder = tempfile.mkdtemp(prefix='mio-')
+        for n in names:
+            for to in {n, n.replace('cache\\', '')}: f = Path(folder, *to.split('\\')); f.parent.mkdir(parents=True, exist_ok=True); f.write_bytes(vm.Lab.get(f'{self.there}\\{n}'))
+        self.here, old = folder, self.here; return folder
+    home = property(fetch)
+    def saved(self): return json.loads(vm.Lab.get(self.there + '\\mio.json'))
+
+    def quit(self):
+        self.p.write('quit\n'); end = time.time() + 9
+        while self.code is None and time.time() < end: time.sleep(0.02)
+        assert self.code == 0, f'没有正常退出：{self.code}'
+        return self.fetch()
+
+
+def helpers(m): return [int(x) for l in m.do('helpers') if l.startswith('小进程') for x in l.split()[1:]]
+def kill(m, pid): vm.Lab.run('taskkill', '/f', '/pid', str(pid))
+def lines(m):
+    """Mio 和它的小进程连着哪些端口"""
+    mine = {l.split()[1] for l in m.do('helpers')}; out = vm.Lab.run('netstat', '-ano')[1].decode('utf-8', 'replace')
+    return {int(p[2].rsplit(':', 1)[1]) for p in (l.split() for l in out.splitlines()) if len(p) == 5 and p[4] in mine and p[3] == 'ESTABLISHED'}
+
+
+def imports(tool):
+    """本体一开起来就带着哪些能上网站的本事。这边只有一个程序，取图的那份本事要用到才载入"""
+    data = EXE.read_bytes(); names = subprocess.run([str(EXE.parents[3] / 'downloads/llvm/llvm-mingw-20261215-ucrt-macos-universal/bin/llvm-readobj'), '--coff-imports', str(EXE)], capture_output=True, text=True, check=True).stdout.lower()
+    return 'URLSession' if (any(x in names for x in ('winhttp', 'wininet', 'urlmon')) if tool == 'Mio' else 'winhttp.dll'.encode('utf-16le') in data) else ''
+
+
+# 面板比 Mac 的宽几个点，图也就大一点；叫法不一样的几处
+WORDS = {'356×148': '360×150', '356×89': '360×90', '356×119': '360×120', '356×267': '360×270', '356×178': '360×180', '160×160': '162×162', '密码没能存进钥匙串': '密码没能存进凭据管理器', 'os.kill(p, 9)': 'kill(m, p)', "subprocess.run(['nm', '-u', Path(APP).with_name(tool)], capture_output=True, text=True, check=True).stdout": 'imports(tool)'}
+def windows(space):
+    """Mac 上靠“密码存得慢”拖住的几个场景，这边存得快，改成让服务器答得慢"""
+    scene, Gmail, NOW, ME, same, linked = (space[x] for x in ('scene', 'Gmail', 'NOW', 'ME', 'same', 'linked'))
+
+    def go(m, who, word): m.do('window mail', 0.9); m.fill('Gmail 地址', who); m.fill('应用专用密码', word); m.press('连接')
+
+    @scene
+    def 连到一半又去连别的邮箱_只留后一个的密码():
+        g = Gmail(); g.lazy, g.think = 'AUTHENTICATE', 2.5; m = Mio(now=NOW, gmail=g)
+        for who in ('first@example.com', 'second@example.com'): go(m, who, g.password); m.do('shut', 0.4)
+        m.until('连上后一个', lambda s: s['邮箱'] == 'live', 12); m.do(1); same((m.state()['钥匙串'], m.saved()['settings']['mailAccount']), (['second@example.com'], 'second@example.com')); m.quit()
+
+    @scene
+    def 同一个地址又连一次没连成_头一次的密码也不留():
+        g = Gmail(); g.lazy, g.think = 'AUTHENTICATE', 3; m = Mio(now=NOW, gmail=g); go(m, ME, g.password); m.do('shut', 0.4); go(m, ME, 'wrongwrongwrong1')
+        m.until('第二次没连成', lambda s: '地址或密码不对' in m.text(), 9); m.do(3); same((m.state()['钥匙串'], m.saved()['settings'].get('mailAccount')), ([], None)); m.quit()
+
+    @scene
+    def 连别的连到一半又回头连原来的_别的邮箱的信不留():
+        g = Gmail(); g.put(subject='旧邮箱的信'); m = linked(g); g.password = 'changedchangedch'; g.drop(); m.until('失效', lambda s: s['邮箱'] == 'broken', 8); g.letters.clear(); g.put(subject='新邮箱的信'); g.lazy, g.think = 'AUTHENTICATE', 2
+        for who, word in ('other@example.com', g.password), (ME, 'wrongwrongwrong1'): go(m, who, word); m.do('shut', 0.4)
+        m.do(5); s = m.state(); same((s['邮箱'], s['信'], m.saved()['settings']['mailAccount'], s['钥匙串']), ('broken', [], ME, [ME])); m.quit()
+
+    @scene
+    def 旧邮箱上标的已读_不标到新邮箱里():
+        # 两个邮箱里碰巧有同一个编号的信
+        g = Gmail(); g.put(subject='旧邮箱的信'); m = linked(g); g.password = 'changedchangedch'; g.drop(); m.until('失效', lambda s: s['邮箱'] == 'broken', 8); m.do('open mail', 0.7, 'read 0', 0.7); same(m.state()['未读'], 0); m.do('close', 0.4)
+        g.letters.clear(); g.next = 101; b = g.put(subject='新邮箱的信'); go(m, 'other@example.com', g.password); m.until('连上新的', lambda s: s['邮箱'] == 'live' and s['信']); m.do(1); same((b.seen, m.state()['未读']), (False, 1)); m.quit()
+
+# 凭据管理器一写就好，没有 Mac 钥匙串那种“还没存完就退出了”
+SKIP = ('正在存密码时退出', '退出时没删完的密码', '断开后马上退出')
+
+def scenes():
+    source = (MAC / 'rehearse.py').read_text()
+    for a, b in WORDS.items(): source = source.replace(a, b)
+    space = {'__name__': 'rehearse', '__file__': str(MAC / 'rehearse.py')}; exec(compile(source, str(MAC / 'rehearse.py'), 'exec'), space)
+    space.update(imports=imports, Mio=Mio, helpers=helpers, lines=lines, kill=kill); windows(space); return space
+
+if __name__ == '__main__':
+    space = scenes(); all = space['SCENES']; first = list(all).index('第一次连接_列出未读但不弹')
+    picked = [(n, f) for i, (n, f) in enumerate(all.items()) if (any(a in n for a in sys.argv[1:]) if len(sys.argv) > 1 else i >= first) and not n.startswith(SKIP)]
+    vm.running() or sys.exit('虚拟机没开'); vm.Lab.ps('Stop-Process -Name Mio -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 300'); vm.Lab.put(str(EXE), AT + '\\Mio.exe')
+    def show(item): r = space['run'](item); print(f'{"✘" if r[1] else "✓"} {r[0]}  {r[2]:.1f}s' + (f'\n    {r[1]}' if r[1] else ''), flush=True); return r
+    with ThreadPoolExecutor(int(os.environ.get('MIO_HANDS', 4))) as pool: results = list(pool.map(show, picked))
+    bad = sum(1 for r in results if r[1]); print(f'{len(results) - bad} 个通过，{bad} 个失败'); sys.exit(bad > 0)

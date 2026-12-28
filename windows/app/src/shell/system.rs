@@ -95,13 +95,20 @@ pub fn languages() -> Vec<String> {
     }
 }
 
+/// 照剧本演的时候，同时开着好几份，互不相干
+pub fn crowd() -> bool { cfg!(feature = "rehearse") && std::env::var_os("MIO_PLAY").is_some() }
+
 /// 用浏览器打开网页，或者打开系统设置里的一页
 pub fn visit(link: &str) {
+    #[cfg(feature = "rehearse")]
+    if crowd() { return super::play::went(link); }
     let _ = unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(link), None, None, SW_SHOWNORMAL) };
 }
 
 /// 放进剪贴板
 pub fn copy(words: &str) -> Result<()> {
+    #[cfg(feature = "rehearse")]
+    if crowd() { super::play::copied(words); return Ok(()); }
     let all: Vec<u16> = words.replace("\r\n", "\n").replace('\n', "\r\n").encode_utf16().chain([0]).collect();
     unsafe {
         OpenClipboard(Some(HOME.get()))?;
@@ -157,6 +164,7 @@ pub fn watch_session(home: HWND) { let _ = unsafe { WTSRegisterSessionNotificati
 
 /// 多少秒没碰键盘鼠标了
 pub fn idle() -> f64 {
+    if crowd() { return 0.0; }
     let mut last = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, ..Default::default() };
     if unsafe { GetLastInputInfo(&mut last) }.as_bool() { f64::from(unsafe { GetTickCount() }.wrapping_sub(last.dwTime)) / 1000.0 } else { 0.0 }
 }

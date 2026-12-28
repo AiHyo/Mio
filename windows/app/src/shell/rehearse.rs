@@ -20,6 +20,7 @@ thread_local! {
     /// 故意弄坏的是什么：开哪种窗口、画画
     static BROKEN: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
 }
+pub fn spoil(what: &str) { BROKEN.set(what.into()); }
 pub fn broken(what: &str) -> Result<()> { if BROKEN.with_borrow(|b| b.split('+').any(|w| w == what)) { Err(E_FAIL.into()) } else { Ok(()) } }
 
 pub fn listen() {

@@ -6,6 +6,8 @@ mod menu;
 mod note;
 pub mod panel;
 pub mod pictures;
+#[cfg(feature = "rehearse")]
+mod play;
 mod post;
 #[cfg(feature = "rehearse")]
 pub mod rehearse;
@@ -153,7 +155,7 @@ fn start() -> Result<()> {
     let quiet = brief || std::env::args().any(|a| a == BACKGROUND);
     unsafe {
         let one = CreateMutexW(None, true, w!("Mio.Running"))?;
-        if GetLastError() == ERROR_ALREADY_EXISTS && (quiet || !take_over(one)) { return Ok(()); }
+        if GetLastError() == ERROR_ALREADY_EXISTS && !system::crowd() && (quiet || !take_over(one)) { return Ok(()); }
         window::register()?;
         let folder = system::folder();
         let app = match App::load(Store::new(&folder), system::zone(), system::shift(), system::languages()) {
@@ -168,7 +170,9 @@ fn start() -> Result<()> {
         shell.app.look = system::look();
         shell.app.mail.file = system::cache().join("mail.json");
         if !quiet { shell.app.orders.push(Order::Open); }
-        if !brief { service::follow(); }
+        #[cfg(feature = "rehearse")]
+        play::prepare(&shell.app);
+        if !brief && !system::crowd() { service::follow(); }
         system::watch_session(HOME.get());
         if called {
             shell.toasts.begin()?;
@@ -199,7 +203,11 @@ impl Shell {
         let quiet = matches!(e, Event::Move(..) | Event::Leave(_) | Event::Beat(_));
         // 鼠标动个不停时，系统的定时器一直轮不上
         if self.app.soonest().is_some_and(|t| t <= now()) { self.stale |= self.app.tick(now()); }
+        #[cfg(feature = "rehearse")]
+        let line = if let Event::Line(l) = &e { Some(l.clone()) } else { None };
         let done = self.handle(e).and_then(|()| self.settle());
+        #[cfg(feature = "rehearse")]
+        if let Some(l) = line { println!("好 {l}"); }
         self.arm();
         done?;
         if !quiet { self.speak(None); }
@@ -282,7 +290,7 @@ impl Shell {
             Event::Left(h, edit) => self.host(h, |a| a.left(edit)),
             Event::Active(h, on) => {
                 if !on && self.is_menu(h) { self.menu = None; }
-                if !on && self.panel.as_ref().is_some_and(|p| p.host.hwnd == h && !p.is_closing()) {
+                if !on && !system::crowd() && self.panel.as_ref().is_some_and(|p| p.host.hwnd == h && !p.is_closing()) {
                     self.left = now();
                     self.close()?;
                 }
@@ -424,7 +432,7 @@ impl Shell {
             }
             Event::Again => self.open(),
             #[cfg(feature = "rehearse")]
-            Event::Line(l) => rehearse::line(self, &l),
+            Event::Line(l) => if system::crowd() { play::line(self, &l) } else { rehearse::line(self, &l) },
         }
     }
 

@@ -10,6 +10,7 @@ use windows::core::*;
 
 use super::event::{Far, send};
 use super::service::write;
+use super::system::crowd;
 use crate::App;
 use crate::model::note::Note;
 
@@ -41,6 +42,8 @@ impl Toasts {
     /// 选了“系统通知”才登记，用猫的时候什么都不留
     pub fn begin(&mut self) -> Result<()> {
         if self.is_ready() { return Ok(()); }
+        #[cfg(feature = "rehearse")]
+        if crowd() { self.door = Some(0); return Ok(()); }
         self.refused = true;
         enroll()?;
         unsafe {
@@ -57,6 +60,7 @@ impl Toasts {
         self.clear();
         self.clear_mail();
         self.door = None;
+        if crowd() { return; }
         unsafe {
             let _ = CoRevokeClassObject(door);
             CoUninitialize();
@@ -71,6 +75,8 @@ impl Toasts {
     /// 交给系统。它收下了才返回真
     pub fn show(&mut self, app: &App, note: &Note) -> Result<()> {
         *(if note.is_mail() { &mut self.mail } else { &mut self.due }) = true;
+        #[cfg(feature = "rehearse")]
+        if crowd() { super::play::told(note.is_mail(), &note.title, app.toast_words(note)); return Ok(()); }
         let doc = XmlDocument::new()?;
         doc.LoadXml(&HSTRING::from(xml(app, note)))?;
         let toast = ToastNotification::CreateToastNotification(&doc)?;
@@ -85,10 +91,14 @@ impl Toasts {
     pub fn clear_mail(&mut self) { if std::mem::take(&mut self.mail) { sweep(MAIL); } }
 }
 
-fn sweep(group: &HSTRING) { let _ = ToastNotificationManager::History().and_then(|h| h.RemoveGroupWithId(group, APP)); }
+fn sweep(group: &HSTRING) {
+    #[cfg(feature = "rehearse")]
+    if crowd() { return super::play::sweep(group == MAIL); }
+    let _ = ToastNotificationManager::History().and_then(|h| h.RemoveGroupWithId(group, APP));
+}
 
 /// 系统让不让弹。头一次还没弹过时它答不上来
-pub fn allowed() -> Option<bool> { ToastNotificationManager::CreateToastNotifierWithId(APP).and_then(|n| n.Setting()).ok().map(|s| s == NotificationSetting::Enabled) }
+pub fn allowed() -> Option<bool> { if crowd() { return Some(true); } ToastNotificationManager::CreateToastNotifierWithId(APP).and_then(|n| n.Setting()).ok().map(|s| s == NotificationSetting::Enabled) }
 
 fn xml(app: &App, note: &Note) -> String {
     let safe = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;");

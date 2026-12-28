@@ -66,6 +66,9 @@ impl Tray {
         other
     }
 
+    #[cfg(feature = "rehearse")]
+    pub fn dot(&self) -> crate::art::tray::Dot { self.shown.as_ref().map_or_else(Default::default, |s| s.0.dot) }
+
     /// 任务栏重新启动了，或者上次没放上，再放一次
     pub fn again(&mut self) { if let Some((look, tip)) = self.shown.take() { let _ = self.show(look, &tip); } }
 
