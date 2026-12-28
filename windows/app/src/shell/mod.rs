@@ -677,7 +677,7 @@ impl Shell {
             }
             Order::Hotkey(new) => {
                 let combo = new.as_deref().and_then(Combo::read);
-                if combo.is_some() && !service::hook(combo) {
+                if !service::hook(combo) {
                     self.app.say(Some(Where::Window), T!("这个快捷键被别的应用占用了"), None);
                     self.hooked = None;
                 } else {
