@@ -56,7 +56,7 @@ pub struct Show {
     pub seen: bool,
     hover: bool,
     /// 等这张收回去再送的
-    next: Option<Note>,
+    pub next: Option<Note>,
 }
 
 impl App {
@@ -125,7 +125,7 @@ impl App {
                 self.note(&list, false)
             };
             self.show.as_mut().unwrap().next = next;
-            self.fold();
+            self.furl();
         }
     }
 
@@ -164,6 +164,11 @@ impl App {
     }
 
     pub fn fold(&mut self) {
+        // 正换着内容就要收起来，还没送的那张也不送了。扣款的该不该弹会重新算
+        if let Some(n) = self.show.as_mut().and_then(|s| s.next.take()) && n.is_mail() && !n.demo { self.requeue(&n.letters); }
+        self.furl();
+    }
+    fn furl(&mut self) {
         if self.up().is_none() { return; }
         let calm = self.look.calm;
         let s = self.show.as_mut().unwrap();

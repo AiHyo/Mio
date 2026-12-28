@@ -475,6 +475,21 @@ fn notes_merge() {
 }
 
 #[test]
+fn half_swapped_note_goes_away() {
+    let (mut a, _) = due_app(9 * 60);
+    a.present(a.sample().unwrap());
+    a.rise(0.0);
+    run(&mut a, 0.6);
+    let due = a.duty(Scene::default()).now;
+    a.present(a.note(&due, false).unwrap());
+    run(&mut a, 0.1);
+    a.fold();
+    run(&mut a, 0.6);
+    assert!(a.show.is_none(), "正换着内容就打开了面板，新的那张不该再冒出来");
+    assert_eq!(a.duty(Scene::default()).now.len(), 1, "没说成的，回头还要说");
+}
+
+#[test]
 fn toast_says_and_does() {
     let press = |which: &str, wait: i64| {
         let (mut a, id) = due_app(9 * 60);
