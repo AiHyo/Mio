@@ -57,9 +57,9 @@ pub fn greet() -> bool {
 
 /// 请开着的退出，再等正在更新的办完。更新完会打开新的，也请它退出
 fn clear() -> Result<()> {
-    window::dismiss(5_000);
+    window::dismiss(None, 5_000);
     if !update::alone(40_000) { return Err(ERROR_BUSY.to_hresult().into()); }
-    window::dismiss(5_000);
+    window::dismiss(None, 5_000);
     Ok(())
 }
 

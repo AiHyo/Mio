@@ -182,7 +182,7 @@ unsafe fn take_over(one: HANDLE) -> bool {
     if system::ask(&force).is_none_or(|a| a.0 != 0) { return false; }
     // 问的工夫里，它可能缓过来了，也可能已经换了一个
     if window::knock() { return false; }
-    if window::home() == stuck { window::dismiss(0); }
+    if stuck.is_some() { window::dismiss(stuck, 0); }
     unsafe { WaitForSingleObject(one, 5_000) != WAIT_TIMEOUT }
 }
 

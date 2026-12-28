@@ -53,12 +53,13 @@ pub fn knock() -> bool {
     }
 }
 fn leave_message() -> u32 { unsafe { RegisterWindowMessageW(w!("Mio.Leave")) } }
-/// 请已经开着的那个退出，等它走完。等了这么多毫秒还不走，就强制退出
-pub fn dismiss(patience: u32) {
+/// 请已经开着的那个退出，等它走完。等了这么多毫秒还不走，就强制退出。写了 only，就只管这个进程
+pub fn dismiss(only: Option<u32>, patience: u32) {
     unsafe {
         let Ok(home) = FindWindowW(w!("Mio"), w!("Mio.Home")) else { return };
         let mut id = 0;
         GetWindowThreadProcessId(home, Some(&mut id));
+        if only.is_some_and(|o| o != id) { return; }
         let Ok(other) = OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_TERMINATE, false, id) else { return };
         let _ = PostMessageW(Some(home), leave_message(), WPARAM(0), LPARAM(0));
         // 听不懂这句话的旧版、卡住的，只好直接关掉。数据都是写全了才换上去的，断在哪都不会坏
