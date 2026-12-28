@@ -34,7 +34,7 @@ pub struct Duty {
     /// 现在该弹的
     pub now: Vec<Reminder>,
     pub next: Moment,
-    /// 有到点了却压着没弹的
+    /// 有到点了却压着的，等一会儿就能弹。夜里压着的不算，要等到早上
     pub held: bool,
 }
 
@@ -56,7 +56,7 @@ impl App {
         next = next.min(self.upcoming(now).unwrap_or(Moment::MAX));
         if held && night { next = next.min(after_quiet(now, &*self.zone)); }
         if held && !night && scene.full && !scene.locked { next = next.min(now + GLANCE); }
-        Duty { now: if held { vec![] } else { waiting }, next: next.max(now + 1), held }
+        Duty { now: if held { vec![] } else { waiting }, next: next.max(now + 1), held: held && !night }
     }
 
     /// Mio 没开着时，系统该在什么时候把它叫起来。leaving 是马上要退出了：压着没弹的也要交代好，夜里的等到早上

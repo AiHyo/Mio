@@ -60,6 +60,8 @@ pub enum Order {
     Open,
     /// 打开面板的首页
     Home,
+    /// 打开面板，直接到“添加”
+    Add,
     Close,
     /// 打开管理窗口；空着是回到上次看的那一项
     Manage(Option<Pane>),
@@ -247,8 +249,10 @@ impl App {
         self.window.rest();
         self.manage.search.clear();
         (self.manage.recording, self.over, self.memory) = (false, None, None);
-        if self.is_waiting(Tag::Save) { self.save(); }
+        self.flush();
     }
+    /// 刚改过、还没落盘的，马上写
+    pub fn flush(&mut self) { if self.is_waiting(Tag::Save) { self.save(); } }
 
     pub fn after(&mut self, seconds: f64, tag: Tag, act: impl Fn(&mut Self) + 'static) {
         self.cancel(tag);

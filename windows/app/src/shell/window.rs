@@ -37,6 +37,7 @@ pub fn register() -> Result<()> {
         // 普通的隐藏窗口，不是“只收消息”的那种：群发的消息只有它收得到
         let home = CreateWindowExW(WS_EX_TOOLWINDOW, w!("Mio"), w!("Mio.Home"), WS_POPUP, 0, 0, 0, 0, None, None, Some(class.hInstance), None)?;
         HOME.set(home);
+        super::event::HOUSE.store(home.0 as isize, std::sync::atomic::Ordering::Relaxed);
     }
     Ok(())
 }
@@ -169,6 +170,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         WM_COMMAND if l.0 != 0 && (w.0 >> 16) as u32 == EN_CHANGE => post(Event::Typed(h)),
         #[cfg(feature = "rehearse")]
         super::event::WM_LINE => post(Event::Line(*unsafe { Box::from_raw(l.0 as *mut String) })),
+        super::event::WM_FAR => super::event::collect(),
+        WM_HOTKEY if h == HOME.get() => post(Event::Hotkey),
         WM_LEFT => post(Event::Left(h, HWND(w.0 as _))),
         // 输入框的底色和字色
         WM_CTLCOLOREDIT => unsafe {
@@ -187,6 +190,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         }
         WM_TRAY => post(Event::Tray(l.0 as u32 & 0xFFFF, i32::from(w.0 as i16), i32::from((w.0 >> 16) as i16))),
         WM_SETTINGCHANGE | WM_DISPLAYCHANGE | WM_THEMECHANGED | WM_DWMCOLORIZATIONCOLORCHANGED if h == HOME.get() => post(Event::Look),
+        // 要关机了，返回以后随时会被结束，得当场办完
+        WM_ENDSESSION if h == HOME.get() && w.0 != 0 => super::ending(),
         WM_WTSSESSION_CHANGE if h == HOME.get() => post(Event::Session(w.0 as u32)),
         WM_INPUT if h == HOME.get() => {
             post(Event::Stirred);

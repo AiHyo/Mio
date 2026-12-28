@@ -32,7 +32,7 @@ fn face(a: &App, s: &Show) -> Node {
     rows.push(come(rows.len(), col(acts(a, s)).pad((0.0, 8.0, 0.0, 0.0))));
 
     let one = note.charges.first().filter(|_| note.charges.len() == 1).and_then(|r| a.db.sub(r.subscription));
-    let badge = one.map(|s| row(brand_icon(brand(s), &s.name, 28.0, false)).pad(2.5).radius(10.0).bg(p.win).at(-0.5, -0.5));
+    let badge = one.map(|s| row(brand_icon(brand(s), &s.name, 28.0, false)).pad(2.5).radius(10.0).bg(p.win).at(-0.5, -0.5).z(1));
     let who = if s.phase == Phase::Bead {
         blank(86.0, 71.0)
     } else {

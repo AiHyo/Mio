@@ -1,17 +1,23 @@
 //! 外壳：收系统的事，交给应用去改数据，再把窗口重新摆一遍；应用要系统办的事也在这里办。
 pub mod event;
+mod files;
 mod manager;
+mod menu;
 mod note;
 pub mod panel;
 #[cfg(feature = "rehearse")]
 pub mod rehearse;
+mod schedule;
+mod service;
 pub mod system;
+mod toast;
 pub mod tray;
 pub mod window;
 
 use std::cell::RefCell;
 
 use mio_core::T;
+use mio_core::database::NoteStyle;
 use mio_core::store::Store;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::Threading::CreateMutexW;
@@ -31,10 +37,14 @@ use crate::model::{Order, Pane};
 use crate::ui::host::{Do, Host};
 use crate::ui::{self, Look, Palette};
 use crate::views;
-use event::{Event, HOME, Keys};
+use event::{Event, Far, HOME, Keys};
 use manager::Manager;
+use menu::Menu;
 use note::Card;
 use panel::Panel;
+use schedule::{REMIND, Schedule};
+use service::BACKGROUND;
+use toast::{CALLED, Toasts};
 use tray::Tray;
 
 /// 样子上用到的设置。变了才重新摆
@@ -51,9 +61,19 @@ pub struct Shell {
     panel: Option<Panel>,
     window: Option<Manager>,
     card: Option<Card>,
+    menu: Option<Menu>,
+    /// 已经登记的快捷键
+    hooked: Option<Combo>,
     /// 上次看时面板露出来的是什么
     sight: Sight,
     locked: bool,
+    schedule: Schedule,
+    toasts: Toasts,
+    /// 是系统叫起来的：不放图标，办完事就走
+    brief: bool,
+    /// 因为点了通知被叫起来，还没听到点的是什么
+    called: bool,
+    held: bool,
     worn: Option<Worn>,
     /// 点图标之前面板刚因为失去焦点收起，这一下就不该再弹开
     left: f64,
@@ -66,6 +86,8 @@ pub struct Shell {
 const TICK: usize = 2;
 /// 下一次该看看有没有要提醒的
 const ALARM: usize = 3;
+/// 系统叫了起来，却迟迟没说点了什么
+const SILENT: usize = 4;
 
 thread_local! { static SHELL: RefCell<Option<Shell>> = const { RefCell::new(None) }; }
 
@@ -88,10 +110,16 @@ pub fn run() {
     if let Err(e) = start() { log(&e); }
 }
 
+/// 要关机、注销了
+pub fn ending() { SHELL.with(|s| if let Ok(mut s) = s.try_borrow_mut() && let Some(s) = s.as_mut() { s.leave(); }) }
+
 fn start() -> Result<()> {
+    let called = std::env::args().any(|a| a == CALLED);
+    let brief = called || std::env::args().any(|a| a == REMIND);
     unsafe {
         let _one = CreateMutexW(None, true, w!("Mio.Running"))?;
         if GetLastError() == ERROR_ALREADY_EXISTS {
+            if brief { return Ok(()); }
             AllowSetForegroundWindow(ASFW_ANY)?;
             return PostMessageW(Some(HWND_BROADCAST), window::again_message(), WPARAM(0), LPARAM(0));
         }
@@ -99,14 +127,22 @@ fn start() -> Result<()> {
         let folder = system::folder();
         let app = match App::load(Store::new(&folder), system::zone(), system::shift(), system::languages()) {
             Ok(a) => a,
+            Err(_) if brief => return Ok(()),
             Err(why) => {
                 system::refuse(&why, &folder.join("mio.json"));
                 return Ok(());
             }
         };
-        let mut shell = Shell { app, tray: Tray::default(), panel: None, window: None, card: None, sight: Sight::Closed, locked: false, worn: None, left: -1.0, stale: false, queue: None };
+        let mut shell = Shell { app, tray: Tray::default(), panel: None, window: None, card: None, menu: None, hooked: None, sight: Sight::Closed, locked: false, schedule: Schedule::default(), toasts: Toasts::default(), brief, called, held: false, worn: None, left: -1.0, stale: false, queue: None };
         shell.app.look = system::look();
+        // 自己点开的，把面板打开；开机时系统带起来的，安静待着
+        if !brief && !std::env::args().any(|a| a == BACKGROUND) { shell.app.orders.push(Order::Open); }
+        if !brief { service::follow(); }
         system::watch_session(HOME.get());
+        if called {
+            shell.toasts.begin()?;
+            SetTimer(Some(HOME.get()), SILENT, 10_000, None);
+        }
         shell.settle()?;
         SHELL.set(Some(shell));
         #[cfg(feature = "rehearse")]
@@ -116,6 +152,8 @@ fn start() -> Result<()> {
             let _ = TranslateMessage(&m);
             DispatchMessageW(&m);
         }
+        ending();
+        SHELL.with_borrow_mut(|s| if let Some(s) = s { s.toasts.close(); });
         SHELL.set(None);
     }
     Ok(())
@@ -134,7 +172,9 @@ impl Shell {
             Event::Down(h, x, y, right) => self.host(h, |a| a.down(x, y, right)),
             Event::Up(h, x, y, right) => {
                 let act = self.host(h, |a| a.up(x, y, right))?;
+                let chosen = act.is_some() && self.is_menu(h);
                 self.act(act);
+                if chosen { self.menu = None; }
                 Ok(())
             }
             Event::Wheel(h, turn, x, y) => self.host(h, |a| a.wheel(turn, x, y)),
@@ -146,11 +186,17 @@ impl Shell {
             }
             Event::Left(h, edit) => self.host(h, |a| a.left(edit)),
             Event::Active(h, on) => {
+                if !on && self.is_menu(h) { self.menu = None; }
                 if !on && self.panel.as_ref().is_some_and(|p| p.host.hwnd == h && !p.is_closing()) {
                     self.left = now();
                     self.close()?;
                 }
                 if !on && self.is_window(h) { self.stale |= std::mem::take(&mut self.app.manage.recording); }
+                // 可能刚从系统设置里回来
+                if on && self.is_window(h) {
+                    self.stale |= self.ask();
+                    self.learn();
+                }
                 Ok(())
             }
             Event::Size(h, away) => match &mut self.window {
@@ -159,6 +205,7 @@ impl Shell {
             },
             Event::Beat(h) => {
                 if let Some(c) = self.card.as_mut().filter(|c| c.host.hwnd == h) { return c.host.pulsed(); }
+                if let Some(m) = self.menu.as_mut().filter(|m| m.host.hwnd == h) { return m.host.pulsed(); }
                 if let Some(w) = self.window.as_mut().filter(|w| w.host.hwnd == h) { return if w.away { Ok(()) } else { w.host.pulsed() }; }
                 let done = self.panel.as_mut().filter(|p| p.host.hwnd == h).map_or(Ok(false), Panel::pulsed)?;
                 if done { self.panel = None; }
@@ -169,6 +216,11 @@ impl Shell {
                 Ok(())
             }
             Event::Timer(h, ALARM) if h == HOME.get() => self.ring(),
+            Event::Timer(h, SILENT) if h == HOME.get() => {
+                let _ = unsafe { KillTimer(Some(h), SILENT) };
+                self.called = false;
+                Ok(())
+            }
             Event::Timer(h, _) => self.host(h, Host::beat),
             Event::Scale(h, _) => {
                 if let Some(w) = self.window.as_mut().filter(|w| w.host.hwnd == h) { return w.rescale(&self.app); }
@@ -176,12 +228,22 @@ impl Shell {
                     self.app.gone();
                     return Ok(());
                 }
+                if self.is_menu(h) {
+                    self.menu = None;
+                    return Ok(());
+                }
                 self.panel = None;
                 self.app.rest();
                 Ok(())
             }
             Event::Close(h) => if self.is_window(h) { self.shut() } else { self.close() },
-            Event::Tray(m, ..) => self.touched(m),
+            Event::Tray(WM_CONTEXTMENU, x, y) => {
+                self.ready()?;
+                self.menu = Some(Menu::open(&self.app, x, y)?);
+                Ok(())
+            }
+            Event::Tray(NIN_SELECT | NIN_KEYSELECT, ..) | Event::Hotkey => self.turn(),
+            Event::Tray(..) => Ok(()),
             Event::Taskbar => {
                 self.tray.again();
                 Ok(())
@@ -217,6 +279,11 @@ impl Shell {
                 self.app.linger(12.0);
                 Ok(())
             }
+            Event::Far(f) => {
+                self.far(f);
+                self.stale = true;
+                Ok(())
+            }
             Event::Again => self.open(),
             #[cfg(feature = "rehearse")]
             Event::Line(l) => rehearse::line(self, &l),
@@ -225,12 +292,14 @@ impl Shell {
 
     fn hosts(&mut self) -> impl Iterator<Item = &mut Host> {
         let panel = self.panel.as_mut().filter(|p| !p.is_closing()).map(|p| &mut p.host);
-        self.card.as_mut().map(|c| &mut c.host).into_iter().chain(panel).chain(self.window.as_mut().map(|w| &mut w.host))
+        let menu = self.menu.as_mut().map(|m| &mut m.host);
+        self.card.as_mut().map(|c| &mut c.host).into_iter().chain(menu).chain(panel).chain(self.window.as_mut().map(|w| &mut w.host))
     }
     fn host<T: Default>(&mut self, h: HWND, f: impl FnOnce(&mut Host) -> Result<T>) -> Result<T> { self.hosts().find(|x| x.hwnd == h).map_or(Ok(T::default()), f) }
     /// 演练时看的是最前面的那个
     #[cfg(feature = "rehearse")]
     pub fn top(&mut self) -> Option<&mut Host> { self.hosts().next() }
+    fn is_menu(&self, h: HWND) -> bool { self.menu.as_ref().is_some_and(|m| m.host.hwnd == h) }
     fn is_window(&self, h: HWND) -> bool { self.window.as_ref().is_some_and(|w| w.host.hwnd == h) }
 
     /// 先把输入框收尾的事做了，再做点的这一件
@@ -256,6 +325,8 @@ impl Shell {
             self.owed();
             for o in std::mem::take(&mut self.app.orders) { self.obey(o)?; }
             self.dress();
+            self.style();
+            self.hook();
             let sight = self.sight();
             if std::mem::take(&mut self.app.edited) || sight != self.sight {
                 self.sight = sight;
@@ -265,6 +336,7 @@ impl Shell {
             if !std::mem::take(&mut self.stale) { break; }
             self.render()?;
         }
+        if self.brief && !self.called && self.card.is_none() && !self.held { unsafe { PostQuitMessage(0) }; }
         unsafe {
             if let Some(at) = self.app.soonest() { SetTimer(Some(HOME.get()), TICK, ((at - now()) * 1000.0).max(0.0) as u32 + 10, None); } else { let _ = KillTimer(Some(HOME.get()), TICK); }
         }
@@ -283,12 +355,50 @@ impl Shell {
         let duty = self.app.duty(Scene { locked: self.locked, full: full || away && !self.locked, sight: self.sight });
         self.stale |= day != self.app.today;
         self.wait((duty.next - self.app.now()) as f64);
+        self.held = duty.held;
+        if self.sight == Sight::Home && !self.locked { self.toasts.clear(); }
         if let Some(n) = self.app.note(&duty.now, false) { self.send(n); }
+        self.schedule.set(self.app.spare(false).map(|m| m - self.app.shift), false);
         Ok(())
     }
     fn wait(&self, seconds: f64) { unsafe { SetTimer(Some(HOME.get()), ALARM, (seconds.clamp(0.05, 43_200.0) * 1000.0) as u32, None) }; }
 
-    fn send(&mut self, note: Note) { self.app.present(note); }
+    /// 要走了：刚改的写进硬盘，压着没弹的交给任务计划
+    fn leave(&mut self) {
+        self.app.flush();
+        self.schedule.set(self.app.spare(true).map(|m| m - self.app.shift), true);
+    }
+
+    /// 用系统通知的话交给系统；它不收，还是由猫来送
+    fn send(&mut self, note: Note) {
+        if self.toasts.is_ready() {
+            self.ask();
+            if self.app.notes != Some(false) {
+                match self.toasts.show(&self.app, &note) {
+                    Ok(()) => {
+                        if !note.demo { self.app.reminded(Some(&note.charges), Some(note.day)); }
+                        return;
+                    }
+                    Err(e) => log(&e),
+                }
+            }
+        }
+        self.app.present(note);
+    }
+
+    /// 跟上“谁来通知”：选了系统通知才去登记
+    fn style(&mut self) {
+        let want = self.app.settings().note_style == NoteStyle::System;
+        if want == self.toasts.is_ready() || self.called { return; }
+        if !want { return self.toasts.end(); }
+        if let Err(e) = self.toasts.begin() { log(&e); }
+        self.ask();
+    }
+    /// 问问系统让不让弹。和上次不一样就回答真
+    fn ask(&mut self) -> bool {
+        let notes = if self.toasts.is_ready() { toast::allowed() } else { None };
+        std::mem::replace(&mut self.app.notes, notes) != notes
+    }
 
     /// 该亮的卡片还没开窗口就开，换了、收了的就拆
     fn deal(&mut self) -> Result<()> {
@@ -322,10 +432,11 @@ impl Shell {
         let due = a.due_count();
         let look = crate::art::tray::Look { coat: a.settings().coat, dot: if due > 0 { Dot::Red } else { Dot::None }, count: if a.settings().show_count { due as u32 } else { 0 }, size: tray::size() };
         let tip = if due == 0 { "Mio".into() } else { T!("Mio，%d 项快扣款", due) };
-        if self.tray.show(look, &tip) && let Some(w) = &mut self.window { w.wear(&self.app); }
+        if !self.brief && self.tray.show(look, &tip) && let Some(w) = &mut self.window { w.wear(&self.app); }
     }
 
     fn render(&mut self) -> Result<()> {
+        if self.window.is_some() && self.app.manage.pane == Pane::General && self.app.memory.is_none() { self.app.memory = Some(service::memory()); }
         let shown = [(Where::Panel, self.panel.as_mut().filter(|p| !p.is_closing()).map(|p| &mut p.host)), (Where::Window, self.window.as_mut().filter(|w| !w.away).map(|w| &mut w.host))];
         for (at, host) in shown {
             let Some(host) = host else { continue };
@@ -335,6 +446,7 @@ impl Shell {
             if let Some(id) = nav.reveal.take().and_then(|k| host.tagged(k)) { host.reveal(id)?; }
         }
         if let Some(c) = &mut self.card { c.host.render(&self.app, true)?; }
+        if let Some(m) = &mut self.menu { m.host.render(&self.app, true)?; }
         Ok(())
     }
 
@@ -343,6 +455,11 @@ impl Shell {
         if window && self.app.manage.recording { return self.record(code, keys); }
         let Some(host) = self.hosts().find(|x| x.hwnd == h) else { return Ok(()) };
         let (used, act) = host.key(code, keys)?;
+        if self.is_menu(h) {
+            if act.is_some() || code == VK_ESCAPE { self.menu = None; }
+            self.act(act);
+            return Ok(());
+        }
         if used {
             self.act(act);
             return Ok(());
@@ -380,18 +497,51 @@ impl Shell {
         Ok(())
     }
 
-    fn touched(&mut self, m: u32) -> Result<()> {
-        match m {
-            // 系统把单击和回车都变成了这两个
-            NIN_SELECT | NIN_KEYSELECT => {
-                if self.panel.as_ref().is_some_and(|p| !p.is_closing()) { self.close() } else if now() - self.left > 0.35 { self.open() } else { Ok(()) }
+    /// 开着就收，收着就开
+    fn turn(&mut self) -> Result<()> { if self.panel.as_ref().is_some_and(|p| !p.is_closing()) { self.close() } else if now() - self.left > 0.35 { self.open() } else { Ok(()) } }
+
+    /// 快捷键跟上设置。正在录新的时先松开，不然按了收不到
+    fn hook(&mut self) {
+        let want = self.app.settings().hotkey.as_deref().and_then(Combo::read).filter(|_| !self.brief && !self.app.manage.recording);
+        if want == self.hooked { return; }
+        service::hook(want);
+        self.hooked = want;
+    }
+
+    /// 别的线程办完的事
+    fn far(&mut self, f: Far) {
+        let a = &mut self.app;
+        match f {
+            Far::Clicked(words) => {
+                self.called = false;
+                a.clicked(&words);
             }
-            WM_CONTEXTMENU => {
-                self.app.orders.push(Order::Quit);
-                Ok(())
+            Far::Save(path) => {
+                let words = match a.export_to(&path) { Ok(()) => T!("已导出 %d 个订阅", a.subs().len()), Err(e) => T!("没有存上：%@", &e.to_string()) };
+                a.say(Some(Where::Window), words, None);
             }
-            _ => Ok(()),
+            Far::Load(path) => a.offer(&std::fs::read(path).unwrap_or_default(), Where::Window),
         }
+    }
+
+    /// 开机启动、图标露没露出来，用户可能在系统设置里改了
+    fn learn(&mut self) {
+        let a = &mut self.app;
+        let new = (Some(service::login()), service::pinned());
+        self.stale |= new != (a.login, a.pinned);
+        (a.login, a.pinned) = new;
+    }
+    fn login(&mut self, on: bool) {
+        let at = if self.sight() == Sight::Closed { Where::Window } else { Where::Panel };
+        match service::set_login(on) {
+            Ok(true) => {}
+            Ok(false) => {
+                self.app.say(Some(at), T!("还要在“启动应用”里允许 Mio"), None);
+                system::visit("ms-settings:startupapps");
+            }
+            Err(e) => self.app.say(Some(at), T!("没有设置成功：%@", &e.message()), None),
+        }
+        self.learn();
     }
 
     /// 系统合成画面要用的队列，第一次开窗口时才建
@@ -410,8 +560,11 @@ impl Shell {
         self.panel = None;
         self.ready()?;
         self.app.fold();
+        self.learn();
         self.app.refresh_day();
         if resume { self.app.panel.resume(); }
+        // 人来了，就不走了
+        self.brief = false;
         self.panel = Some(Panel::open(&self.app, views::panel, self.app.look)?);
         self.stale = true;
         Ok(())
@@ -433,6 +586,7 @@ impl Shell {
             w.front();
             return Ok(());
         }
+        self.brief = false;
         self.app.refresh_day();
         self.ready()?;
         self.window = Some(Manager::open(&self.app)?);
@@ -457,6 +611,41 @@ impl Shell {
                 self.stale = true;
                 self.lift(false)
             }
+            Order::Add => {
+                self.lift(false)?;
+                self.app.add(Where::Panel);
+                self.stale = true;
+                Ok(())
+            }
+            Order::Export => {
+                files::choose(self.window.as_ref().map_or_else(HWND::default, |w| w.host.hwnd), Some(format!("Mio {}.json", self.app.today.iso())));
+                Ok(())
+            }
+            Order::Import => {
+                files::choose(self.window.as_ref().map_or_else(HWND::default, |w| w.host.hwnd), None);
+                Ok(())
+            }
+            Order::Login(on) => {
+                self.login(on);
+                self.stale = true;
+                Ok(())
+            }
+            Order::Pin => {
+                system::visit("ms-settings:taskbar");
+                Ok(())
+            }
+            Order::Hotkey(new) => {
+                let combo = new.as_deref().and_then(Combo::read);
+                if combo.is_some() && !service::hook(combo) {
+                    self.app.say(Some(Where::Window), T!("这个快捷键被别的应用占用了"), None);
+                    self.hooked = None;
+                } else {
+                    self.app.set(|s| s.hotkey = new.clone());
+                    self.hooked = combo;
+                }
+                self.stale = true;
+                Ok(())
+            }
             Order::Try => {
                 if let Some(n) = self.app.try_note() { self.send(n); }
                 Ok(())
@@ -477,7 +666,6 @@ impl Shell {
                 unsafe { PostQuitMessage(0) };
                 Ok(())
             }
-            _ => Ok(()),
         }
     }
 }

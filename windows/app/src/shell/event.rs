@@ -1,6 +1,9 @@
 //! 窗口收到的事先排队，等手上的做完了再一件件做。这样系统在中途又发来消息，也不会打断正在改的数据。
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicIsize, Ordering};
 
 use windows::Win32::Foundation::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -52,6 +55,9 @@ pub enum Event {
     Session(u32),
     /// 人回来了：鼠标动了一下
     Stirred,
+    Far(Far),
+    /// 按了打开面板的快捷键
+    Hotkey,
     /// 又开了一个 Mio
     Again,
     #[cfg(feature = "rehearse")]
@@ -62,8 +68,9 @@ pub const WM_PUMP: u32 = WM_APP;
 pub const WM_BEAT: u32 = WM_APP + 1;
 pub const WM_TRAY: u32 = WM_APP + 2;
 pub const WM_LEFT: u32 = WM_APP + 3;
+pub const WM_FAR: u32 = WM_APP + 4;
 #[cfg(feature = "rehearse")]
-pub const WM_LINE: u32 = WM_APP + 4;
+pub const WM_LINE: u32 = WM_APP + 5;
 
 thread_local! {
     static QUEUE: RefCell<VecDeque<Event>> = const { RefCell::new(VecDeque::new()) };
@@ -80,5 +87,25 @@ pub fn post(e: Event) {
     });
     if first { let _ = unsafe { PostMessageW(Some(HOME.get()), WM_PUMP, WPARAM(0), LPARAM(0)) }; }
 }
+
+/// 别的线程办完了事送来的
+#[derive(Clone, PartialEq, Debug)]
+pub enum Far {
+    /// 点了系统通知，后面是点了什么
+    Clicked(String),
+    /// 选好了要存到哪、要读哪个
+    Save(PathBuf),
+    Load(PathBuf),
+}
+/// 先放在这里，再叫主线程来取
+static BOX: Mutex<Vec<Far>> = Mutex::new(vec![]);
+/// 和 HOME 是同一个窗口，给别的线程看的
+pub static HOUSE: AtomicIsize = AtomicIsize::new(0);
+
+pub fn send(f: Far) {
+    BOX.lock().unwrap().push(f);
+    let _ = unsafe { PostMessageW(Some(HWND(HOUSE.load(Ordering::Relaxed) as _)), WM_FAR, WPARAM(0), LPARAM(0)) };
+}
+pub fn collect() { for f in std::mem::take(&mut *BOX.lock().unwrap()) { post(Event::Far(f)); } }
 
 pub fn next() -> Option<Event> { QUEUE.with_borrow_mut(VecDeque::pop_front) }

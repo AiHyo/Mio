@@ -30,9 +30,18 @@ use crate::ui::{ACCENT, Look};
 /// 数据放在当前用户自己的文件夹里
 pub fn folder() -> PathBuf {
     #[cfg(feature = "rehearse")]
-    if let Some(p) = std::env::var_os("MIO_HOME") { return p.into(); }
+    if let Some(p) = argument("--home").or_else(|| std::env::var("MIO_HOME").ok()) { return p.into(); }
     known(&FOLDERID_RoamingAppData).join("Mio")
 }
+/// 丢了也能再生成的小东西放这里
+pub fn cache() -> PathBuf { known(&FOLDERID_LocalAppData).join("Mio") }
+/// 演练时，由系统起动的 Mio 也要用同一份数据
+pub fn home_words() -> String {
+    if !cfg!(feature = "rehearse") { return String::new(); }
+    argument("--home").or_else(|| std::env::var("MIO_HOME").ok()).map_or(String::new(), |h| format!(" --home \"{h}\""))
+}
+/// 启动时带的参数，后面跟着的那个值
+pub fn argument(name: &str) -> Option<String> { std::env::args().skip_while(|a| a != name).nth(1) }
 fn known(id: &GUID) -> PathBuf {
     unsafe {
         let Ok(p) = SHGetKnownFolderPath(id, KNOWN_FOLDER_FLAG(0), None) else { return PathBuf::new() };
@@ -129,7 +138,7 @@ pub fn watch_mouse(home: HWND, on: bool) {
     let _ = unsafe { RegisterRawInputDevices(&[mouse], size_of::<RAWINPUTDEVICE>() as u32) };
 }
 
-fn number(path: PCWSTR, name: PCWSTR) -> Option<u32> {
+pub fn number(path: PCWSTR, name: PCWSTR) -> Option<u32> {
     let (mut v, mut size) = (0u32, 4u32);
     unsafe { RegGetValueW(HKEY_CURRENT_USER, path, name, RRF_RT_REG_DWORD, None, Some(&raw mut v as _), Some(&mut size)) }.ok().ok().map(|()| v)
 }

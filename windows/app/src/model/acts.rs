@@ -572,10 +572,16 @@ impl App {
 
     // ---- 备份 ----
 
-    pub fn export(&self) -> String {
+    pub(super) fn export(&self) -> String {
         let mut copy = self.db.clone();
         copy.settings.mail_account = None;
         copy.encode()
+    }
+
+    /// 写全了才换上去，写到一半出错也不碰原来的那份
+    pub fn export_to(&self, path: &std::path::Path) -> std::io::Result<()> {
+        let temp = path.with_extension("mio-tmp");
+        std::fs::write(&temp, self.export()).and_then(|()| std::fs::rename(&temp, path)).inspect_err(|_| { let _ = std::fs::remove_file(&temp); })
     }
 
     /// 选好了一份备份。看得懂的先问一句，再替换

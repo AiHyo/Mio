@@ -352,7 +352,7 @@ fn night_waits_for_morning() {
     a.snooze(id, None, a.now() + 180, None);
     a.shift += 240;
     let d = a.duty(Scene::default());
-    assert_eq!((d.now.len(), d.held, d.next), (0, true, at("2026-12-26", 0)));
+    assert_eq!((d.now.len(), d.held, d.next), (0, false, at("2026-12-26", 0)));
     assert_eq!(a.spare(false), Some(at("2026-12-26", 8 * 60 + 30) + 45));
     assert_eq!(a.spare(true), Some(at("2026-12-26", 8 * 60 + 30) + 45));
     a.shift += 3600;
@@ -398,4 +398,41 @@ fn notes_merge() {
     let s = a.show.as_ref().unwrap();
     assert_eq!((s.phase, &*s.note.title, s.note.lines.len()), (Phase::Hidden, "2 个订阅快扣款了", 2));
     assert!(s.note.lines[0].starts_with("iCloud+ 明天扣款，$9.99"));
+}
+
+#[test]
+fn toast_says_and_does() {
+    let press = |which: &str, wait: i64| {
+        let (mut a, id) = due_app(9 * 60);
+        let list = a.duty(Scene::default()).now;
+        let note = a.note(&list, false).unwrap();
+        let acts = a.toast_acts(&note);
+        assert_eq!(acts.iter().map(|x| x.0).collect::<Vec<_>>(), ["知道了", "已付", "2 小时后", "明天再提醒"]);
+        a.shift += wait;
+        let words = acts.into_iter().find(|x| x.0 == which).map_or("open".into(), |x| x.1);
+        a.clicked(&words);
+        (sub(&a, id).clone(), a.orders.iter().any(|o| matches!(o, Order::Home)))
+    };
+    let day = Day::parse("2026-12-28");
+    let (s, open) = press("知道了", 0);
+    assert_eq!((s.handled, s.paid, open), (day, None, false));
+    let (s, open) = press("已付", 0);
+    assert_eq!((s.handled, s.paid, open), (None, day, false));
+    assert_eq!(press("2 小时后", 0).0.snooze.map(|z| z.until), Some(at("2026-12-25", 11 * 60)));
+    assert_eq!(press("明天再提醒", 0).0.snooze.map(|z| z.until), Some(at("2026-12-26", 9 * 60)));
+    // 点在按钮外面，只打开面板
+    let (s, open) = press("", 0);
+    assert_eq!((s.handled, s.snooze, open), (None, None, true));
+    // 过了这一期才点，不动下一期
+    let (s, _) = press("知道了", 5 * 86_400);
+    assert_eq!(s.handled, None);
+    // 来不及推迟了，打开面板让人看见
+    let (s, open) = press("明天再提醒", 3 * 86_400);
+    assert_eq!((s.snooze, open), (None, true));
+    // 送回来的话认不得，也只是打开面板
+    let (mut a, _) = due_app(9 * 60);
+    a.clicked("ok|不是编号|2026-12-28");
+    assert_eq!((a.subs().iter().all(|s| s.handled.is_none()), a.orders.len()), (true, 1));
+    // 样品不带按钮
+    assert!(a.toast_acts(&a.sample().unwrap()).is_empty());
 }

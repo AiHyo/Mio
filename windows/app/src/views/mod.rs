@@ -11,6 +11,7 @@ use mio_core::T;
 use mio_core::database::Coat;
 
 use crate::App;
+use crate::model::Order;
 use crate::art::cat::Pose;
 use crate::art::shape::{EAR, Fur, LINE, NOSE, PAW, SKULL};
 use crate::model::nav::{Ask, Toast, Where};
@@ -27,6 +28,18 @@ pub const WIDTH: f32 = 384.0;
 pub fn panel(a: &App) -> Node {
     let p = palette();
     stack((deck(a, Where::Panel, home::view(a)), above(a, Where::Panel))).bg(if a.look.glass { p.glass } else { p.win })
+}
+
+/// 右键点托盘图标弹出的菜单
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn tray_menu(a: &App) -> Node {
+    let p = palette();
+    let one = |g: Glyph, title: &'static str, order: Order| {
+        row((glyph(g, 15.0).color(p.fg2), text(title))).gap(12.0).h(34.0).pad((12.0, 0.0, 22.0, 0.0)).radius(4.0).hover(p.fill2).role(Role::MenuItem).label(title).on(move |a| a.orders.push(order.clone()))
+    };
+    let line = col(row(()).h(1.0).bg(p.line)).pad((0.0, 3.0));
+    let all = col((one(Glyph::Plus, T!("添加订阅"), Order::Add), one(Glyph::Tune, T!("设置…"), Order::Manage(None)), line, one(Glyph::Close, T!("退出 Mio"), Order::Quit)));
+    stack(all.gap(1.0)).pad(4.0).min_w(168.0).trap().role(Role::Menu).bg(if a.look.glass { p.glass } else { p.win })
 }
 
 /// 一叠页面：最上面的露着，下面的退到左边等着

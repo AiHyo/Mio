@@ -1,9 +1,10 @@
 //! 猫送来的那张卡片：写什么、走到哪一步、点了做什么。从托盘上的猫那里升起一颗珠子，长成卡片，看完再缩回去。
 use mio_core::T;
 use mio_core::day::{Day, Moment};
+use mio_core::id::Id;
 use mio_core::language as say;
 use mio_core::money;
-use mio_core::reminders::Reminder;
+use mio_core::reminders::{Later, Reminder};
 use mio_core::subscription::Charge;
 
 use super::nav::Where;
@@ -174,6 +175,43 @@ impl App {
     pub fn note_choose(&mut self, on: bool) {
         if let Some(s) = &mut self.show { s.later = on; }
         self.linger(STAY);
+    }
+
+    /// 系统通知上的按钮：写什么，点了以后系统把后面这句话送回来。演示用的不带按钮，点了也不碰真的数据
+    pub fn toast_acts(&self, note: &Note) -> Vec<(&'static str, String)> {
+        if note.demo { return vec![]; }
+        let list = note.charges.iter().map(|r| format!("{}|{}", r.subscription, r.charge.day.iso())).collect::<Vec<_>>().join(";");
+        let mut acts = vec![];
+        if let [r] = &note.charges[..] {
+            acts.push((T!("知道了"), "ok"));
+            if !r.charge.trial_end { acts.push((T!("已付"), "paid")); }
+            acts.extend(self.plan().later(r.charge, self.now()).into_iter().map(|(kind, _)| if kind == Later::TwoHours { (T!("2 小时后"), "two") } else { (T!("明天再提醒"), "tomorrow") }));
+        } else {
+            acts.push((T!("全部知道了"), "ok"));
+        }
+        acts.into_iter().map(|(words, what)| (words, format!("{what}|{list}"))).collect()
+    }
+
+    /// 点了系统通知。words 是按钮上带的那句话，点在别处的没有
+    pub fn clicked(&mut self, words: &str) {
+        self.refresh_day();
+        let (what, list) = words.split_once('|').unwrap_or((words, ""));
+        let list: Vec<_> = list.split(';').filter_map(|x| x.split_once('|').and_then(|(id, day)| Some((Id::parse(id)?, Day::parse(day)?)))).collect();
+        for &(id, day) in &list {
+            let day = Some(day);
+            match what {
+                "ok" => self.handle(id, day, None),
+                "paid" => self.pay(id, day, None),
+                _ => {
+                    let want = if what == "two" { Later::TwoHours } else { Later::Tomorrow };
+                    let Some(charge) = self.db.sub(id).map(|s| s.next(self.today)) else { continue };
+                    // 隔了很久才点，已经来不及推迟的，打开面板让人看见
+                    let at = self.plan().later(charge, self.now()).into_iter().find(|x| x.0 == want);
+                    if let Some((_, at)) = at { self.snooze(id, day, at, None) } else { self.orders.push(Order::Home) }
+                }
+            }
+        }
+        if list.is_empty() { self.orders.push(Order::Home); }
     }
 
     /// 设置里的“来一条试试”

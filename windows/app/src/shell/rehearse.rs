@@ -13,6 +13,8 @@ use super::event::{HOME, WM_LINE};
 use crate::ui::node::{Kind, Role};
 
 pub fn listen() {
+    // 系统起动的，没有人在那头发命令
+    if super::system::argument("--home").is_some() { return; }
     let home = HOME.get().0 as isize;
     std::thread::spawn(move || {
         for l in std::io::stdin().lock().lines().map_while(std::result::Result::ok) {
