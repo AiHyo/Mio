@@ -8,6 +8,7 @@ mod manage;
 #[cfg_attr(not(windows), allow(dead_code))]
 pub mod note;
 mod pages;
+mod scan;
 
 use mio_core::T;
 use mio_core::database::Coat;
@@ -43,7 +44,7 @@ pub fn tray_menu(a: &App) -> Node {
         row((glyph(g, 15.0).color(p.fg2), text(title))).gap(12.0).h(34.0).pad((12.0, 0.0, 22.0, 0.0)).radius(4.0).hover(p.fill2).role(Role::MenuItem).label(title).on(move |a| a.orders.push(order.clone()))
     };
     let line = col(row(()).h(1.0).bg(p.line)).pad((0.0, 3.0));
-    let all = col((one(Glyph::Plus, T!("添加订阅"), Order::Add), one(Glyph::Tune, T!("设置…"), Order::Manage(None)), line, one(Glyph::Close, T!("退出 Mio"), Order::Quit)));
+    let all = col((one(Glyph::Plus, T!("添加订阅"), Order::Add), one(Glyph::Snip, T!("截图添加"), Order::Snap), one(Glyph::Tune, T!("设置…"), Order::Manage(None)), line, one(Glyph::Close, T!("退出 Mio"), Order::Quit)));
     stack(all.gap(1.0)).pad(4.0).min_w(168.0).trap().role(Role::Menu).bg(if a.look.glass { p.glass } else { p.win })
 }
 
@@ -63,7 +64,7 @@ fn deck(a: &App, at: Where, root: Node) -> Vec<Node> {
 fn above(a: &App, at: Where) -> Vec<Node> {
     let nav = a.nav(at);
     let ask = nav.ask.as_ref().map(|q| [stack(()).bg(Color(0x4D00_0000)).solid().at(0.0, 0.0).grow().key("veil").on(move |a| a.nav_mut(at).ask = None).label(T!("取消")), ask(a, at, q)]);
-    nav.toast.as_ref().map(|t| toast(at, t)).into_iter().chain(ask.into_iter().flatten()).collect()
+    nav.toast.as_ref().map(|t| toast(at, t)).into_iter().chain(ask.into_iter().flatten()).chain(scan::drop_zone(a, at)).collect()
 }
 
 /// 底部的提示条，能撤销的给一个“撤销”

@@ -11,6 +11,9 @@ use windows::Win32::Foundation::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+use super::scan::Shot;
+use crate::model::scan::Seen;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Keys {
     pub ctrl: bool,
@@ -57,8 +60,13 @@ pub enum Event {
     /// 人回来了：鼠标动了一下
     Stirred,
     Far(Far),
-    /// 按了打开面板的快捷键
-    Hotkey,
+    /// 按了第几个快捷键
+    Hotkey(usize),
+    /// 剪贴板换了内容。只在等截图时听
+    Clip,
+    /// 拖着图到了上面、走开了；放下了一张
+    Drag(HWND, bool),
+    Dropped(HWND, Shot),
     /// 又开了一个 Mio
     Again,
     /// 屏幕、任务栏换了地方
@@ -100,6 +108,11 @@ pub enum Far {
     /// 第几趟取图交回来一张；这一趟都完了
     Picture(usize, Answer, Vec<u8>),
     Fetched(usize),
+    /// 第几张截图，认出来的
+    Seen(usize, Seen),
+    /// 演的时候：截好了，或者不截了
+    #[cfg(feature = "rehearse")]
+    Snipped(bool),
     /// 点了系统通知，后面是点了什么
     Clicked(String),
     /// 选好了要存到哪、要读哪个

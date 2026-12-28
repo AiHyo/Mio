@@ -1,4 +1,5 @@
 //! 外壳：收系统的事，交给应用去改数据，再把窗口重新摆一遍；应用要系统办的事也在这里办。
+pub mod clip;
 pub mod event;
 mod files;
 mod imaging;
@@ -12,6 +13,7 @@ mod play;
 mod post;
 #[cfg(feature = "rehearse")]
 pub mod rehearse;
+pub mod scan;
 mod schedule;
 mod secrets;
 mod service;
@@ -20,8 +22,8 @@ pub mod system;
 mod toast;
 pub mod tray;
 pub mod window;
-mod wire;
 pub mod worker;
+mod wire;
 
 use std::cell::RefCell;
 
@@ -29,6 +31,7 @@ use mio_core::T;
 use mio_core::database::NoteStyle;
 use mio_core::store::Store;
 use windows::Win32::Foundation::*;
+use windows::Win32::System::Ole::OleInitialize;
 use windows::Win32::System::Threading::{CreateMutexW, WaitForSingleObject};
 use windows::Win32::System::WinRT::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -39,11 +42,11 @@ use crate::App;
 use crate::art::motion::now;
 use crate::art::tray::Dot;
 use crate::model::keys::{self, Combo};
-use crate::model::nav::{Where, key};
+use crate::model::nav::{Page, Where, key};
 use crate::model::alarm::{Scene, Sight};
 use crate::model::mail::{Errand, State, Tab};
 use crate::model::note::Note;
-use crate::model::{Order, Pane};
+use crate::model::{Order, Pane, Shortcut};
 use crate::ui::host::{Do, Host};
 use crate::ui::{self, Look, Palette};
 use crate::views;
@@ -54,6 +57,7 @@ use note::Card;
 use panel::Panel;
 use pictures::Courier;
 use post::Post;
+use scan::{Reader, Shot};
 use schedule::{REMIND, Schedule};
 use service::BACKGROUND;
 use toast::{CALLED, Toasts};
@@ -75,7 +79,7 @@ pub struct Shell {
     card: Option<Card>,
     menu: Option<Menu>,
     /// 已经登记的快捷键
-    hooked: Option<Combo>,
+    hooked: [Option<Combo>; 2],
     /// 上次看时面板露出来的是什么
     sight: Sight,
     locked: bool,
@@ -83,6 +87,12 @@ pub struct Shell {
     toasts: Toasts,
     post: Post,
     couriers: Vec<Courier>,
+    /// 正在看截图的小进程，和是第几张
+    reader: Option<(usize, Reader)>,
+    /// 剪贴板里看过的那张，是它第几次换内容时的
+    looked: u32,
+    /// 等系统的截图：看见过它的界面没有、又有几次没看见了
+    snip: (bool, u32),
     /// 是系统叫起来的：不放图标，办完事就走
     brief: bool,
     /// 因为点了通知被叫起来，还没听到点的是什么
@@ -108,6 +118,10 @@ const TICK: usize = 2;
 const ALARM: usize = 3;
 /// 系统叫了起来，却迟迟没说点了什么
 const SILENT: usize = 4;
+/// 截图框好了没有，看一眼
+const SNIP: usize = 6;
+/// 面板丢了焦点，鼠标还按着：可能是去拖图来的，松手再决定收不收
+const HOLD: usize = 7;
 
 thread_local! { static SHELL: RefCell<Option<Shell>> = const { RefCell::new(None) }; }
 
@@ -137,6 +151,9 @@ pub fn run() {
 
 /// 读屏软件来问这个窗口了，马上抄一份清单给它
 pub fn hear(h: HWND) { SHELL.with(|s| if let Ok(mut s) = s.try_borrow_mut() && let Some(s) = s.as_mut() { s.speak(Some(h)); }) }
+
+/// 拖着的图能不能放在这个窗口上
+pub fn welcomes(h: HWND) -> bool { SHELL.with(|s| s.try_borrow().is_ok_and(|s| s.as_ref().is_some_and(|s| s.at(h).is_some_and(|at| s.app.takes_picture(at))))) }
 
 /// 要关机、注销了
 pub fn ending() { SHELL.with(|s| if let Ok(mut s) = s.try_borrow_mut() && let Some(s) = s.as_mut() { s.leave(); }) }
@@ -168,7 +185,7 @@ fn start() -> Result<()> {
                 return Ok(());
             }
         };
-        let mut shell = Shell { app, tray: Tray::default(), panel: None, window: None, card: None, menu: None, hooked: None, sight: Sight::Closed, locked: false, schedule: Schedule::default(), toasts: Toasts::default(), post: Post::default(), couriers: vec![], brief, called, held: false, worn: None, left: -1.0, next: None, mended: f64::MIN, stale: false, said: (0, 0), queue: None };
+        let mut shell = Shell { app, tray: Tray::default(), panel: None, window: None, card: None, menu: None, hooked: [None; 2], sight: Sight::Closed, locked: false, schedule: Schedule::default(), toasts: Toasts::default(), post: Post::default(), couriers: vec![], reader: None, looked: 0, snip: (false, 0), brief, called, held: false, worn: None, left: -1.0, next: None, mended: f64::MIN, stale: false, said: (0, 0), queue: None };
         shell.app.look = system::look();
         shell.app.mail.file = system::cache().join("mail.json");
         if !quiet { shell.app.orders.push(Order::Open); }
@@ -292,15 +309,20 @@ impl Shell {
             Event::Left(h, edit) => self.host(h, |a| a.left(edit)),
             Event::Active(h, on) => {
                 if !on && self.is_menu(h) { self.menu = None; }
-                if !on && !system::crowd() && self.panel.as_ref().is_some_and(|p| p.host.hwnd == h && !p.is_closing()) {
+                if !on && !system::crowd() && self.at(h) == Some(Where::Panel) {
+                    if system::is_pressing() && self.app.takes_picture(Where::Panel) {
+                        unsafe { SetTimer(Some(HOME.get()), HOLD, 40, None) };
+                        return Ok(());
+                    }
                     self.left = now();
                     self.close()?;
                 }
-                if !on && self.is_window(h) { self.stale |= std::mem::take(&mut self.app.manage.recording); }
+                if !on && self.is_window(h) { self.stale |= self.app.manage.recording.take().is_some(); }
                 // 可能刚从系统设置里回来
                 if on && self.is_window(h) {
                     self.stale |= self.ask();
                     self.learn();
+                    self.peek();
                 }
                 Ok(())
             }
@@ -331,6 +353,29 @@ impl Shell {
             Event::Timer(h, SILENT) if h == HOME.get() => {
                 let _ = unsafe { KillTimer(Some(h), SILENT) };
                 self.called = false;
+                Ok(())
+            }
+            Event::Timer(h, SNIP) if h == HOME.get() => self.await_snip(),
+            Event::Timer(h, HOLD) if h == HOME.get() => {
+                if system::is_pressing() || self.app.scan.over.is_some() { return Ok(()); }
+                let _ = unsafe { KillTimer(Some(h), HOLD) };
+                let front = unsafe { GetForegroundWindow() };
+                if self.panel.as_ref().is_none_or(|p| p.host.hwnd == front) || self.app.scan.reading.is_some() { return Ok(()); }
+                self.left = now();
+                self.close()
+            }
+            Event::Clip => {
+                if self.app.scan.snip.is_some() && clip::has_picture() { self.snipped(true) } else { Ok(()) }
+            }
+            Event::Drag(h, on) => {
+                self.app.scan.over = self.at(h).filter(|_| on);
+                self.stale = true;
+                Ok(())
+            }
+            Event::Dropped(h, shot) => {
+                let Some(at) = self.at(h).filter(|at| self.app.takes_picture(*at)) else { return Ok(()) };
+                let _ = unsafe { SetForegroundWindow(h) };
+                self.study(at, shot);
                 Ok(())
             }
             Event::Timer(h, panel::LATE) => {
@@ -375,7 +420,11 @@ impl Shell {
                 self.menu = Some(Menu::open(&self.app, x, y)?);
                 Ok(())
             }
-            Event::Tray(NIN_SELECT | NIN_KEYSELECT, ..) | Event::Hotkey => self.turn(),
+            Event::Hotkey(1) => {
+                self.app.orders.push(Order::Snap);
+                Ok(())
+            }
+            Event::Tray(NIN_SELECT | NIN_KEYSELECT, ..) | Event::Hotkey(_) => self.turn(),
             Event::Tray(..) => Ok(()),
             Event::Taskbar => {
                 self.tray.again();
@@ -414,6 +463,8 @@ impl Shell {
                 self.app.stay();
                 Ok(())
             }
+            #[cfg(feature = "rehearse")]
+            Event::Far(Far::Snipped(taken)) => self.snipped(taken),
             Event::Far(Far::Press(h, id)) => {
                 let act = self.host(HWND(h as _), |a| a.press(id))?;
                 let chosen = act.is_some() && self.is_menu(HWND(h as _));
@@ -448,6 +499,8 @@ impl Shell {
     #[cfg(feature = "rehearse")]
     pub fn top(&mut self) -> Option<&mut Host> { self.hosts().next() }
     fn is_menu(&self, h: HWND) -> bool { self.menu.as_ref().is_some_and(|m| m.host.hwnd == h) }
+    /// 是面板还是管理窗口
+    fn at(&self, h: HWND) -> Option<Where> { if self.is_window(h) { Some(Where::Window) } else { self.panel.as_ref().filter(|p| p.host.hwnd == h && !p.is_closing()).map(|_| Where::Panel) } }
     fn is_window(&self, h: HWND) -> bool { self.window.as_ref().is_some_and(|w| w.host.hwnd == h) }
 
     /// 先把输入框收尾的事做了，再做点的这一件
@@ -490,8 +543,7 @@ impl Shell {
                 self.ring()?;
             }
             self.deal()?;
-            if !std::mem::take(&mut self.stale) { break; }
-            self.render()?;
+            if std::mem::take(&mut self.stale) { self.render()?; } else if self.app.orders.is_empty() { break; }
         }
         if self.brief && !self.called && self.card.is_none() && !self.held { window::leave(); }
         Ok(())
@@ -618,7 +670,7 @@ impl Shell {
 
     fn key(&mut self, h: HWND, code: VIRTUAL_KEY, keys: Keys) -> Result<()> {
         let window = self.is_window(h);
-        if window && self.app.manage.recording { return self.record(code, keys); }
+        if window && let Some(which) = self.app.manage.recording { return self.record(which, code, keys); }
         let Some(host) = self.hosts().find(|x| x.hwnd == h) else { return Ok(()) };
         let (used, act) = host.key(code, keys)?;
         if self.is_menu(h) {
@@ -639,6 +691,7 @@ impl Shell {
             VK_N if keys.ctrl => if window && self.app.manage.pane == Pane::Cards { self.app.add_card(at) } else { self.app.add(at) },
             VK_OEM_COMMA if keys.ctrl => self.app.orders.push(Order::Manage((!window && self.app.tab == Tab::Mail).then_some(Pane::Mail))),
             VK_F if keys.ctrl && window && self.app.manage.pane == Pane::Subs && self.app.window.pages.is_empty() => self.app.window.focus = Some(key("search")),
+            VK_V if keys.ctrl => if clip::is_picture() { self.app.paste_picture(at) },
             VK_Z if keys.ctrl => { self.app.undo_last(at); }
             VK_W if keys.ctrl => return if window { self.shut() } else { self.close() },
             _ => {}
@@ -647,7 +700,7 @@ impl Shell {
     }
 
     /// 正在录快捷键：Esc 不改了，退格清掉，只按着 Ctrl、Alt 还没按别的时接着等
-    fn record(&mut self, code: VIRTUAL_KEY, keys: Keys) -> Result<()> {
+    fn record(&mut self, which: Shortcut, code: VIRTUAL_KEY, keys: Keys) -> Result<()> {
         let held = [(keys.alt, keys::ALT), (keys.ctrl, keys::CTRL), (keys.shift, keys::SHIFT), (keys.win, keys::WIN)].into_iter().filter(|x| x.0).map(|x| x.1).sum();
         let new = match code {
             VK_ESCAPE => None,
@@ -657,8 +710,8 @@ impl Shell {
                 None => return Ok(()),
             },
         };
-        self.app.manage.recording = false;
-        self.app.orders.extend(new.map(Order::Hotkey));
+        self.app.manage.recording = None;
+        self.app.orders.extend(new.map(|n| Order::Hotkey(which, n)));
         self.stale = true;
         Ok(())
     }
@@ -668,16 +721,21 @@ impl Shell {
 
     /// 快捷键跟上设置。正在录新的时先松开，不然按了收不到
     fn hook(&mut self) {
-        let want = self.app.settings().hotkey.as_deref().and_then(Combo::read).filter(|_| !self.brief && !self.app.manage.recording);
-        if want == self.hooked { return; }
-        self.app.blocked = !service::hook(want);
-        self.hooked = want;
+        for which in [Shortcut::Open, Shortcut::Snip] {
+            let (i, want) = (which as usize, self.app.shortcut(which).filter(|_| !self.brief && self.app.manage.recording.is_none()));
+            if want == self.hooked[i] { continue; }
+            self.app.blocked[i] = !service::hook(i, want);
+            self.hooked[i] = want;
+        }
     }
 
     /// 别的线程办完的事
     fn far(&mut self, f: Far) {
         let a = &mut self.app;
         match f {
+            Far::Seen(turn, seen) => a.seen(turn, seen),
+            #[cfg(feature = "rehearse")]
+            Far::Snipped(_) => {}
             Far::Clicked(words) => {
                 self.called = false;
                 a.clicked(&words);
@@ -722,6 +780,8 @@ impl Shell {
         if self.queue.is_none() {
             let o = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA };
             self.queue = Some(unsafe { CreateDispatcherQueueController(o)? });
+            // 拖东西进来要用
+            let _ = unsafe { OleInitialize(None) };
         }
         Ok(())
     }
@@ -739,10 +799,13 @@ impl Shell {
         if resume { self.app.resume(); }
         self.app.check_mail(false);
         self.app.drop_fresh();
+        self.peek();
         self.toasts.clear_mail();
         // 人来了，就不走了
         self.brief = false;
-        self.panel = Some(Panel::open(&self.app, views::panel, self.app.look)?);
+        let panel = Panel::open(&self.app, views::panel, self.app.look)?;
+        clip::welcome(panel.host.hwnd);
+        self.panel = Some(panel);
         self.stale = true;
         Ok(())
     }
@@ -767,6 +830,7 @@ impl Shell {
         self.app.refresh_day();
         self.ready()?;
         self.window = Some(Manager::open(&self.app)?);
+        if let Some(w) = &self.window { clip::welcome(w.host.hwnd); }
         Ok(())
     }
     /// 关掉管理窗口
@@ -776,6 +840,41 @@ impl Shell {
         self.owed();
         self.app.leave_window();
         self.window = None;
+        Ok(())
+    }
+
+    // ---- 看截图 ----
+
+    /// 开一个小进程去看。看完了由 Far::Seen 送回来
+    fn study(&mut self, at: Where, shot: Shot) {
+        let turn = self.app.start_scan(at);
+        self.reader = Some((turn, Reader::new(turn, shot, self.app.today, Tray::dock().scale)));
+        self.stale = true;
+    }
+    /// 添加页露着的话，看看剪贴板里有没有新的图
+    fn peek(&mut self) {
+        if ![Where::Panel, Where::Window].iter().any(|w| self.app.nav(*w).top() == Some(Page::Add)) { return; }
+        let clip = clip::has_picture() && clip::turn() != self.looked;
+        self.stale |= std::mem::replace(&mut self.app.scan.clip, clip) != clip;
+    }
+    /// 截图的界面还开着没有。开过又没了，剪贴板也没动静，就是不截了
+    fn await_snip(&mut self) -> Result<()> {
+        let there = system::is_snipping();
+        self.snip = if there { (true, 0) } else { (self.snip.0, self.snip.1 + 1) };
+        if self.snip.1 < if self.snip.0 { 5 } else { 32 } { return Ok(()); }
+        self.snipped(false)
+    }
+    /// 截好了，或者不截了
+    fn snipped(&mut self, taken: bool) -> Result<()> {
+        system::watch_clip(HOME.get(), false);
+        let _ = unsafe { KillTimer(Some(HOME.get()), SNIP) };
+        let shot = if taken { clip::picture() } else { None };
+        self.looked = clip::turn();
+        if self.app.scan.snip.as_ref().is_some_and(|s| s.at == Where::Panel && (taken || s.back)) { self.lift(false)?; }
+        let Some(at) = self.app.unsnip(taken) else { return Ok(()) };
+        if at == Where::Window && let Some(w) = &self.window { w.front(); }
+        self.stale = true;
+        if let Some(s) = shot { self.study(at, s); }
         Ok(())
     }
 
@@ -811,14 +910,14 @@ impl Shell {
                 system::visit("ms-settings:taskbar");
                 Ok(())
             }
-            Order::Hotkey(new) => {
-                let combo = new.as_deref().and_then(Combo::read);
-                if !service::hook(combo) {
+            Order::Hotkey(which, new) => {
+                let (i, combo) = (which as usize, new.as_deref().and_then(Combo::read));
+                if !service::hook(i, combo) {
                     self.app.say(Some(Where::Window), T!("这个快捷键被别的应用占用了"), None);
-                    self.hooked = None;
+                    self.hooked[i] = None;
                 } else {
-                    self.app.set(|s| s.hotkey = new.clone());
-                    (self.hooked, self.app.blocked) = (combo, false);
+                    self.app.set(|s| match which { Shortcut::Open => s.hotkey = new.clone(), Shortcut::Snip => s.scan_key = new.clone().unwrap_or_default() });
+                    (self.hooked[i], self.app.blocked[i]) = (combo, false);
                 }
                 self.stale = true;
                 Ok(())
@@ -831,6 +930,41 @@ impl Shell {
                 // 人不在电脑前，等鼠标动了再从头数
                 if system::idle() > 20.0 { system::watch_mouse(HOME.get(), true) } else { self.app.fold() }
                 self.stale = true;
+                Ok(())
+            }
+            Order::Peek => {
+                self.peek();
+                Ok(())
+            }
+            Order::Snap => {
+                self.app.snip(Where::Panel);
+                Ok(())
+            }
+            Order::Snip(at) => {
+                // 先让开，免得挡着要截的，或者把自己截进去
+                if at == Where::Panel { self.drop_panel(); } else if let Some(w) = &self.window { let _ = unsafe { ShowWindow(w.host.hwnd, SW_MINIMIZE) }; }
+                self.snip = (false, 0);
+                #[cfg(feature = "rehearse")]
+                if system::crowd() {
+                    play::snip();
+                    return Ok(());
+                }
+                system::watch_clip(HOME.get(), true);
+                unsafe { SetTimer(Some(HOME.get()), SNIP, 250, None) };
+                system::visit("ms-screenclip:");
+                Ok(())
+            }
+            Order::Paste(at) => {
+                self.looked = clip::turn();
+                match clip::picture() {
+                    Some(s) => self.study(at, s),
+                    None => self.app.say(Some(at), T!("剪贴板里没有图。先截下账单，再来粘贴"), None),
+                }
+                self.stale = true;
+                Ok(())
+            }
+            Order::Halt(turn) => {
+                if self.reader.as_ref().is_some_and(|r| r.0 == turn) { self.reader = None; }
                 Ok(())
             }
             Order::Close => self.close(),

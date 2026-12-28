@@ -6,6 +6,7 @@ pub mod keys;
 pub mod mail;
 pub mod nav;
 pub mod note;
+pub mod scan;
 #[cfg(test)]
 mod tests;
 
@@ -30,6 +31,7 @@ use crate::ui::parts::Look as Style;
 use crate::ui::{ACCENT, Look};
 use mail::{Errand, MailBox, Reading, Tab};
 use nav::{Ask, Choice, Nav, Where};
+use scan::Scanner;
 use note::Show;
 
 /// 管理窗口左边的目录
@@ -55,11 +57,18 @@ pub struct Manage {
     pub search: String,
     /// 正在改名的分组：是不是银行卡的分组、原名、写到哪了
     pub renaming: Option<(bool, String, String)>,
-    /// 正在等人按快捷键
-    pub recording: bool,
+    /// 正在等人按哪一个快捷键
+    pub recording: Option<Shortcut>,
     /// 连接 Gmail 时填的
     pub address: String,
     pub password: String,
+}
+
+/// 两个快捷键：打开面板、截图
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Shortcut {
+    Open,
+    Snip,
 }
 
 /// 要外壳去办的事
@@ -93,8 +102,16 @@ pub enum Order {
     TryMail,
     /// 卡片停够时间了：人在就收起来，不在就等人回来
     Expire,
-    /// 换打开面板的快捷键
-    Hotkey(Option<String>),
+    /// 换快捷键
+    Hotkey(Shortcut, Option<String>),
+    /// 看看剪贴板里有没有图
+    Peek,
+    /// 从快捷键、右键菜单来的截图；从哪边点的截图；看剪贴板里的图
+    Snap,
+    Snip(Where),
+    Paste(Where),
+    /// 第几张不用看了
+    Halt(usize),
     Quit,
 }
 
@@ -125,6 +142,9 @@ pub enum Tag {
     Read,
     Eye,
     Greet,
+    /// 截图：看完了、填好的几格亮一会儿
+    Scan,
+    Lit,
 }
 
 pub struct App {
@@ -135,6 +155,7 @@ pub struct App {
     pub manage: Manage,
     pub tab: Tab,
     pub mail: MailBox,
+    pub scan: Scanner,
     /// 开着的那封信；和收起面板前看着的那封，记到什么时候
     pub reading: Option<Reading>,
     glance: Option<(Letter, Moment)>,
@@ -154,7 +175,7 @@ pub struct App {
     pub login: Option<bool>,
     pub pinned: Option<bool>,
     /// 存着的快捷键被别的应用占了
-    pub blocked: bool,
+    pub blocked: [bool; 2],
     /// 系统允不允许发通知
     pub notes: Option<bool>,
     /// 猫送来的卡片
@@ -193,6 +214,7 @@ impl App {
             manage: Manage::default(),
             tab: Tab::default(),
             mail: MailBox::default(),
+            scan: Scanner::default(),
             reading: None,
             glance: None,
             scale: 1.0,
@@ -202,7 +224,7 @@ impl App {
             over: None,
             eyed: None,
             stamp: None,
-            blocked: false,
+            blocked: [false; 2],
             login: None,
             pinned: None,
             notes: None,
@@ -280,8 +302,9 @@ impl App {
     pub fn show_pane(&mut self, pane: Pane) {
         self.hush(Where::Window);
         self.window.rest();
+        self.left_scan(Where::Window);
         self.manage.pane = pane;
-        self.manage.recording = false;
+        self.manage.recording = None;
         if pane == Pane::Mail && self.manage.address.is_empty() { self.manage.address = self.settings().mail_account.clone().unwrap_or_default(); }
         self.over = None;
     }
@@ -294,7 +317,7 @@ impl App {
         self.manage.search.clear();
         self.manage.password.clear();
         self.mail.leave_form();
-        (self.manage.recording, self.over, self.memory) = (false, None, None);
+        (self.manage.recording, self.over, self.memory) = (None, None, None);
         self.flush();
     }
     /// 刚改过、还没落盘的，马上写
@@ -302,6 +325,9 @@ impl App {
         if self.is_waiting(Tag::Save) { self.save(); }
         if self.is_waiting(Tag::Mail) { self.save_mail(); }
     }
+
+    /// 哪个快捷键存着什么
+    pub fn shortcut(&self, which: Shortcut) -> Option<keys::Combo> { keys::Combo::read(match which { Shortcut::Open => self.settings().hotkey.as_deref()?, Shortcut::Snip => &self.settings().scan_key }) }
 
     pub fn after(&mut self, seconds: f64, tag: Tag, act: impl Fn(&mut Self) + 'static) {
         self.cancel(tag);

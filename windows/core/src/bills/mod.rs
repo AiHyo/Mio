@@ -4,6 +4,7 @@ pub mod eye;
 mod facts;
 mod page;
 mod scan;
+pub mod wire;
 
 use std::ops::Range;
 use std::sync::LazyLock;
@@ -18,7 +19,7 @@ use crate::subscription::Cycle;
 use facts::{Moment, Price, Rhythm};
 
 /// 从账单页上认出来的一个订阅。没把握的都空着，让人自己填
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, PartialEq, Debug, Default)]
 pub struct Bill {
     pub name: String,
     pub brand: Option<&'static str>,

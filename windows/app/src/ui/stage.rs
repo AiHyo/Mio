@@ -33,7 +33,7 @@ impl Plate {
     fn of(n: &Node, dim: f32) -> Option<Self> {
         let thin = |x: Option<(Color, f32)>| x.map_or((Color::CLEAR, 0), |(c, w)| (c.alpha(dim), w.to_bits()));
         let p = Self { bg: n.bg.alpha(dim), stroke: thin(n.stroke), under: thin(n.under), radius: n.radius.to_bits(), shadow: n.shadow };
-        (n.fade.is_none() && (p.bg.a() > 0.0 || p.stroke.0.a() > 0.0 || p.under.0.a() > 0.0 || p.shadow)).then_some(p)
+        (n.fade.is_none() && !n.dashed && (p.bg.a() > 0.0 || p.stroke.0.a() > 0.0 || p.under.0.a() > 0.0 || p.shadow)).then_some(p)
     }
     fn plain(bg: Color, radius: f32) -> Self { Self { bg, stroke: (Color::CLEAR, 0), under: (Color::CLEAR, 0), radius: radius.to_bits(), shadow: false } }
     /// 影子往外伸多远
@@ -45,7 +45,7 @@ fn board(n: &Node, at: Rect, dim: f32, to: &mut Vec<Paint>) {
     let radius = n.radius.min(at.w / 2.0).min(at.h / 2.0);
     if let (Some(halo), Some(end)) = (n.slant, n.fade) { to.push(Paint::Slant { at, radius, color: n.bg.alpha(dim), to: end.alpha(dim), halo }); } else if n.bg.a() > 0.0 { to.push(Paint::Fill { at, radius, color: n.bg.alpha(dim), to: n.fade.unwrap_or(n.bg).alpha(dim) }); }
     if let Some((c, width)) = n.under { to.push(Paint::Under { at, radius, color: c.alpha(dim), width }); }
-    if let Some((c, width)) = n.stroke { to.push(Paint::Ring { at, radius, color: c.alpha(dim), width }); }
+    if let Some((c, width)) = n.stroke { to.push(Paint::Ring { at, radius, color: c.alpha(dim), width, dashed: n.dashed }); }
 }
 
 struct Art {
@@ -214,6 +214,17 @@ impl Stage {
         v.StartAnimation(h!("Opacity"), &a)
     }
 
+    /// 从左边外面扫到右边外面
+    fn run(&self, v: &ContainerVisual, from: f32, to: f32) -> Result<()> {
+        let c = &self.gfx.compositor;
+        let (a, ease) = (c.CreateScalarKeyFrameAnimation()?, c.CreateCubicBezierEasingFunction(Vector2 { x: 0.42, y: 0.0 }, Vector2 { x: 0.58, y: 1.0 })?);
+        a.InsertKeyFrame(0.0, from)?;
+        a.InsertKeyFrameWithEasingFunction(1.0, to, &ease)?;
+        a.SetDuration(span(1.25))?;
+        a.SetIterationBehavior(AnimationIterationBehavior::Forever)?;
+        v.StartAnimation(h!("Offset.X"), &a)
+    }
+
     fn swell(&self, v: &impl Interface, center: Vector3, from: Option<f32>, to: f32, s: Spring, wait: f32) -> Result<()> {
         let v: Visual = v.cast()?;
         v.SetCenterPoint(center)?;
@@ -248,7 +259,7 @@ impl Stage {
         }
         paints.push(Paint::Fill { at, radius, color: p.bg, to: p.bg });
         if p.under.1 != 0 { paints.push(Paint::Under { at, radius, color: p.under.0, width: f32::from_bits(p.under.1) }); }
-        if p.stroke.1 != 0 { paints.push(Paint::Ring { at, radius, color: p.stroke.0, width: f32::from_bits(p.stroke.1) }); }
+        if p.stroke.1 != 0 { paints.push(Paint::Ring { at, radius, color: p.stroke.0, width: f32::from_bits(p.stroke.1), dashed: false }); }
         self.gfx.draw(&surface, None, self.scale, (0.0, 0.0), |ctx| self.gfx.paint(ctx, &paints, self.scale))?;
         let source = self.gfx.compositor.CreateSurfaceBrushWithSurface(&surface)?;
         source.SetStretch(CompositionStretch::Fill)?;
@@ -339,8 +350,9 @@ impl Stage {
                 self.fade(&v, n.opacity, 0.16, f64::from(e.wait))?;
             }
             if n.breathe && !self.calm { self.breathe(&v)?; }
+            if let Kind::Beam(_, far) = n.kind { if self.calm { v.SetIsVisible(false)?; } else { self.run(&v, at.x - size.x, at.x + self.px(far))?; } }
         } else {
-            if at != l.at { if moving { self.slide(&v, at, spring, 0.0)? } else { v.SetOffset(at)? } }
+            if at != l.at && !matches!(n.kind, Kind::Beam(..)) { if moving { self.slide(&v, at, spring, 0.0)? } else { v.SetOffset(at)? } }
             if size != l.size { if moving { self.stretch(&v, size, spring)? } else { v.SetSize(size)? } }
             if n.opacity != l.opacity { if animated { self.fade(&v, n.opacity, 0.16, 0.0)? } else { v.SetOpacity(n.opacity)? } }
         }
@@ -375,7 +387,7 @@ impl Stage {
 
         // 上面画的字和图
         let (mut paints, mut kids) = (vec![], vec![]);
-        gather(n, (r.x, r.y), dim, n.fade.is_none(), editing, &mut paints, &mut kids);
+        gather(n, (r.x, r.y), dim, n.fade.is_none() && !n.dashed, editing, &mut paints, &mut kids);
         kids.sort_by_key(|(k, _)| k.z);
         self.art(&mut l, paints)?;
         if let Kind::Cat { coat, pose, whole } = n.kind { self.puppet(n, &l, coat, pose, whole)?; }
@@ -710,6 +722,7 @@ fn gather<'a>(n: &'a Node, origin: (f32, f32), dim: f32, bare: bool, editing: Op
             for s in &mut rich.spans { s.color = s.color.alpha(dim); }
             paints.push(Paint::Prose { at: inner, rich });
         }
+        Kind::Beam(color, _) => paints.push(Paint::Beam { at, color: color.alpha(dim) }),
         Kind::Icon(i) => {
             let spot = Rect::new(inner.x + (inner.w - i.size) / 2.0, inner.y + (inner.h - i.size) / 2.0, i.size, i.size);
             paints.push(Paint::Path { at: spot, path: i.path, canvas: i.canvas, origin: i.origin, color: i.color.alpha(dim), line: i.line });

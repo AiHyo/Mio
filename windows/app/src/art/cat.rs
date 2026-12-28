@@ -16,6 +16,8 @@ pub enum Pose {
     Joy,
     Mail,
     Sad,
+    /// 正在看东西：左看看右看看
+    Read,
 }
 
 /// 被摸着：往一边靠（1 是右，-1 是左，0 是不动身子只眯眼），或者笑开了
@@ -153,6 +155,8 @@ enum Later {
     Rub(f32),
     Doze,
     Blink,
+    /// 往哪边看
+    Scan(f32),
 }
 
 /// 接下来什么时候要再画
@@ -275,6 +279,7 @@ impl Cat {
             self.visit += 1;
             self.pats = 0;
             self.change(t, |c| (c.pose, c.touch) = (pose, None));
+            self.read(t);
         }
     }
 
@@ -446,6 +451,12 @@ impl Cat {
         self.later.push((t + between(4.5, 9.5), None, Later::Blink));
     }
 
+    /// 看东西的话，开始左右来回看
+    fn read(&mut self, t: f64) {
+        self.later.retain(|l| !matches!(l.2, Later::Scan(_)));
+        if self.pose == Pose::Read && !self.calm { self.later.push((t, None, Later::Scan(1.0))); }
+    }
+
     fn blink(&mut self, t: f64) {
         if self.calm || self.touch.is_some() || self.pose == Pose::Joy { return; }
         if self.pose != Pose::Sleep && chance() < 0.7 {
@@ -457,7 +468,10 @@ impl Cat {
 
     /// 眼睛和头跟着指针转一点。坐标是画布上的
     pub fn follow(&mut self, x: f32, y: f32, t: f64) {
-        if self.touch.is_some() || !matches!(self.pose, Pose::Awake | Pose::Mail) || self.calm { return; }
+        if matches!(self.pose, Pose::Awake | Pose::Mail) { self.gaze(x, y, t); }
+    }
+    fn gaze(&mut self, x: f32, y: f32, t: f64) {
+        if self.touch.is_some() || self.calm { return; }
         let (dx, dy) = (x - MIDDLE.0, y - MIDDLE.1);
         let far = dx.hypot(dy).max(1.0);
         let k = (far / 200.0).min(1.0);
@@ -495,6 +509,10 @@ impl Cat {
                 }
                 Later::Rub(amount) => self.stand(amount, RUBBING, true, t),
                 Later::Doze => if self.mood() == Pose::Sleep { self.look(false, t) },
+                Later::Scan(side) => {
+                    self.gaze(MIDDLE.0 + side * 200.0, MIDDLE.1 + 70.0, t);
+                    self.later.push((t + 0.62, None, Later::Scan(-side)));
+                }
                 Later::Blink => {
                     self.blink(t);
                     self.live(t);

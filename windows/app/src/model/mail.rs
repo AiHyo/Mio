@@ -626,8 +626,10 @@ impl App {
         self.cancel(Tag::Eye);
         (self.tab, self.eyed) = (Tab::Subs, None);
     }
+    pub(super) fn forget_glance(&mut self) { self.glance = None; }
     /// 打开面板：接着看刚才那封，或者接着填上次没填完的
     pub fn resume(&mut self) {
+        if self.resume_scan() { return; }
         match self.glance.take().filter(|g| g.1 > self.now()) {
             Some((l, _)) => {
                 self.tab = Tab::Mail;

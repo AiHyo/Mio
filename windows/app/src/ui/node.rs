@@ -169,6 +169,8 @@ pub enum Kind {
     Rich(Rich),
     Icon(Icon),
     Picture(Rc<Print>),
+    /// 一道光，从左扫到右，来回不停。后面是要走多远
+    Beam(Color, f32),
     Field(Field),
     Scroll,
     Cat { coat: Coat, pose: Pose, whole: bool },
@@ -291,6 +293,8 @@ pub struct Node {
     pub asleep: bool,
     /// 一明一暗地等着
     pub breathe: bool,
+    /// 描边画成虚线
+    pub dashed: bool,
     /// 链接占上级那段字里的第几个到第几个；折了行就不是一整块，按这几块算
     pub part: Option<(u32, u32)>,
     /// 链接去哪，右键能复制
@@ -386,6 +390,7 @@ fn node(kind: Kind, kids: impl Put) -> Node {
         lazy: false,
         asleep: false,
         breathe: false,
+        dashed: false,
         part: None,
         address: None,
         spots: vec![],
@@ -421,6 +426,7 @@ pub fn rich(spans: Vec<Span>, links: Vec<Node>) -> Node {
 pub fn prose(words: impl AsRef<str>, size: f32, weight: u16, color: Color) -> Node { rich(vec![Span { words: words.as_ref().into(), size, weight, color, mono: false }], vec![]) }
 /// 一段字里的链接，占第几个到第几个
 pub fn link(part: (u32, u32), words: impl AsRef<str>) -> Node { Node { part: Some(part), ..node(Kind::Row, ()) }.label(words) }
+pub fn beam(color: Color, wide: f32, far: f32) -> Node { Node { layer: true, ..node(Kind::Beam(color, far), ()) }.w(wide) }
 pub fn picture(print: Rc<Print>) -> Node { Node { layer: true, ..node(Kind::Picture(print), ()) } }
 pub fn icon(path: &'static str, size: f32) -> Node { node(Kind::Icon(Icon { path, canvas: 24.0, origin: (0.0, 0.0), size, color: super::palette().fg, line: 1.7 }), ()) }
 pub fn field(value: &str, hint: impl AsRef<str>, change: impl Fn(&mut App, String) + 'static) -> Node {
@@ -518,6 +524,7 @@ impl Node {
     pub fn trap(self) -> Self { Self { trap: true, ..self } }
     pub fn covered(self, covered: bool) -> Self { Self { covered, ..self } }
     pub fn lazy(self) -> Self { Self { lazy: true, layer: true, ..self } }
+    pub fn dashed(self) -> Self { Self { dashed: true, ..self } }
     pub fn breathe(self) -> Self { Self { breathe: true, layer: true, ..self } }
     /// 开着的时候从自己这里弹出来
     pub fn pop(self, open: bool, align: Align, close: impl Fn(&mut App) + 'static, node: impl FnOnce() -> Node) -> Self {

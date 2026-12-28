@@ -27,6 +27,7 @@ impl Node {
                 (s.w, s.h)
             }
             Kind::Picture(p) => (p.across as f32, p.down as f32),
+            Kind::Beam(..) => (0.0, 0.0),
             Kind::Icon(i) => (i.size, i.size),
             Kind::Field(f) => (if inner.is_finite() { inner } else { 120.0 }, f.text.height),
             Kind::Cat { whole, .. } => {

@@ -32,10 +32,12 @@ impl App {
             Page::New => self.nav(at).draft.as_ref().is_some_and(|d| !Cycle::PRESETS.contains(&d.sub.cycle)),
             Page::Edit(id) => self.db.sub(id).is_some_and(|s| !Cycle::PRESETS.contains(&s.cycle)),
             Page::Card(id) => self.card(id).is_some_and(|c| !c.brand().is_empty() && !is_known_card(c.brand())),
-            Page::Add | Page::Letter(_) => false,
+            Page::Add | Page::Found | Page::Letter(_) => false,
         };
         self.nav_mut(at).go(Sheet::new(page, custom));
         self.over = None;
+        self.left_scan(at);
+        if page == Page::Add { self.orders.push(Order::Peek); }
         self.aim(at, page);
     }
 
@@ -57,6 +59,8 @@ impl App {
     pub fn pop(&mut self, at: Where) {
         self.cancel(Tag::Focus(at));
         self.nav_mut(at).pop();
+        self.left_scan(at);
+        if self.nav(at).top().is_none() { self.scan.miss = None; }
         if at == Where::Panel && !self.panel.pages.iter().any(|s| matches!(s.page, Page::Letter(_))) { self.close_letter(); }
     }
 
@@ -242,19 +246,20 @@ impl App {
         let mut sub = Subscription::new(name, line.and_then(|l| l.amount).unwrap_or_default(), &currency, cycle, day.unwrap_or(self.today), self.settings().default_leads(cycle, false));
         sub.icon = icon.or_else(|| line.and_then(|l| l.brand)).map(Into::into);
         sub.month_day = line.and_then(|l| l.month_day);
-        Draft { sub, dated: day.is_some() }
+        Draft::new(sub, day.is_some())
     }
     pub fn start(&mut self, draft: Draft, at: Where) {
         self.nav_mut(at).draft = Some(draft);
         self.push(at, Page::New);
     }
 
-    pub fn is_ready(&self, at: Where) -> bool { self.nav(at).draft.as_ref().is_some_and(|d| d.dated && d.sub.is_complete()) }
+    pub fn is_ready(&self, at: Where) -> bool { self.nav(at).draft.as_ref().is_some_and(|d| d.dated && d.cycled && d.priced && d.sub.is_complete()) }
 
     /// 点了“添加”
     pub fn finish(&mut self, at: Where) {
         if !self.is_ready(at) { return; }
-        let mut s = self.nav_mut(at).draft.take().unwrap().sub;
+        let d = self.nav_mut(at).draft.take().unwrap();
+        let (mut s, row) = (d.sub, d.row);
         s.name = s.name.trim().into();
         s.since = Some(self.now());
         // 草稿收着的时候，那张卡可能删掉了
@@ -264,8 +269,12 @@ impl App {
         self.changed(false);
         self.smile(1.9);
         let nav = self.nav_mut(at);
-        nav.wipe();
-        nav.reveal = Some(key(id));
+        if let Some(f) = row.and_then(|i| nav.found.get_mut(i)) { f.added = true; }
+        // 一张截图里有好几个的，加完一个回到那张单子上接着加
+        if row.is_some() && nav.found.iter().any(|f| !f.added) { nav.pop(); } else {
+            nav.wipe();
+            nav.reveal = Some(key(id));
+        }
         if at == Where::Panel {
             self.close_letter();
             self.tab = Tab::Subs;
@@ -273,6 +282,7 @@ impl App {
         self.manage.ended = false;
         self.say(Some(at), T!("已添加 %@", &name), Some(Rc::new(move |a| {
             a.db.subscriptions.retain(|s| s.id != id);
+            if let Some(f) = row.and_then(|i| a.nav_mut(at).found.get_mut(i)) { f.added = false; }
             a.changed(false);
         })));
     }
@@ -321,6 +331,7 @@ impl App {
             s.set_cycle(c, today, now);
             s.leads = settings.default_leads(c, s.trial);
         });
+        if page == Page::New && let Some(d) = &mut self.nav_mut(at).draft { d.cycled = true; }
     }
     pub fn set_date(&mut self, at: Where, page: Page, day: Day) {
         let now = self.now();
@@ -335,6 +346,11 @@ impl App {
             s.set_trial(on, today, now);
             s.leads = settings.default_leads(s.cycle, on);
         });
+    }
+    pub fn set_currency(&mut self, at: Where, page: Page, code: &str) {
+        self.edit(at, page, false, |s| s.currency = code.into());
+        if page == Page::New && let Some(d) = &mut self.nav_mut(at).draft { (d.priced, d.chosen) = (true, Some(code.into())); }
+        if self.editing(at, page).is_some_and(|s| s.amount.is_positive()) && let Some(x) = self.nav_mut(at).sheet_mut(page) { x.clear(Slot::Amount); }
     }
     pub fn toggle_lead(&mut self, at: Where, page: Page, d: i64) { self.edit(at, page, false, |s| toggle(&mut s.leads, d)); }
 

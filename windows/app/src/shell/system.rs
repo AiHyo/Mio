@@ -18,9 +18,10 @@ use windows::Win32::System::Ole::CF_UNICODETEXT;
 use windows::Win32::System::Registry::*;
 use windows::Win32::System::RemoteDesktop::*;
 use windows::Win32::System::SystemInformation::GetTickCount;
+use windows::Win32::System::Threading::{OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
 use windows::Win32::System::Time::*;
 use windows::Win32::UI::Controls::*;
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetLastInputInfo, LASTINPUTINFO, VK_LBUTTON};
 use windows::Win32::UI::Input::*;
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::*;
@@ -161,6 +162,24 @@ pub fn busy() -> (bool, bool) {
 }
 /// 锁屏、解锁时来说一声
 pub fn watch_session(home: HWND) { let _ = unsafe { WTSRegisterSessionNotification(home, NOTIFY_FOR_THIS_SESSION) }; }
+
+/// 鼠标左键正按着，不管按在哪个窗口上
+pub fn is_pressing() -> bool { unsafe { GetAsyncKeyState(i32::from(VK_LBUTTON.0)) < 0 } }
+/// 系统的截图界面是不是正开着。头一次用时，它会先让 PickerHost 问一句许可
+pub fn is_snipping() -> bool {
+    unsafe {
+        let mut pid = 0;
+        GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut pid));
+        let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return false };
+        let (mut name, mut n) = ([0; 520], 520);
+        let known = QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, PWSTR(name.as_mut_ptr()), &mut n).is_ok();
+        let _ = CloseHandle(p);
+        let name = String::from_utf16_lossy(&name[..n as usize]);
+        known && ["SnippingTool.exe", "ScreenClippingHost.exe", "PickerHost.exe"].iter().any(|x| name.ends_with(x))
+    }
+}
+/// 剪贴板换了内容就来说一声。只在等截图时听
+pub fn watch_clip(home: HWND, on: bool) { let _ = unsafe { if on { AddClipboardFormatListener(home) } else { RemoveClipboardFormatListener(home) } }; }
 
 /// 多少秒没碰键盘鼠标了
 pub fn idle() -> f64 {

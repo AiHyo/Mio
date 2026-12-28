@@ -1,10 +1,11 @@
 //! 面板或窗口里的一叠页面，加上提示、确认框和点开的菜单。
 use std::hash::{DefaultHasher, Hash, Hasher};
 
+use mio_core::bills::Bill;
 use mio_core::card::{Card, Kind};
 use mio_core::day::Day;
 use mio_core::id::Id;
-use mio_core::subscription::Subscription;
+use mio_core::subscription::{Cycle, Subscription};
 
 use super::App;
 use crate::art::motion::now;
@@ -22,6 +23,8 @@ pub enum Where {
 pub enum Page {
     Add,
     New,
+    /// 一张截图里有好几个订阅
+    Found,
     Edit(Id),
     /// 空着是新建一张
     Card(Option<Id>),
@@ -105,6 +108,29 @@ pub struct Ask {
 pub struct Draft {
     pub sub: Subscription,
     pub dated: bool,
+    /// 周期定下来了没有。截图里没写明的，一个都不选
+    pub cycled: bool,
+    /// 货币定下来了没有。页面上只写了 $、¥，分不出是哪国的，要人选
+    pub priced: bool,
+    /// 从截图里认出来的。有几个分不清的，列出来让人点
+    pub bill: Option<Bill>,
+    /// 自己在菜单里选的货币。截图里的金额没写是哪种货币时，只认这个
+    pub chosen: Option<String>,
+    /// 是单子上的第几个
+    pub row: Option<usize>,
+}
+impl Draft {
+    pub fn new(sub: Subscription, dated: bool) -> Self { Self { sub, dated, cycled: true, priced: true, bill: None, chosen: None, row: None } }
+}
+
+/// 一张截图里认出来的其中一个
+#[derive(Clone, Debug)]
+pub struct Found {
+    pub bill: Bill,
+    pub added: bool,
+}
+impl Found {
+    pub fn new(bill: Bill) -> Self { Self { bill, added: false } }
 }
 
 /// 面板收起时还没填完的
@@ -114,6 +140,7 @@ struct Kept {
     card: Option<Card>,
     payer: Option<Page>,
     query: String,
+    found: Vec<Found>,
     /// 只在搜索框里写了几个字的，留十分钟；别的一直留着
     until: f64,
 }
@@ -127,6 +154,7 @@ pub struct Nav {
     pub payer: Option<Page>,
     /// 添加页里写的字
     pub query: String,
+    pub found: Vec<Found>,
     pub toast: Option<Toast>,
     pub ask: Option<Ask>,
     /// 点开着的菜单或日历
@@ -167,6 +195,7 @@ impl Nav {
     pub fn wipe(&mut self) {
         self.pages.clear();
         self.query.clear();
+        self.found.clear();
         (self.draft, self.card, self.menu) = (None, None, None);
     }
 
@@ -182,6 +211,7 @@ impl Nav {
     fn unfinished(&self, page: Page) -> bool {
         match page {
             Page::New => self.draft.is_some(),
+            Page::Found => true,
             Page::Card(None) => self.card.as_ref().is_some_and(|c| c.kind != Some(Kind::Credit) || !(c.brand().is_empty() && c.last4().is_empty() && c.group().is_empty())),
             _ => false,
         }
@@ -189,17 +219,26 @@ impl Nav {
 
     /// 收起面板：点到外面、切去别的窗口都会走到这里。编辑是随改随存的，不用留
     pub fn rest(&mut self) {
-        let keep = |nav: &mut Self, pages: usize, until: f64| {
-            nav.pages.truncate(pages);
-            nav.kept.push(Kept { pages: std::mem::take(&mut nav.pages), draft: nav.draft.take(), card: nav.card.take(), payer: nav.payer, query: std::mem::take(&mut nav.query), until });
-        };
         if let Some(i) = self.pages.iter().rposition(|s| self.unfinished(s.page)) {
-            keep(self, i + 1, f64::INFINITY);
+            self.pages.truncate(i + 1);
+            self.kept.push(Kept { pages: std::mem::take(&mut self.pages), draft: self.draft.take(), card: self.card.take(), payer: self.payer, query: std::mem::take(&mut self.query), found: std::mem::take(&mut self.found), until: f64::INFINITY });
         } else if self.top() == Some(Page::Add) && !self.query.trim().is_empty() {
-            self.kept.retain(|k| !(k.pages.len() == 1 && k.pages[0].page == Page::Add));
-            keep(self, 1, now() + 600.0);
+            let query = std::mem::take(&mut self.query);
+            self.set_aside(query);
         }
         self.reset();
+    }
+    /// 搜到一半的字，十分钟里回来还在
+    pub(super) fn set_aside(&mut self, query: String) {
+        if query.trim().is_empty() { return; }
+        self.kept.retain(|k| !(k.pages.len() == 1 && k.pages[0].page == Page::Add));
+        self.kept.push(Kept { pages: vec![Sheet::new(Page::Add, false)], draft: None, card: None, payer: None, query, found: vec![], until: now() + 600.0 });
+    }
+
+    /// 人不在的时候替他填好的，等他回来
+    pub(super) fn keep(&mut self, page: Page, draft: Option<Draft>, found: Vec<Found>) {
+        let custom = draft.as_ref().is_some_and(|d| !Cycle::PRESETS.contains(&d.sub.cycle));
+        self.kept.push(Kept { pages: vec![Sheet::new(Page::Add, false), Sheet::new(page, custom)], draft, card: None, payer: None, query: String::new(), found, until: f64::INFINITY });
     }
 
     pub fn has_kept(&self) -> bool { self.kept.iter().any(|k| !(k.pages.len() == 1 && k.pages[0].page == Page::Add)) }
@@ -208,7 +247,7 @@ impl Nav {
     pub fn resume(&mut self) -> bool {
         self.kept.retain(|k| k.until > now());
         let Some(k) = self.kept.pop() else { return false };
-        (self.pages, self.draft, self.card, self.payer, self.query) = (k.pages, k.draft, k.card, k.payer, k.query);
+        (self.pages, self.draft, self.card, self.payer, self.query, self.found) = (k.pages, k.draft, k.card, k.payer, k.query, k.found);
         true
     }
 

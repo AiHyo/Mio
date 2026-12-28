@@ -141,15 +141,19 @@ pub fn tag(a: &App, c: &Card, ink: Color) -> Node {
     row((mark(c.brand(), 16.0), text(words).color(ink), twin.then(|| text(c.group()).color(ink.alpha(0.7))))).gap(5.0).label(say::spoken(c))
 }
 
+/// 能点的小卡片。fresh 是还没存过的，带个加号
+pub fn chip(a: &App, c: &Card, on: bool, fresh: bool) -> Node {
+    let p = palette();
+    let n = row((tag(a, c, if on { p.link() } else { p.fg }), fresh.then(|| glyph(Glyph::Plus, 11.0).color(p.fg2)))).gap(5.0).h(27.0).pad((5.0, 0.0, 9.0, 0.0)).radius(4.0).hover(p.fill).role(Role::Choice(on)).tip(say::spoken(c));
+    if on { n.bg(p.accent.alpha(0.17)) } else { n.bg(p.btn).stroke(p.stroke) }
+}
+
 /// 表单里选卡：点一下选上，再点取消，右键修改
 pub fn picker(a: &App, at: Where, page: Page, value: Option<Id>) -> Node {
     if a.db.cards.is_empty() { return button(Look::Plain, (glyph(Glyph::Plus, 13.0), text(T!("添加银行卡"))), move |a| a.add_card(at)); }
-    let p = palette();
     let chips: Vec<Node> = a.cards().into_iter().map(|c| {
         let (id, on) = (c.id, Some(c.id) == value);
-        let n = row(tag(a, c, if on { p.link() } else { p.fg })).h(27.0).pad((5.0, 0.0, 9.0, 0.0)).radius(4.0).hover(p.fill).role(Role::Choice(on)).tip(say::spoken(c));
-        let n = n.on(move |a| a.edit(at, page, false, |s| s.card = if on { None } else { Some(id) })).alt(move |a| a.push(at, Page::Card(Some(id))));
-        if on { n.bg(p.accent.alpha(0.17)) } else { n.bg(p.btn).stroke(p.stroke) }
+        chip(a, c, on, false).on(move |a| a.edit(at, page, false, |s| s.card = if on { None } else { Some(id) })).alt(move |a| a.push(at, Page::Card(Some(id))))
     }).collect();
     wrap((chips, plus(T!("添加银行卡"), move |a| a.add_card(at)))).gap(5.0).justify(Align::End).grow()
 }

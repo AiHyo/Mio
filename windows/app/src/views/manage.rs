@@ -9,9 +9,8 @@ use mio_core::{T, money};
 use super::{above, cards, deck, drop, head, pick};
 use crate::App;
 use crate::art::cat::Pose;
-use crate::model::keys::Combo;
 use crate::model::nav::{Page, Where, key};
-use crate::model::{Order, Pane, brand, short};
+use crate::model::{Order, Pane, Shortcut, brand, short};
 use crate::ui::node::*;
 use crate::ui::palette;
 use crate::ui::parts::*;
@@ -285,7 +284,7 @@ fn general(a: &App) -> Node {
             Some(setting(T!("任务栏图标"), T!("有事时，小猫角上显示什么"), segments("count", &dots, s.show_count, |a, v| a.set(|s| s.show_count = v)))),
         ]),
         heading(T!("快捷键"), "", false),
-        rows(vec![Some(setting(T!("打开面板"), if a.blocked { T!("这个快捷键被别的应用占用了") } else { "" }, recorder(a)))]),
+        rows([(Shortcut::Open, T!("打开面板"), ""), (Shortcut::Snip, T!("截图，自动填"), T!("按一下，再框出账单"))].into_iter().map(|(which, title, note)| Some(setting(title, if a.blocked[which as usize] { T!("这个快捷键被别的应用占用了") } else { note }, recorder(a, which)))).collect()),
         heading(T!("数据"), "", false),
         rows(vec![Some(setting(T!("备份订阅"), "", (pill(Look::Plain, T!("导出"), |a| a.orders.push(Order::Export)), pill(Look::Plain, T!("导入"), |a| a.orders.push(Order::Import)))))]),
         a.memory.map(|mb| text(T!("现在占用内存 %d MB", mb)).small().pad((14.0, 13.0, 0.0, 0.0))),
@@ -293,14 +292,14 @@ fn general(a: &App) -> Node {
 }
 
 /// 点一下，再按想要的组合键。Esc 取消，退格清掉
-fn recorder(a: &App) -> impl Put + use<> {
+fn recorder(a: &App, which: Shortcut) -> impl Put + use<> {
     let p = palette();
-    let on = a.manage.recording;
-    let now = a.settings().hotkey.as_deref().and_then(Combo::read);
+    let on = a.manage.recording == Some(which);
+    let now = a.shortcut(which);
     let words = if on { T!("按下组合键…").to_owned() } else { now.map_or_else(|| T!("点一下设置").to_owned(), |c| c.to_string()) };
     let ink = if on { p.link() } else if now.is_some() { p.fg } else { p.fg2 };
-    let cap = row(text(words).font(12.0, 400).leading(17.0).color(ink)).center().h(25.0).pad((9.0, 0.0)).radius(4.0).hover(p.fill).on(|a| a.manage.recording = !a.manage.recording);
+    let cap = row(text(words).font(12.0, 400).leading(17.0).color(ink)).center().h(25.0).pad((9.0, 0.0)).radius(4.0).hover(p.fill).on(move |a| a.manage.recording = (a.manage.recording != Some(which)).then_some(which));
     let cap = if on { cap.bg(p.accent.alpha(0.14)) } else { cap.bg(p.btn).stroke(p.stroke).under(p.stroke2, 1.0) };
-    let clear = (now.is_some() && !on).then(|| tiny(Glyph::Close, T!("清除快捷键"), |a| a.orders.push(Order::Hotkey(None))));
+    let clear = (now.is_some() && !on).then(|| tiny(Glyph::Close, T!("清除快捷键"), move |a| a.orders.push(Order::Hotkey(which, None))));
     (cap, clear)
 }

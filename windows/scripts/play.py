@@ -21,6 +21,7 @@ class Mio:
     def __init__(self, subs=(), now=None, settings=None, home=None, zone='Asia/Shanghai', gmail=None, wait=0.5, mode='quiet', notes=False, locked=False, reader=None, site=None, update=None):
         fresh = home is None; self.here = home or tempfile.mkdtemp(prefix='mio-')
         if fresh: Path(self.here, 'mio.json').write_text(json.dumps({'subscriptions': list(subs), 'settings': {'theme': 'light', **(settings or {})}}))
+        if reader is not None: Path(self.here, 'reader.json').write_text(json.dumps(reader))
         self.there = f'{AT}\\{Path(self.here).name}'
         for f in Path(self.here).rglob('*'):
             if f.is_file(): vm.Lab.put(f, '\\'.join([self.there, *f.relative_to(self.here).parts]))
@@ -43,6 +44,8 @@ class Mio:
         out = []
         for line in lines:
             if isinstance(line, (int, float)): time.sleep(line); continue
+            if line.startswith('copy image /'):  # 把图放进去。没有这个文件的，拿名字当内容，假的识别靠它分清是哪张
+                f = Path(line[11:]); to = f'{self.there}\\{f.name}'; vm.Lab.put(f if f.exists() else f.name.encode(), to); line = f'copy image {to}'
             self.p.write(line + '\n')
             while True:
                 try: r = self.q.get(timeout=20)
@@ -54,11 +57,14 @@ class Mio:
         return out
 
     def _try(self, line):
-        if bad := [l for l in self.do(line) if l.startswith('没按到')]: raise AssertionError(bad[0])
+        out = self.do(line)
+        if bad := [l for l in out if l.startswith('没按到')]: raise AssertionError(bad[0])
+        return out
     def state(self): return json.loads(next(l for l in self.do('state') if l.startswith('状态 '))[3:])
     def press(self, *names):
         for n in names: self._try(f'press {n}'); time.sleep(0.45)
     def fill(self, name, text): self._try(f'fill {name}\t{text}')
+    def typed(self, name): return json.loads(self._try(f'typed {name}')[0][3:])
     def text(self): return '\n'.join(json.loads(l[2:]) for l in self.do('text') if l.startswith('字 ')) + '\n'
 
     def until(self, what, test, limit=6):
@@ -99,6 +105,8 @@ def imports(tool):
     return 'URLSession' if (any(x in names for x in ('winhttp', 'wininet', 'urlmon')) if tool == 'Mio' else 'winhttp.dll'.encode('utf-16le') in data) else ''
 
 
+# 没填成的，Mac 版在底下弹一句，这边写在添加页最上面那一条里
+READING = {"s['提示']": "s['没填成']", "m.state()['提示']": "m.state()['没填成']", '这张图没看成，再试一次': '这张图没看成', "m.press('取消'); same(m.state()['在看']": "m.press('停下'); same(m.state()['在看']", "'选账单窗口'": "'截图'"}
 # 面板比 Mac 的宽几个点，图也就大一点；叫法不一样的几处
 WORDS = {'356×148': '360×150', '356×89': '360×90', '356×119': '360×120', '356×267': '360×270', '356×178': '360×180', '160×160': '162×162', '密码没能存进钥匙串': '密码没能存进凭据管理器', 'os.kill(p, 9)': 'kill(m, p)', "subprocess.run(['nm', '-u', Path(APP).with_name(tool)], capture_output=True, text=True, check=True).stdout": 'imports(tool)'}
 def windows(space):
@@ -130,12 +138,36 @@ def windows(space):
         g = Gmail(); g.put(subject='旧邮箱的信'); m = linked(g); g.password = 'changedchangedch'; g.drop(); m.until('失效', lambda s: s['邮箱'] == 'broken', 8); m.do('open mail', 0.7, 'read 0', 0.7); same(m.state()['未读'], 0); m.do('close', 0.4)
         g.letters.clear(); g.next = 101; b = g.put(subject='新邮箱的信'); go(m, 'other@example.com', g.password); m.until('连上新的', lambda s: s['邮箱'] == 'live' and s['信']); m.do(1); same((b.seen, m.state()['未读']), (False, 1)); m.quit()
 
+    # ---- 看账单：只有这边有的 ----
+    bill, one, at = (space[x] for x in ('bill', 'one', 'at'))
+
+    @scene
+    def 看账单_剪贴板里有图就多一条():
+        m = Mio(now=NOW, reader=[[bill('甲')], {'code': 2}]); m.do('open add', 0.7); t = m.text(); assert '截图' in t and '认一下刚复制的图' not in t, t
+        m.do('close', 0.5, 'copy image', 'open add', 0.7); assert '认一下刚复制的图' in m.text(); same(m.state()['在看'], False, '不点就不读')
+        m.press('认一下刚复制的图'); m.until('填好', at('add', 'new')); m.press('返回'); m.do(0.4); assert '认一下刚复制的图' not in m.text(), '看过的那张不再提'
+        m.do('copy image', 'paste'); m.until('没装识别', lambda s: s['没填成'] == '没装识别'); m.press('去打开'); same(m.state()['去了'], 'ms-settings:regionlanguage'); m.quit()
+
+    @scene
+    def 看账单_没截就从哪来回哪去():
+        m = Mio(now=NOW, reader=[{'code': 5}, {'code': 5}]); m.do('open add', 0.7, 'type 网', 0.3); m.press('截图'); same(m.state()['面板'], False, '先让开'); m.until('回来了', lambda s: s['面板']); s = m.state(); same((s['停在'], s['搜索'], s['在看']), (['add'], '网', False))
+        m.do('close', 0.5, 'scan', 1); same(m.state()['面板'], False, '按快捷键来的，没截就算了'); m.quit()
+
+    @scene
+    def 看账单_拖进来():
+        m = Mio(now=NOW, reader=[[bill('甲')], [bill('乙')]]); m.do('open', 0.7, 'drop C:\\图.png'); m.until('填好', at('add', 'new')); same(m.state()['草稿'], '甲 20 ')
+        m.do('drop C:\\图.png', 1); same(m.state()['草稿'], '甲 20 ', '填到一半的不会被盖掉'); m.quit()
+
 # 凭据管理器一写就好，没有 Mac 钥匙串那种“还没存完就退出了”
-SKIP = ('正在存密码时退出', '退出时没删完的密码', '断开后马上退出')
+# 小进程不回话要重试、等系统准备，是 Mac 上才有的事；复制的是什么分不分得清，拿真的剪贴板另考
+SKIP = ('正在存密码时退出', '退出时没删完的密码', '断开后马上退出', '小进程不回话', '一直不回话', '复制的是什么')
 
 def scenes():
     source = (MAC / 'rehearse.py').read_text()
     for a, b in WORDS.items(): source = source.replace(a, b)
+    head, rest = source.split('\n# ---- 看账单 ----\n'); mine, tail = rest.split('\n# ---- 许可 ----\n')
+    for a, b in READING.items(): mine = mine.replace(a, b)
+    source = head + '\n# ---- 看账单 ----\n' + mine + '\n# ---- 许可 ----\n' + tail
     space = {'__name__': 'rehearse', '__file__': str(MAC / 'rehearse.py')}; exec(compile(source, str(MAC / 'rehearse.py'), 'exec'), space)
     space.update(imports=imports, Mio=Mio, helpers=helpers, lines=lines, kill=kill); windows(space); return space
 

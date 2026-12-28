@@ -6,7 +6,7 @@ use mio_core::quick::QuickLine;
 use mio_core::subscription::Subscription;
 use mio_core::{T, money};
 
-use super::{cards, form};
+use super::{cards, form, scan};
 use crate::App;
 use crate::model::brand;
 use crate::model::nav::{Page, Sheet, Slot, Where};
@@ -19,8 +19,9 @@ pub fn view(a: &App, at: Where, s: &Sheet) -> Option<Node> {
         Page::Add => Some(add(a, at)),
         Page::New => a.nav(at).draft.as_ref().map(|d| {
             let done = pill(Look::Primary, T!("添加"), move |a| a.finish(at)).enabled(a.is_ready(at)).main();
-            page(at, T!("新建订阅"), done, form::view(a, at, s.page, &d.sub))
+            page(at, T!("新建订阅"), done, (scan::told(a, d), form::view(a, at, s.page, &d.sub)))
         }),
+        Page::Found => Some(scan::found(a, at)),
         Page::Edit(id) => a.db.sub(id).map(|s| if s.ended.is_none() { edit(a, at, s) } else { ended(a, at, s) }),
         Page::Card(id) => cards::sheet(a, at, id),
         Page::Letter(_) => super::letter::view(a),
@@ -78,7 +79,7 @@ fn add(a: &App, at: Where) -> Node {
     }).collect();
     let more = query.is_empty().then(|| text(T!("没有你要的？直接输入名字，还有 %d 个现成图标", brands::ALL.len() - SHOWN)).small().centered().lines(0).pad((0.0, 2.0)));
     let find = row((glyph(Glyph::Find, 16.0).color(p.fg2), find.grow())).gap(8.0).h(32.0).pad((12.0, 0.0)).radius(4.0).lit(Lit::Box);
-    page(at, T!("添加订阅"), (), (find, quick, grid(if at == Where::Panel { 5 } else { 8 }, cells).gap(2.0), more))
+    page(at, T!("添加订阅"), (), (scan::entry(a, at), find, quick, grid(if at == Where::Panel { 5 } else { 8 }, cells).gap(2.0), more))
 }
 
 fn matches(query: &str, line: Option<&QuickLine>) -> Vec<&'static Brand> {

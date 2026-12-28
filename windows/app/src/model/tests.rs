@@ -2,6 +2,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use mio_core::bills::{Bill, Offer};
 use mio_core::card::{Card, Kind};
 use mio_core::database::Database;
 use mio_core::day::{Day, Moment};
@@ -13,6 +14,7 @@ use mio_core::subscription::{Cycle, Status, Unit};
 use super::alarm::{Duty, Scene, Sight};
 use super::nav::{Page, Slot, Where};
 use super::note::Phase;
+use super::scan::{Miss, Seen};
 use super::*;
 
 const AT: Where = Where::Panel;
@@ -513,6 +515,163 @@ fn toast_says_and_does() {
 }
 
 /// 界面上的每句话，四种译文里都有，占位的个数也对得上
+fn bill(name: &str) -> Bill { Bill { name: name.into(), amount: Amount::read("20"), currency: Some("USD"), cycle: Some(Cycle::MONTHLY), day: Day::parse("2027-01-03"), ..Bill::default() } }
+/// 开始看，看完了
+fn read(a: &mut App, bills: Vec<Bill>) {
+    let turn = a.start_scan(AT);
+    a.seen(turn, Seen::Bills(bills));
+    run(a, 0.7);
+}
+
+#[test]
+fn a_shot_fills_the_form() {
+    let mut a = app();
+    let turn = a.start_scan(AT);
+    assert_eq!((a.panel.top(), a.scan.reading), (Some(Page::Add), Some(AT)));
+    a.seen(turn, Seen::Bills(vec![bill("Netflix")]));
+    assert!(a.scan.reading.is_some(), "太快了也要露半秒");
+    run(&mut a, 0.7);
+    assert_eq!((a.panel.top(), a.scan.reading, a.scan.lit), (Some(Page::New), None, true));
+    let d = a.panel.draft.clone().unwrap();
+    assert_eq!((&*d.sub.name, d.sub.amount, &*d.sub.currency, d.sub.anchor, d.sub.icon.as_deref()), ("Netflix", Amount::read("20").unwrap(), "USD", Day::parse("2027-01-03").unwrap(), Some("netflix")));
+    assert!(a.is_ready(AT) && a.missing(&d).is_empty() && a.subs().is_empty(), "填好了，但还没存");
+    a.finish(AT);
+    assert_eq!((a.subs().len(), a.panel.pages.len()), (1, 0));
+}
+
+#[test]
+fn unsure_things_stay_empty() {
+    let mut a = app();
+    let offer = |n: &str, cycle| Offer { amount: Amount::read(n).unwrap(), currency: None, cycle };
+    let year = Cycle { count: 1, unit: Unit::Year };
+    read(&mut a, vec![Bill { name: "Foo".into(), amounts: vec![offer("9.9", Some(Cycle::MONTHLY)), offer("99", Some(year)), offer("5", None)], ..Bill::default() }]);
+    let lacks = |a: &App| a.missing(a.panel.draft.as_ref().unwrap()).join(" ");
+    assert_eq!(lacks(&a), "金额 扣款周期 扣款日");
+    a.take_offer(AT, offer("99", Some(year)));
+    assert_eq!((lacks(&a), a.editing(AT, Page::New).unwrap().cycle), ("货币 扣款日".to_owned(), year));
+    a.take_offer(AT, offer("5", None));
+    assert_eq!(lacks(&a), "货币 扣款周期 扣款日", "上一个金额带来的周期不能沿用");
+    a.set_currency(AT, Page::New, "CNY");
+    a.set_cycle(AT, Page::New, Cycle::MONTHLY, false);
+    a.set_date(AT, Page::New, Day::parse("2027-01-09").unwrap());
+    assert!(a.is_ready(AT));
+    a.take_offer(AT, offer("99", Some(year)));
+    assert!(a.is_ready(AT), "自己选过的货币一直认");
+}
+
+#[test]
+fn several_in_one_shot() {
+    let mut a = app();
+    read(&mut a, vec![bill("Netflix"), bill("Spotify")]);
+    assert_eq!((a.panel.top(), a.panel.found.len()), (Some(Page::Found), 2));
+    let b = a.panel.found[0].bill.clone();
+    a.fill_from(&b, Some(0), AT);
+    a.finish(AT);
+    assert_eq!((a.panel.top(), a.panel.found[0].added, toast(&a)), (Some(Page::Found), true, "已添加 Netflix"));
+    a.undo_last(AT);
+    assert!(!a.panel.found[0].added && a.subs().is_empty(), "撤销了就还能再加");
+    for i in 0..2 {
+        let b = a.panel.found[i].bill.clone();
+        a.fill_from(&b, Some(i), AT);
+        a.finish(AT);
+    }
+    assert_eq!((a.panel.top(), a.panel.found.len(), a.subs().len()), (None, 0, 2), "加完了回到列表");
+}
+
+#[test]
+fn a_shot_that_says_nothing() {
+    let mut a = app();
+    read(&mut a, vec![]);
+    assert_eq!((a.panel.top(), a.scan.miss), (Some(Page::Add), Some(Miss::Nothing)));
+    let turn = a.start_scan(AT);
+    assert_eq!(a.scan.miss, None);
+    a.seen(turn, Seen::Blind);
+    run(&mut a, 0.7);
+    assert_eq!(a.scan.miss, Some(Miss::Blind));
+    a.back(AT);
+    assert_eq!(a.scan.miss, None);
+    read(&mut a, vec![Bill { stopped: true, ..bill("Netflix") }]);
+    assert_eq!(a.panel.ask.as_ref().unwrap().title, "这个订阅不会再扣款了");
+    let ask = a.panel.ask.take().unwrap();
+    (ask.choices[0].act)(&mut a);
+    assert_eq!(a.panel.top(), Some(Page::New));
+}
+
+#[test]
+fn going_elsewhere_stops_reading() {
+    let mut a = app();
+    let turn = a.start_scan(AT);
+    a.orders.clear();
+    a.push(AT, Page::Card(None));
+    assert!(a.scan.reading.is_none() && a.orders.iter().any(|o| matches!(o, Order::Halt(t) if *t == turn)));
+    a.seen(turn, Seen::Bills(vec![bill("Netflix")]));
+    run(&mut a, 0.7);
+    assert_eq!(a.panel.top(), Some(Page::Card(None)), "晚回来的不算");
+    // 再看一张，上一张的结果也不算
+    a.back(AT);
+    let old = a.start_scan(AT);
+    a.start_scan(AT);
+    a.seen(old, Seen::Bills(vec![bill("Netflix")]));
+    run(&mut a, 0.7);
+    assert!(a.scan.reading.is_some());
+}
+
+#[test]
+fn read_while_put_away() {
+    let mut a = app();
+    let turn = a.start_scan(AT);
+    a.rest();
+    assert!(a.scan.reading.is_some(), "收起面板接着看");
+    a.seen(turn, Seen::Bills(vec![bill("Netflix")]));
+    run(&mut a, 0.7);
+    assert!(a.panel.pages.is_empty() && a.panel.has_kept());
+    a.resume();
+    assert_eq!((a.panel.top(), &*a.panel.draft.as_ref().unwrap().sub.name), (Some(Page::New), "Netflix"));
+    a.back(AT);
+    a.back(AT);
+    let turn = a.start_scan(AT);
+    a.rest();
+    a.resume();
+    assert_eq!((a.panel.top(), a.scan.reading), (Some(Page::Add), Some(AT)), "没看完就回来，接着等");
+    a.rest();
+    a.seen(turn, Seen::Failed);
+    run(&mut a, 0.7);
+    a.resume();
+    assert_eq!((a.panel.top(), a.scan.miss), (Some(Page::Add), Some(Miss::Failed)));
+}
+
+#[test]
+fn snip_returns_where_it_was() {
+    let mut a = app();
+    a.push(AT, Page::Add);
+    a.panel.query = "网".into();
+    a.snip(AT);
+    a.rest();
+    assert_eq!(a.unsnip(false), Some(AT), "从添加页点的，没截也回来");
+    assert_eq!((a.panel.top(), &*a.panel.query), (Some(Page::Add), "网"));
+    a.back(AT);
+    a.snip(AT);
+    assert_eq!((a.unsnip(false), a.panel.top()), (None, None), "按快捷键来的，没截就算了");
+    a.snip(AT);
+    assert_eq!((a.unsnip(true), a.panel.top()), (Some(AT), Some(Page::Add)));
+}
+
+#[test]
+fn cards_in_a_shot() {
+    let mut a = app();
+    let c = Card::new("Visa", Some(Kind::Credit), "4242", "");
+    let b = Bill { cards: vec![c.clone()], ..bill("Netflix") };
+    read(&mut a, vec![b.clone()]);
+    assert_eq!((a.editing(AT, Page::New).unwrap().card, a.cards_seen(&b).len()), (None, 1));
+    a.choose_seen(AT, &c);
+    let id = a.db.cards[0].id;
+    assert_eq!((a.editing(AT, Page::New).unwrap().card, a.cards_seen(&b).len()), (Some(id), 0));
+    a.back(AT);
+    a.back(AT);
+    read(&mut a, vec![b]);
+    assert_eq!(a.editing(AT, Page::New).unwrap().card, Some(id), "存过的直接选好");
+}
+
 #[test]
 fn every_word_is_translated() {
     fn files(at: &std::path::Path, all: &mut Vec<std::path::PathBuf>) {

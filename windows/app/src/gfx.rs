@@ -30,6 +30,7 @@ pub struct Gfx {
     pub graphics: CompositionGraphicsDevice,
     pub factory: ID2D1Factory1,
     pub round: ID2D1StrokeStyle,
+    dash: ID2D1StrokeStyle,
     d2d: ID2D1Device,
     dwrite: IDWriteFactory,
     texts: RefCell<HashMap<(TextKey, u32), Rc<Block>>>,
@@ -72,7 +73,9 @@ pub enum Paint {
     Fill { at: Rect, radius: f32, color: Color, to: Color },
     /// 从左上渐变到右下，再在右上角加两圈光
     Slant { at: Rect, radius: f32, color: Color, to: Color, halo: f32 },
-    Ring { at: Rect, radius: f32, color: Color, width: f32 },
+    Ring { at: Rect, radius: f32, color: Color, width: f32, dashed: bool },
+    /// 中间亮、两边淡出去的一道光
+    Beam { at: Rect, color: Color },
     /// 圆角框底边的一道线
     Under { at: Rect, radius: f32, color: Color, width: f32 },
     Words { at: Rect, text: Text },
@@ -83,7 +86,7 @@ pub enum Paint {
 impl Paint {
     pub fn at(&self) -> &Rect {
         match self {
-            Self::Fill { at, .. } | Self::Slant { at, .. } | Self::Ring { at, .. } | Self::Under { at, .. } | Self::Words { at, .. } | Self::Prose { at, .. } | Self::Path { at, .. } => at,
+            Self::Fill { at, .. } | Self::Slant { at, .. } | Self::Ring { at, .. } | Self::Beam { at, .. } | Self::Under { at, .. } | Self::Words { at, .. } | Self::Prose { at, .. } | Self::Path { at, .. } => at,
         }
     }
 }
@@ -107,7 +110,7 @@ impl Gfx {
             let graphics = compositor.cast::<ICompositorInterop>()?.CreateGraphicsDevice(&d2d)?;
             let caps = D2D1_CAP_STYLE_ROUND;
             let round = D2D1_STROKE_STYLE_PROPERTIES { startCap: caps, endCap: caps, dashCap: caps, lineJoin: D2D1_LINE_JOIN_ROUND, miterLimit: 10.0, ..Default::default() };
-            Ok(Self { compositor, graphics, round: (*factory).CreateStrokeStyle(&round, None)?, factory, d2d, dwrite: DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?, texts: RefCell::default(), shapes: RefCell::default(), layouts: RefCell::default(), paths: RefCell::default() })
+            Ok(Self { compositor, graphics, round: (*factory).CreateStrokeStyle(&round, None)?, dash: (*factory).CreateStrokeStyle(&D2D1_STROKE_STYLE_PROPERTIES { dashStyle: D2D1_DASH_STYLE_CUSTOM, dashCap: D2D1_CAP_STYLE_FLAT, ..round }, Some(&[3.0, 2.0]))?, factory, d2d, dwrite: DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?, texts: RefCell::default(), shapes: RefCell::default(), layouts: RefCell::default(), paths: RefCell::default() })
         }
     }
 
@@ -327,11 +330,15 @@ impl Gfx {
                     }
                 },
                 // 线的中心往里收半个线宽，正好描在边上
-                Paint::Ring { at, radius, color, width } => {
+                Paint::Ring { at, radius, color, width, dashed } => {
                     let width = (width * scale).round().max(1.0) / scale;
                     let r = Rect::new(at.x + width / 2.0, at.y + width / 2.0, at.w - width, at.h - width);
-                    unsafe { ctx.DrawRoundedRectangle(&rounded(r, (radius - width / 2.0).max(0.0)), &brush(ctx, *color)?, width, None) }
+                    unsafe { ctx.DrawRoundedRectangle(&rounded(r, (radius - width / 2.0).max(0.0)), &brush(ctx, *color)?, width, dashed.then_some(&self.dash)) }
                 }
+                Paint::Beam { at, color } => for (x, from, to) in [(at.x, color.alpha(0.0), *color), (at.x + at.w / 2.0, *color, color.alpha(0.0))] {
+                    let half = Rect::new(x, at.y, at.w / 2.0, at.h);
+                    unsafe { ctx.FillRoundedRectangle(&rounded(half, 0.0), &gradient(ctx, (from, to), (x, 0.0), (x + half.w, 0.0))?) };
+                },
                 Paint::Under { at, radius, color, width } => unsafe {
                     let clip = D2D_RECT_F { left: at.x, top: at.y + at.h - width.max(*radius), right: at.x + at.w, bottom: at.y + at.h };
                     ctx.PushAxisAlignedClip(&D2D_RECT_F { top: at.y + at.h - width, ..clip }, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);

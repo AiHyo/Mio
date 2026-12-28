@@ -80,10 +80,11 @@ pub fn pinned() -> Option<bool> {
 }
 
 /// 换成这个快捷键；空着是不要了。被别的应用占着就回答假
-pub fn hook(combo: Option<Combo>) -> bool {
+pub fn hook(which: usize, combo: Option<Combo>) -> bool {
     unsafe {
-        let _ = UnregisterHotKey(Some(HOME.get()), 1);
-        combo.is_none_or(|c| RegisterHotKey(Some(HOME.get()), 1, HOT_KEY_MODIFIERS(c.mods) | MOD_NOREPEAT, c.key).is_ok())
+        let id = which as i32;
+        let _ = UnregisterHotKey(Some(HOME.get()), id);
+        combo.is_none_or(|c| RegisterHotKey(Some(HOME.get()), id, HOT_KEY_MODIFIERS(c.mods) | MOD_NOREPEAT, c.key).is_ok())
     }
 }
 

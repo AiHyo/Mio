@@ -205,9 +205,13 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         #[cfg(feature = "rehearse")]
         super::event::WM_LINE => post(Event::Line(*unsafe { Box::from_raw(l.0 as *mut String) })),
         super::event::WM_FAR => super::event::collect(),
-        WM_HOTKEY if h == HOME.get() => post(Event::Hotkey),
+        WM_HOTKEY if h == HOME.get() => post(Event::Hotkey(w.0)),
+        WM_CLIPBOARDUPDATE if h == HOME.get() => post(Event::Clip),
         WM_GETOBJECT if l.0 as i32 == UiaRootObjectId => return super::speak::answer(h, w, l),
-        WM_DESTROY => super::speak::forget(h),
+        WM_DESTROY => {
+            super::clip::shut(h);
+            super::speak::forget(h);
+        }
         WM_LEFT => post(Event::Left(h, HWND(w.0 as _))),
         // 输入框的底色和字色
         WM_CTLCOLOREDIT => unsafe {
@@ -270,6 +274,11 @@ unsafe extern "system" fn edit(h: HWND, m: u32, w: WPARAM, l: LPARAM, _: usize, 
             _ => {}
         }
         match m {
+            // 粘贴的是图：框里放不下，交给应用去认
+            WM_KEYDOWN if (key == VK_V && Keys::now().ctrl || key == VK_INSERT && Keys::now().shift) && super::clip::is_picture() => {
+                post(Event::Key(parent, VK_V, Keys { ctrl: true, ..Keys::default() }));
+                return LRESULT(0);
+            }
             WM_KEYDOWN if matches!(key, VK_RETURN | VK_TAB | VK_ESCAPE | VK_UP | VK_DOWN) || Keys::now().ctrl && !matches!(key.0 as u8, b'A' | b'C' | b'V' | b'X' | b'Z' | b'Y') && key.0 >= 0x30 => {
                 post(Event::Key(parent, key, Keys::now()));
                 return LRESULT(0);

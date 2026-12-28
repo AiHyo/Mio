@@ -4,7 +4,7 @@ use mio_core::language as say;
 use mio_core::subscription::{Cycle, Subscription, Unit};
 use mio_core::{T, currencies, money};
 
-use super::{cards, drop, pick};
+use super::{cards, drop, pick, scan};
 use crate::App;
 use crate::model::brand;
 use crate::model::nav::{Page, Slot, Where, key};
@@ -12,27 +12,34 @@ use crate::ui::node::*;
 use crate::ui::palette;
 use crate::ui::parts::*;
 
+/// 照截图填的，每一行前面那个小点在哪
+const DOT: (f32, f32) = (5.0, 22.0);
+
 pub fn view(a: &App, at: Where, page: Page, s: &Subscription) -> Vec<Node> {
     let new = page == Page::New;
-    let dated = !new || a.nav(at).draft.as_ref().is_some_and(|d| d.dated);
+    let draft = a.nav(at).draft.as_ref().filter(|_| new);
+    let (dated, cycled, priced) = draft.map_or((true, true, true), |d| (d.dated, d.cycled, d.priced));
+    let bill = draft.and_then(|d| d.bill.as_ref());
+    // 照截图填的几格
+    let [name, price, pace, date_read, paid_by] = draft.map_or([false; 5], |d| scan::same(a, d));
     let next = s.coming(a.today);
-    let mut all = vec![title(a, at, page, s, dated)];
+    let mut all = vec![scan::marked(a, 0, name, (64.0, 22.0), title(a, at, page, s, (dated, cycled && priced), bill.is_some()))];
     if !new { all.extend(paid(a, s)); }
 
     // 金额和日期
-    let amount = shown(a, at, page, Slot::Amount, || money::plain_text(s.amount, &s.currency));
+    let amount = shown(a, at, page, Slot::Amount, || if priced { money::plain_text(s.amount, &s.currency) } else if s.amount.is_positive() { s.amount.plain() } else { String::new() });
     let wrong = money::parse(&amount).is_none() && !(new && amount.is_empty());
     let number = |slot: Slot, name: &str, value: &str, hint: &str, wide: f32, wrong: bool| input(entry(at, page, slot, field(value, hint, move |a, v| a.typed(at, page, slot, &v)).right().label(name))).w(wide).wrong(wrong);
     let custom = a.nav(at).sheet(page).is_some_and(|x| x.custom);
     let steps = [T!("月"), T!("季"), T!("半年"), T!("年"), T!("其他")];
     let steps: Vec<_> = steps.iter().enumerate().map(|(i, t)| (i, (*t).to_owned(), String::new())).collect();
-    let step = if custom { 4 } else { Cycle::PRESETS.iter().position(|c| *c == s.cycle).unwrap_or(4) };
+    let step = if custom { 4 } else if !cycled { steps.len() } else { Cycle::PRESETS.iter().position(|c| *c == s.cycle).unwrap_or(4) };
     let often = segments((page, "cycle"), &steps, step, move |a, i| {
         if let Some(x) = a.nav_mut(at).sheet_mut(page) {
             x.custom = i == 4;
             x.clear(Slot::Count);
         }
-        if i < 4 { a.set_cycle(at, page, Cycle::PRESETS[i], false); }
+        if i < 4 { a.set_cycle(at, page, Cycle::PRESETS[i], false); } else if page == Page::New && let Some(d) = &mut a.nav_mut(at).draft { d.cycled = true; }
     });
     let every = custom.then(|| {
         let count = shown(a, at, page, Slot::Count, || s.cycle.count.to_string());
@@ -48,13 +55,17 @@ pub fn view(a: &App, at: Where, page: Page, s: &Subscription) -> Vec<Node> {
         nav.menu = (nav.menu != Some(date)).then_some(date);
         if let Some(x) = nav.sheet_mut(page) { x.month = None; }
     });
+    // 截图上没写哪天的，提醒去选
+    let day = if bill.is_some() && !dated { day.stroked(palette().due.alpha(0.6), 2.0) } else { day };
     all.push(card((
-        line(T!("金额"), (currency(a, at, page, &s.currency), number(Slot::Amount, T!("金额"), &amount, "0.00", 100.0, wrong))),
+        scan::marked(a, 1, price, DOT, line(T!("金额"), (currency(a, at, page, priced.then_some(&*s.currency)), number(Slot::Amount, T!("金额"), &amount, "0.00", 100.0, wrong)))),
+        bill.and_then(|b| scan::amounts(at, b, s)),
         rule(),
-        line(T!("多久扣一次"), often),
+        scan::marked(a, 2, pace, DOT, line(T!("多久扣一次"), often)),
         every,
         rule(),
-        line(if s.trial { T!("试用到期日") } else { T!("下次扣款日") }, day),
+        scan::marked(a, 3, date_read, DOT, line(if s.trial { T!("试用到期日") } else { T!("下次扣款日") }, day)),
+        bill.and_then(|b| scan::days(a, at, b, dated.then_some(next.day))),
         rule(),
         line(T!("正在试用"), switch((page, "trial"), s.trial, { let on = s.trial; move |a| a.set_trial(at, page, !on) }).label(T!("正在试用"))),
     )).key("money"));
@@ -64,7 +75,7 @@ pub fn view(a: &App, at: Where, page: Page, s: &Subscription) -> Vec<Node> {
     all.push(card((line(T!("提前提醒"), wrap(days).gap(5.0).justify(Align::End).grow()), text(hint(a, s, next.day, dated)).small().lines(0).pad((14.0, 0.0, 14.0, 12.0)))).key("leads"));
 
     // 用哪张卡付、归在哪一组
-    all.push(card((line(T!("付款卡"), cards::picker(a, at, page, s.card)), rule(), line(T!("分组"), groups(a, at, page)))).key("more"));
+    all.push(card((scan::marked(a, 4, paid_by, DOT, line(T!("付款卡"), cards::picker(a, at, page, s.card))), bill.and_then(|b| scan::cards(a, at, b, s)), rule(), line(T!("分组"), groups(a, at, page)))).key("more"));
     all
 }
 
@@ -82,14 +93,14 @@ pub fn entry(at: Where, page: Page, slot: Slot, f: Node) -> Node {
 }
 
 /// 最上面：大图标、名字、一句话总结
-fn title(a: &App, at: Where, page: Page, s: &Subscription, dated: bool) -> Node {
+fn title(a: &App, at: Where, page: Page, s: &Subscription, (dated, sure): (bool, bool), read: bool) -> Node {
     let p = palette();
     let name = shown(a, at, page, Slot::Name, || s.name.clone());
     let next = s.coming(a.today);
     let soon = say::relative(next.day - a.today);
     let what = if next.trial_end { T!("%@试用到期", &soon) } else { T!("%@扣款", &soon) };
     let year = money::text(s.per_year(), &s.currency);
-    let sum = if !s.amount.is_positive() && page == Page::New { T!("填好金额和日期就能添加").into() } else if !s.amount.is_positive() { what } else if dated { T!("%@，一年约 %@", &what, &year) } else { T!("一年约 %@", &year) };
+    let sum = if !s.amount.is_positive() || !sure { if page == Page::New && (!read || !dated) { T!("填好金额和日期就能添加").into() } else { what } } else if dated { T!("%@，一年约 %@", &what, &year) } else { T!("一年约 %@", &year) };
     let edit = field(&name, T!("名称"), move |a, v| a.typed(at, page, Slot::Name, &v)).font(20.0, 650).display().role(Role::Edit).leading(27.0);
     let edit = row(entry(at, page, Slot::Name, edit).label(T!("名称")).grow()).h(31.0).pad((7.0, 0.0)).radius(4.0).lit(Lit::Bare).hover(p.fill);
     row((brand_icon(brand(s), if name.is_empty() { &s.name } else { &name }, 58.0, false), col((edit, text(sum).small().pad((7.0, 0.0, 0.0, 0.0)))).gap(3.0).grow())).gap(7.0).pad((4.0, 2.0, 4.0, 5.0)).key("title")
@@ -117,14 +128,13 @@ fn hint(a: &App, s: &Subscription, next: Day, dated: bool) -> String {
     T!("会在 %@ %@ 提醒你", &days.join(T!("、")), &say::clock_minute(at))
 }
 
-fn currency(a: &App, at: Where, page: Page, now: &str) -> Node {
-    let face = button(Look::Plain, (text(currencies::name(now)), glyph(Glyph::Down, 12.0)), |_| {}).label(format!("{}，{}", T!("货币"), currencies::name(now)));
+/// now 空着是还不知道哪种
+fn currency(a: &App, at: Where, page: Page, now: Option<&str>) -> Node {
+    let name = now.map_or(T!("选货币"), currencies::name);
+    let face = button(Look::Plain, (text(name), glyph(Glyph::Down, 12.0)), |_| {}).label(format!("{}，{name}", T!("货币")));
     let one = |c: &'static str| {
         let title = format!("{}  {}", currencies::name(c), money::symbol(c).trim());
-        pick(at, title, Some(c == now), move |a| {
-            a.edit(at, page, false, |s| s.currency = c.into());
-            if a.editing(at, page).is_some_and(|s| s.amount.is_positive()) && let Some(x) = a.nav_mut(at).sheet_mut(page) { x.clear(Slot::Amount); }
-        })
+        pick(at, title, Some(Some(c) == now), move |a| a.set_currency(at, page, c))
     };
     drop(a, at, key((page, "currency")), face, Align::End, || {
         let mut all: Vec<Node> = money::COMMON.into_iter().map(one).collect();
