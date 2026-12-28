@@ -280,7 +280,7 @@ impl Wire {
 
     /// 把到了的都解开。断了回答假
     fn read(&mut self, out: &mut Vec<u8>) -> bool {
-        let Some(mut lock) = self.lock.take() else { return self.pull(out) };
+        let Some(mut lock) = self.lock.take() else { return !self.server.secure && self.pull(out) };
         let open = self.pull(&mut lock.held);
         while !lock.held.is_empty() {
             let mut parts = [buffer(SECBUFFER_DATA, &mut lock.held), Default::default(), Default::default(), Default::default()];
@@ -329,7 +329,8 @@ impl man::Wire for Wire {
     }
 
     fn send(&mut self, bytes: &[u8]) -> bool {
-        let Some(lock) = &self.lock else { return self.push(bytes) };
+        // 该加密却没有加密的，一个字也不发：密码会露出去
+        let Some(lock) = &self.lock else { return !self.server.secure && self.push(bytes) };
         let s = lock.sizes;
         let (head, tail) = (s.cbHeader as usize, s.cbTrailer as usize);
         bytes.chunks(s.cbMaximumMessage as usize).all(|some| {
