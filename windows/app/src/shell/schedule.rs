@@ -1,9 +1,12 @@
 //! 系统的“任务计划”：Mio 没开着时，到点由它叫起来送一张卡片。每个用户一条，时间总是下一次提醒。
-use std::thread::JoinHandle;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, channel};
+use std::time::Duration;
 
 use mio_core::T;
-use mio_core::day::{Day, GMT, Moment};
-use windows::Win32::Foundation::RPC_E_CHANGED_MODE;
+use mio_core::day::{Day, GMT, Moment, Zone};
+use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, RPC_E_CHANGED_MODE};
 use windows::Win32::System::Com::*;
 use windows::Win32::System::TaskScheduler::*;
 use windows::Win32::System::Variant::VARIANT;
@@ -18,24 +21,33 @@ const STALE: i64 = 400 * 86_400;
 pub struct Schedule {
     /// 上次交代的时间。外面空着是这次开起来还没交代过，里面空着是不用叫
     told: Option<Option<Moment>>,
-    busy: Option<JoinHandle<()>>,
+    /// 上一次没交代成，下次有机会再说一遍
+    failed: Arc<AtomicBool>,
+    /// 旁边那条线程办完就会断开
+    busy: Option<Receiver<()>>,
 }
 
 impl Schedule {
     /// 换成这个时间。wait 是等它办完，要退出时用
-    pub fn set(&mut self, at: Option<Moment>, wait: bool) {
+    pub fn set(&mut self, at: Option<Moment>, zone: &dyn Zone, wait: bool) {
         #[cfg(feature = "rehearse")]
         if std::env::var_os("MIO_SPARE").is_none() && super::system::argument("--home").is_none() { return; }
-        if self.told != Some(at) {
+        if self.told != Some(at) || self.failed.swap(false, Ordering::Relaxed) {
             self.told = Some(at);
-            let (before, words) = (self.busy.take(), at.map(xml));
+            let (done, busy) = channel::<()>();
+            let (before, words, failed) = (self.busy.replace(busy), at.map(|m| xml(m, zone)), self.failed.clone());
             // 连系统的服务要几十毫秒，放到旁边去做；前一次没办完的先等它
-            self.busy = std::thread::Builder::new().stack_size(1 << 18).spawn(move || {
-                if let Some(b) = before { let _ = b.join(); }
-                if let Err(e) = tell(words) { super::log(&e); }
-            }).ok();
+            let made = std::thread::Builder::new().stack_size(1 << 18).spawn(move || {
+                let _done = done;
+                if let Some(b) = before { let _ = b.recv(); }
+                let told = tell(words);
+                failed.store(told.is_err(), Ordering::Relaxed);
+                if let Err(e) = told { super::log(&e); }
+            });
+            if made.is_err() { self.failed.store(true, Ordering::Relaxed); }
         }
-        if wait && let Some(b) = self.busy.take() { let _ = b.join(); }
+        // 系统的服务卡住时不能跟着卡住，关机还在等
+        if wait && let Some(b) = self.busy.take() { let _ = b.recv_timeout(Duration::from_secs(4)); }
     }
 }
 
@@ -53,11 +65,8 @@ fn tell(words: Option<String>) -> Result<()> {
             let root = service.GetFolder(&BSTR::from("\\"))?;
             match words {
                 Some(w) => root.RegisterTask(&name(), &w.into(), TASK_CREATE_OR_UPDATE.0, &none, &none, TASK_LOGON_INTERACTIVE_TOKEN, &none).map(|_| ()),
-                None => {
-                    // 本来就没有，不算出错
-                    let _ = root.DeleteTask(&name(), 0);
-                    Ok(())
-                }
+                // 本来就没有，不算出错
+                None => root.DeleteTask(&name(), 0).or_else(|e| if e.code() == ERROR_FILE_NOT_FOUND.to_hresult() { Ok(()) } else { Err(e) }),
             }
         })();
         if ready.is_ok() { CoUninitialize(); }
@@ -65,11 +74,13 @@ fn tell(words: Option<String>) -> Result<()> {
     }
 }
 
-fn xml(at: Moment) -> String {
+fn xml(at: Moment, zone: &dyn Zone) -> String {
     let safe = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    // 写当地的钟点，不带时区：人换了时区，还是在当地那个钟点叫
     let when = |m: Moment| {
+        let m = m + zone.offset(m);
         let s = m.rem_euclid(86_400);
-        format!("{}T{:02}:{:02}:{:02}Z", Day::of(m, &GMT).iso(), s / 3600, s / 60 % 60, s % 60)
+        format!("{}T{:02}:{:02}:{:02}", Day::of(m, &GMT).iso(), s / 3600, s / 60 % 60, s % 60)
     };
     let exe = std::env::current_exe().unwrap_or_default();
     // 错过的开机后补上；用电池时也照样；开着就一直等到卡片收完

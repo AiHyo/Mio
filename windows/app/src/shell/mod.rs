@@ -396,7 +396,7 @@ impl Shell {
         self.held = duty.held;
         if self.sight == Sight::Home && !self.locked { self.toasts.clear(); }
         if let Some(n) = self.app.note(&duty.now, false) { self.send(n); }
-        self.schedule.set(self.app.spare(false).map(|m| m - self.app.shift), false);
+        self.schedule.set(self.app.spare(false).map(|m| m - self.app.shift), &*self.app.zone, false);
         Ok(())
     }
     fn wait(&self, seconds: f64) { unsafe { SetTimer(Some(HOME.get()), ALARM, (seconds.clamp(0.05, 43_200.0) * 1000.0) as u32, None) }; }
@@ -404,7 +404,7 @@ impl Shell {
     /// 要走了：刚改的写进硬盘，压着没弹的交给任务计划
     fn leave(&mut self) {
         self.app.flush();
-        self.schedule.set(self.app.spare(true).map(|m| m - self.app.shift), true);
+        self.schedule.set(self.app.spare(true).map(|m| m - self.app.shift), &*self.app.zone, true);
     }
 
     /// 用系统通知的话交给系统；它不收，还是由猫来送
