@@ -172,6 +172,7 @@ impl Nav {
     pub fn forget(&mut self, gone: impl Fn(Page) -> bool) {
         self.pages.retain(|s| !gone(s.page));
         for k in &mut self.kept { k.pages.retain(|s| !gone(s.page)); }
+        for p in self.kept.iter_mut().map(|k| &mut k.payer).chain([&mut self.payer]) { *p = p.filter(|p| !gone(*p)); }
         self.kept.retain(|k| !k.pages.is_empty());
     }
 

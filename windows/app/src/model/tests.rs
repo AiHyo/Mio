@@ -308,6 +308,23 @@ fn restore_cuts_old_ties() {
 }
 
 #[test]
+fn restore_unties_half_filled_card() {
+    let mut a = app();
+    let id = put(&mut a, "Claude", "20", "2026-12-29");
+    let file = a.export();
+    a.push(AT, Page::Edit(id));
+    a.add_card(AT);
+    a.choose_brand(AT, None, Some("visa"));
+    a.typed_card(AT, None, Slot::Tail, "1234");
+    a.offer(file.as_bytes(), Where::Window);
+    let ask = a.window.ask.clone().unwrap();
+    (ask.choices[1].act)(&mut a);
+    assert_eq!(a.panel.top(), Some(Page::Card(None)));
+    a.finish_card(AT);
+    assert_eq!((a.db.cards.len(), sub(&a, id).card), (1, None));
+}
+
+#[test]
 fn export_leaves_neighbours_alone() {
     let (a, dir) = (app(), folder());
     a.export_to(&dir.join("Mio.json")).unwrap();
