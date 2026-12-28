@@ -33,7 +33,7 @@ pub struct Card {
     group: String,
 }
 
-type Marks<K> = Vec<(K, Pattern)>;
+pub(crate) type Marks<K> = Vec<(K, Pattern)>;
 
 /// 整个卡号：连着写的，或者照卡面那样一组一组隔开的。网页上复制来的，隔开的常常不是普通空格
 fn full() -> String {
@@ -76,6 +76,12 @@ static PHONE: LazyLock<Pattern> = LazyLock::new(|| Pattern::new(r"(?<!\d)1\d\d[ 
 static YEAR: LazyLock<Pattern> = LazyLock::new(|| Pattern::new("^20[2-4][0-9]$"));
 
 fn find<K: Copy>(table: &Marks<K>, s: &str) -> Option<(K, Match)> { table.iter().find_map(|(k, p)| p.first(s).map(|m| (*k, m))) }
+
+/// 提到了哪一种。提到两种的说不准，算没有
+pub(crate) fn only<K: Copy>(table: &Marks<K>, s: &str) -> Option<K> {
+    let mut all = table.iter().filter(|(_, p)| p.hits(s)).map(|(k, _)| *k);
+    all.next().filter(|_| all.next().is_none())
+}
 
 fn numbers(s: &str) -> Vec<char> { s.chars().filter(|c| digit(*c).is_some()).collect() }
 fn last_four(s: &str) -> String {

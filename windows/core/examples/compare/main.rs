@@ -1,4 +1,5 @@
 //! 出随机题目，并写出 Windows 版的答案；Mac 版的答案由 compare/main.swift 写。用法见 scripts/compare.sh
+mod bills;
 mod mail;
 
 use std::fmt::Display;
@@ -236,13 +237,15 @@ fn answer(f: &[&str], zones: &[Table]) -> String {
             Err(Problem::Newer) => "newer".into(),
             Err(Problem::Broken(_)) => "broken".into(),
         },
+        "A" => bills::answer(f),
         _ => mail::answer(f),
     }
 }
 
-fn cases(count: i64, seed: u64, zones: &[Table], out: &mut impl Write) -> io::Result<()> {
+fn cases(count: i64, seed: u64, zones: &[Table], only_bills: bool, out: &mut impl Write) -> io::Result<()> {
     let d = &mut Dice(seed);
     for _ in 0..count {
+        if only_bills || d.one_in(20) { writeln!(out, "{}", bills::case(d))?; continue; }
         if d.one_in(2) { writeln!(out, "{}", mail::case(d))?; continue; }
         let zone = d.to(zones.len() as i64);
         // 时间落在 2016 到 2036 年之间
@@ -279,7 +282,7 @@ fn main() -> io::Result<()> {
         .map(|l| Table(l.split_once('\t').unwrap().1.split(',').map(|p| p.split_once(':').unwrap()).map(|(t, o)| (t.parse().unwrap(), o.parse().unwrap())).collect()))
         .collect();
     let mut out = BufWriter::new(io::stdout().lock());
-    if args[1] == "cases" { return cases(args[3].parse().unwrap(), args[4].parse().unwrap(), &zones, &mut out); }
+    if args[1] == "cases" { return cases(args[3].parse().unwrap(), args[4].parse().unwrap(), &zones, args.get(5).is_some_and(|a| a == "bills"), &mut out); }
     for line in io::stdin().lock().lines() { writeln!(out, "{}", answer(&line?.split('\t').collect::<Vec<_>>(), &zones))?; }
     Ok(())
 }

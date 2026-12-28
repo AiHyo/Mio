@@ -49,6 +49,7 @@ icu! {
     uregex_end(re: *mut c_void, group: i32, code: *mut Code) -> i32;
     uregex_close(re: *mut c_void);
     u_charDigitValue(c: i32) -> i32;
+    u_getNumericValue(c: i32) -> f64;
     unorm2_getNFKCInstance(code: *mut Code) -> *const c_void;
     unorm2_getNFDInstance(code: *mut Code) -> *const c_void;
     unorm2_getNFCInstance(code: *mut Code) -> *const c_void;
@@ -71,6 +72,9 @@ pub fn digit(c: char) -> Option<u8> {
     if c.is_ascii() { return c.to_digit(10).map(|d| d as u8); }
     u8::try_from(unsafe { u_charDigitValue(c as i32) }).ok()
 }
+
+/// 是不是数字。“三”“百”“①”也算
+pub fn numeric(c: char) -> bool { if c.is_ascii() { c.is_ascii_digit() } else { unsafe { u_getNumericValue(c as i32) != -123_456_789. } } }
 
 #[derive(Clone, Copy)]
 pub enum Form {
@@ -98,13 +102,12 @@ pub fn normalize(s: &str, form: Form) -> String {
 struct Handle(*mut c_void);
 unsafe impl Send for Handle {}
 
-/// 繁体换成简体
-pub fn simplified(s: &str) -> String {
-    static HANT: LazyLock<Mutex<Handle>> = LazyLock::new(|| {
-        let (id, mut code) = (wide("Hant-Hans"), 0);
-        Mutex::new(Handle(unsafe { utrans_openU(id.as_ptr(), id.len() as i32, 0, std::ptr::null(), 0, std::ptr::null_mut(), &mut code) }))
-    });
-    let t = HANT.lock().unwrap();
+fn converter(id: &str) -> Mutex<Handle> {
+    let (id, mut code) = (wide(id), 0);
+    Mutex::new(Handle(unsafe { utrans_openU(id.as_ptr(), id.len() as i32, 0, std::ptr::null(), 0, std::ptr::null_mut(), &mut code) }))
+}
+fn convert(t: &Mutex<Handle>, s: &str) -> String {
+    let t = t.lock().unwrap();
     if t.0.is_null() { return s.into(); }
     let mut text = wide(s);
     let (mut length, mut code) = (text.len() as i32, 0);
@@ -112,6 +115,16 @@ pub fn simplified(s: &str) -> String {
     text.resize(text.len() * 2 + 16, 0);
     unsafe { utrans_transUChars(t.0, text.as_mut_ptr(), &mut length, text.len() as i32, 0, &mut limit, &mut code) };
     if code > 0 { s.into() } else { String::from_utf16_lossy(&text[..length as usize]) }
+}
+/// 繁体换成简体
+pub fn simplified(s: &str) -> String {
+    static HANT: LazyLock<Mutex<Handle>> = LazyLock::new(|| converter("Hant-Hans"));
+    convert(&HANT, s)
+}
+/// 简体换成繁体
+pub fn traditional(s: &str) -> String {
+    static HANS: LazyLock<Mutex<Handle>> = LazyLock::new(|| converter("Hans-Hant"));
+    convert(&HANS, s)
 }
 
 /// 一条写法
@@ -129,6 +142,12 @@ impl Pattern {
     pub fn new(source: &str) -> Self { Self::with(source, 0) }
     /// 不分大小写
     pub fn loose(source: &str) -> Self { Self::with(source, 2) }
+
+    /// 拉丁字母的词前后不能再连着字母，中文日文的词不用管
+    pub fn words(latin: &str, han: &str) -> Self {
+        let han = if han.is_empty() { String::new() } else { format!("|(?:{})", plain(han)) };
+        Self::new(&format!("(?<![a-z])(?:{latin})(?![a-z]){han}"))
+    }
 
     fn with(source: &str, flags: u32) -> Self {
         let (src, mut code) = (wide(source), 0);

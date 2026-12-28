@@ -97,6 +97,7 @@ func answer(_ f: [String]) -> String {
     case "S": return subscriptions(f)
     case "B":
         do { return steady(String(decoding: try compact.encode(Store.decode(Data(f[1].utf8))), as: UTF8.self), given: f[1]) } catch Store.Problem.newer { return "newer" } catch { return "broken" }
+    case "A": return bills(f)
     default: return mail(f)
     }
 }
