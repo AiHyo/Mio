@@ -865,9 +865,9 @@ impl Shell {
         Ok(())
     }
 
-    /// 人去别处了，面板收起。可能是去拖图来的，等松手再说
+    /// 人去别处了，面板收起。可能是去拖图来的，等松手再说；已经在认一张的不等，收起来接着认
     fn leave_panel(&mut self) -> Result<()> {
-        if system::is_pressing() && self.app.takes_picture(Where::Panel) {
+        if system::is_pressing() && self.app.takes_picture(Where::Panel) && self.app.scan.reading.is_none() {
             unsafe { SetTimer(Some(HOME.get()), HOLD, 40, None) };
             return Ok(());
         }
