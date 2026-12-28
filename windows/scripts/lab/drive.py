@@ -81,5 +81,22 @@ class Mio:
     def shot(self, file): self.q.shot(file)
     def quit(self): self.say('quit'); self.wait('exit', 8)
 
+class Ear:
+    """从外面听 Mio，和讲述人用的是同一套接口。命令：hear、now、press 名字、focus 名字、write 名字=字、under x y。news 是它主动说的"""
+    def __init__(self):
+        vm.Lab.put(str(EXE.parent / 'examples/ear.exe'), 'C:\\mio\\ear.exe'); self.news, self.out = [], queue.Queue()
+        self.p = vm.Lab.Program('C:\\mio\\ear.exe'); threading.Thread(target=self._read, daemon=True).start(); self._until('ready')
+    def _read(self):
+        rest = b''
+        try:
+            while True:
+                kind, data = self.p.read()
+                if kind == 0: self.out.put('.'); return
+                *lines, rest = (rest + data).split(b'\n')
+                for l in lines: l = l.decode('utf-8', 'replace').rstrip(); (self.news.append if l.startswith('!') else self.out.put)(l)
+        except (EOFError, OSError): self.out.put('.')
+    def _until(self, mark): return list(iter(lambda: self.out.get(timeout=15), mark))
+    def __call__(self, line): self.p.write(line + '\n'); return self._until('.')
+
 def crop(file, x, y, w, h, to=None, zoom=1):
     os.system(f"sips -c {round(h)} {round(w)} --cropOffset {round(y)} {round(x)} '{file}' --out '{to or file}' >/dev/null" + (f" && sips -z {round(h * zoom)} {round(w * zoom)} '{to or file}' >/dev/null" if zoom != 1 else ''))

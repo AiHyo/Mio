@@ -47,7 +47,7 @@ fn aside(a: &App) -> Node {
     let rows = Pane::ALL.map(|x| {
         let (title, g, tone) = face(x);
         let tile = row(glyph(g, 14.0).color(WHITE)).center().size(20.0, 20.0).radius(4.0).bg(tone.mix(WHITE, 0.8)).fade(tone);
-        row((tile, text(title))).gap(10.0).h(36.0).pad((12.0, 0.0)).radius(4.0).hover(p.fill).role(Role::Choice(x == a.manage.pane)).on(move |a| a.show_pane(x))
+        row((tile, text(title))).gap(10.0).h(36.0).pad((12.0, 0.0)).radius(4.0).hover(p.fill).role(Role::Tab(x == a.manage.pane)).on(move |a| a.show_pane(x))
     });
     col(stack((plate, mark, col(rows).gap(3.0).key("rows").z(2)))).w(196.0).pad((8.0, 6.0, 6.0, 8.0))
 }
@@ -203,7 +203,10 @@ fn remind(a: &App) -> Node {
     let s = a.settings();
     let days = |kind: &'static str, title: &'static str| {
         let on = s.leads.get(kind).cloned().unwrap_or_default();
-        let chips: Vec<Node> = [14, 7, 3, 1].into_iter().filter(|d| kind != "month" || *d < 28).map(|d| chip(T!("%d 天", d), on.contains(&d), move |a| a.toggle_default(kind, d))).collect();
+        let chips: Vec<Node> = [14, 7, 3, 1].into_iter().filter(|d| kind != "month" || *d < 28).map(|d| {
+            let days = T!("%d 天", d);
+            chip(&days, on.contains(&d), move |a| a.toggle_default(kind, d)).role(Role::Toggle(on.contains(&d))).label(format!("{title}，{days}"))
+        }).collect();
         Some(setting(title, "", chips))
     };
     let mut times: Vec<i64> = [420, 450, 480, 510, 540, 600, 660, 720, 840, 960, 1080, 1200, 1260, 1320].into_iter().filter(|t| !s.quiet || *t >= QUIET_END).collect();

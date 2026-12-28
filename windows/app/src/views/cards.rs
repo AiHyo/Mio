@@ -193,12 +193,12 @@ fn fields(a: &App, at: Where, id: Option<Id>, c: &Card) -> Node {
     tiles.push(tile(T!("其他"), custom, row(glyph(Glyph::More, 16.0).color(if custom { p.accent } else { p.fg2 })).center().size(30.0, 20.0), None));
     let name = custom.then(|| {
         let name = shown(a, at, page, Slot::Name, || if KNOWN_CARDS.contains(&c.brand()) { String::new() } else { c.brand().into() });
-        input(entry(at, page, Slot::Name, field(&name, T!("自己写，例如 PayPal"), move |a, v| a.typed_card(at, id, Slot::Name, &v))).label(T!("种类"))).w(190.0).key("name").enter(Enter::from(0.0, -6.0))
+        input(entry(at, page, Slot::Name, field(&name, T!("自己写，例如 PayPal"), move |a, v| a.typed_card(at, id, Slot::Name, &v)).label(T!("种类")))).w(190.0).key("name").enter(Enter::from(0.0, -6.0))
     });
     let kinds: Vec<_> = Sort::ALL.into_iter().map(|s| (Some(s), say::kind(s).to_owned(), String::new())).collect();
     let kinds = segments((page, "kind"), &kinds, c.kind, move |a, s| a.edit_card(at, id, false, |c| c.kind = if c.kind == s { None } else { s }));
     let last4 = shown(a, at, page, Slot::Tail, || c.last4().into());
-    let last4 = input(entry(at, page, Slot::Tail, field(&last4, "1234", move |a, v| a.typed_card(at, id, Slot::Tail, &v)).right()).label(T!("末四位"))).w(74.0);
+    let last4 = input(entry(at, page, Slot::Tail, field(&last4, "1234", move |a, v| a.typed_card(at, id, Slot::Tail, &v)).right().label(T!("末四位")))).w(74.0);
     card((
         line(T!("种类"), col((row(tiles).gap(3.0), name, kinds)).gap(8.0).align(Align::End).pad((0.0, 5.0))),
         rule(),

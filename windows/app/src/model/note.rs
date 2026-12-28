@@ -42,6 +42,8 @@ pub struct Show {
     pub icon: f32,
     /// 点了“稍后”，正在挑时间
     pub later: bool,
+    /// 展开够久，看得清了
+    pub seen: bool,
     hover: bool,
     /// 等这张收回去再送的
     next: Option<Note>,
@@ -87,7 +89,7 @@ impl App {
     pub fn present(&mut self, note: Note) {
         let Some(s) = &self.show else {
             self.shows += 1;
-            self.show = Some(Show { id: self.shows, note, phase: Phase::Hidden, icon: 0.0, later: false, hover: false, next: None });
+            self.show = Some(Show { id: self.shows, note, phase: Phase::Hidden, icon: 0.0, later: false, seen: false, hover: false, next: None });
             return;
         };
         if self.up().is_none() || note.demo && !s.note.demo {
@@ -117,7 +119,10 @@ impl App {
     /// 展开了，字都看得见才算提醒过
     fn spread(&mut self, id: u32) {
         self.after(0.4, Tag::Seen, move |a| {
-            let Some((list, day)) = a.show.as_ref().filter(|s| s.id == id && !s.note.demo).map(|s| (s.note.charges.clone(), s.note.day)) else { return };
+            let Some(s) = a.show.as_mut().filter(|s| s.id == id) else { return };
+            s.seen = true;
+            if s.note.demo { return; }
+            let (list, day) = (s.note.charges.clone(), s.note.day);
             a.reminded(Some(&list), Some(day));
         });
         self.linger(STAY);

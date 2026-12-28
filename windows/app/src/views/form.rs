@@ -22,7 +22,7 @@ pub fn view(a: &App, at: Where, page: Page, s: &Subscription) -> Vec<Node> {
     // 金额和日期
     let amount = shown(a, at, page, Slot::Amount, || money::plain_text(s.amount, &s.currency));
     let wrong = money::parse(&amount).is_none() && !(new && amount.is_empty());
-    let number = |slot: Slot, value: &str, hint: &str, wide: f32, wrong: bool| input(entry(at, page, slot, field(value, hint, move |a, v| a.typed(at, page, slot, &v)).right())).w(wide).wrong(wrong);
+    let number = |slot: Slot, name: &str, value: &str, hint: &str, wide: f32, wrong: bool| input(entry(at, page, slot, field(value, hint, move |a, v| a.typed(at, page, slot, &v)).right().label(name))).w(wide).wrong(wrong);
     let custom = a.nav(at).sheet(page).is_some_and(|x| x.custom);
     let steps = [T!("月"), T!("季"), T!("半年"), T!("年"), T!("其他")];
     let steps: Vec<_> = steps.iter().enumerate().map(|(i, t)| (i, (*t).to_owned(), String::new())).collect();
@@ -39,7 +39,7 @@ pub fn view(a: &App, at: Where, page: Page, s: &Subscription) -> Vec<Node> {
         let bad = !count.trim().parse::<i64>().is_ok_and(|n| (1..=99).contains(&n));
         let n = s.cycle.count;
         let units = [(Unit::Week, T!("周")), (Unit::Month, T!("个月")), (Unit::Year, T!("年"))].map(|(u, t)| (u, t.to_owned(), String::new()));
-        col((rule(), line(T!("每隔"), (number(Slot::Count, &count, "1", 58.0, bad).label(T!("间隔")), segments((page, "unit"), &units, s.cycle.unit, move |a, u| a.set_cycle(at, page, Cycle::new(n, u), false)))))).key("every").enter(Enter::from(0.0, -8.0))
+        col((rule(), line(T!("每隔"), (number(Slot::Count, T!("间隔"), &count, "1", 58.0, bad), segments((page, "unit"), &units, s.cycle.unit, move |a, u| a.set_cycle(at, page, Cycle::new(n, u), false)))))).key("every").enter(Enter::from(0.0, -8.0))
     });
     let date = key((page, "date"));
     let day = text(if dated { say::date_with_weekday(next.day, a.today) } else { T!("选择日期").into() });
@@ -49,7 +49,7 @@ pub fn view(a: &App, at: Where, page: Page, s: &Subscription) -> Vec<Node> {
         if let Some(x) = nav.sheet_mut(page) { x.month = None; }
     });
     all.push(card((
-        line(T!("金额"), (currency(a, at, page, &s.currency), number(Slot::Amount, &amount, "0.00", 100.0, wrong).label(T!("金额")))),
+        line(T!("金额"), (currency(a, at, page, &s.currency), number(Slot::Amount, T!("金额"), &amount, "0.00", 100.0, wrong))),
         rule(),
         line(T!("多久扣一次"), often),
         every,
@@ -60,7 +60,7 @@ pub fn view(a: &App, at: Where, page: Page, s: &Subscription) -> Vec<Node> {
     )).key("money"));
 
     // 提前几天提醒
-    let days: Vec<Node> = [14, 7, 3, 1].into_iter().filter(|d| s.allows(*d)).map(|d| chip(T!("%d 天", d), s.leads.contains(&d), move |a| a.toggle_lead(at, page, d))).collect();
+    let days: Vec<Node> = [14, 7, 3, 1].into_iter().filter(|d| s.allows(*d)).map(|d| chip(T!("%d 天", d), s.leads.contains(&d), move |a| a.toggle_lead(at, page, d)).role(Role::Toggle(s.leads.contains(&d)))).collect();
     all.push(card((line(T!("提前提醒"), wrap(days).gap(5.0).justify(Align::End).grow()), text(hint(a, s, next.day, dated)).small().lines(0).pad((14.0, 0.0, 14.0, 12.0)))).key("leads"));
 
     // 用哪张卡付、归在哪一组

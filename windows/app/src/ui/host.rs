@@ -20,6 +20,7 @@ use crate::art::cat::Wake;
 use crate::art::motion::{Spring, now};
 use crate::gfx::Gfx;
 use crate::shell::event::{Keys, WM_BEAT};
+use crate::shell::speak::label;
 use crate::shell::window::{BEAM, watch_edit};
 
 type Id = u64;
@@ -338,6 +339,30 @@ impl Host {
         out
     }
 
+    /// 不用鼠标点这一样
+    pub fn press(&mut self, id: Id) -> Result<Option<Do>> {
+        let n = self.tree.find(id).filter(|n| n.enabled);
+        if let Some(id) = n.filter(|n| n.is_pet()).map(|n| n.id) {
+            self.stage.tease(id, |c, t| c.pet(1.0, t));
+            self.beat()?;
+            return Ok(None);
+        }
+        if n.is_some_and(|n| matches!(n.kind, Kind::Field(_))) {
+            self.focus_on(id)?;
+            return Ok(None);
+        }
+        Ok(n.and_then(|n| n.act.clone()).map(Do::Act))
+    }
+    /// 不经过输入框，直接填好
+    pub fn fill(&self, id: Id, words: String) -> Option<Do> {
+        let Kind::Field(f) = &self.tree.find(id).filter(|n| n.enabled)?.kind else { return None };
+        Some(Do::Type(f.change.clone(), words))
+    }
+    /// 键盘选在哪
+    pub fn focused(&self) -> Option<Id> { self.focus.filter(|_| self.ring) }
+    /// 正在打字的是哪一格
+    pub fn editing(&self) -> Option<Id> { self.edit.as_ref().map(|e| e.node) }
+
     /// 没用上的键返回 false，由应用接着看
     pub fn key(&mut self, key: VIRTUAL_KEY, keys: Keys) -> Result<(bool, Option<Do>)> {
         let arrows = self.edit.is_none() && (self.ring || self.trap.is_some());
@@ -345,15 +370,7 @@ impl Host {
             VK_TAB if !keys.ctrl => if keys.shift { -1 } else { 1 },
             VK_DOWN | VK_RIGHT if arrows => 1,
             VK_UP | VK_LEFT if arrows && !keys.alt => -1,
-            VK_RETURN | VK_SPACE if self.edit.is_none() && self.ring && self.focus.is_some() => {
-                let n = self.focus.and_then(|id| self.tree.find(id));
-                if let Some(id) = n.filter(|n| n.is_pet()).map(|n| n.id) {
-                    self.stage.tease(id, |c, t| c.pet(1.0, t));
-                    self.beat()?;
-                    return Ok((true, None));
-                }
-                return Ok((true, n.and_then(|n| n.act.clone()).map(Do::Act)));
-            }
+            VK_RETURN | VK_SPACE if self.edit.is_none() && self.ring && self.focus.is_some() => return Ok((true, self.press(self.focus.unwrap())?)),
             VK_RETURN if self.edit.is_some() => {
                 let act = self.field().and_then(|f| f.enter.clone());
                 // 没有专门的事要做，就算打完了
@@ -420,6 +437,7 @@ impl Host {
             send(EM_SETCUEBANNER, 1, HSTRING::from(&*f.hint).as_ptr() as isize);
             if all { send(EM_SETSEL, 0, -1); }
             watch_edit(hwnd);
+            label(hwnd, &self.tree.find(id).map(Node::spoken).unwrap_or_default());
             self.edit = Some(Edit { hwnd, node: id, font, value: f.value.clone() });
         }
         self.focus = Some(id);

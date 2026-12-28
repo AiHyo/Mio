@@ -9,6 +9,7 @@ pub mod panel;
 pub mod rehearse;
 mod schedule;
 mod service;
+pub mod speak;
 pub mod system;
 mod toast;
 pub mod tray;
@@ -79,6 +80,8 @@ pub struct Shell {
     left: f64,
     /// 数据动过，窗口要重新摆
     stale: bool,
+    /// 读屏软件已经念过的提示条、卡片
+    said: (u32, u32),
     queue: Option<windows::System::DispatcherQueueController>,
 }
 
@@ -110,6 +113,9 @@ pub fn run() {
     if let Err(e) = start() { log(&e); }
 }
 
+/// 读屏软件来问这个窗口了，马上抄一份清单给它
+pub fn hear(h: HWND) { SHELL.with(|s| if let Ok(mut s) = s.try_borrow_mut() && let Some(s) = s.as_mut() { s.speak(Some(h)); }) }
+
 /// 要关机、注销了
 pub fn ending() { SHELL.with(|s| if let Ok(mut s) = s.try_borrow_mut() && let Some(s) = s.as_mut() { s.leave(); }) }
 
@@ -133,7 +139,7 @@ fn start() -> Result<()> {
                 return Ok(());
             }
         };
-        let mut shell = Shell { app, tray: Tray::default(), panel: None, window: None, card: None, menu: None, hooked: None, sight: Sight::Closed, locked: false, schedule: Schedule::default(), toasts: Toasts::default(), brief, called, held: false, worn: None, left: -1.0, stale: false, queue: None };
+        let mut shell = Shell { app, tray: Tray::default(), panel: None, window: None, card: None, menu: None, hooked: None, sight: Sight::Closed, locked: false, schedule: Schedule::default(), toasts: Toasts::default(), brief, called, held: false, worn: None, left: -1.0, stale: false, said: (0, 0), queue: None };
         shell.app.look = system::look();
         // 自己点开的，把面板打开；开机时系统带起来的，安静待着
         if !brief && !std::env::args().any(|a| a == BACKGROUND) { shell.app.orders.push(Order::Open); }
@@ -161,8 +167,26 @@ fn start() -> Result<()> {
 
 impl Shell {
     fn take(&mut self, e: Event) -> Result<()> {
+        let quiet = matches!(e, Event::Move(..) | Event::Leave(_) | Event::Beat(_));
         self.handle(e)?;
-        self.settle()
+        self.settle()?;
+        if !quiet { self.speak(None); }
+        Ok(())
+    }
+
+    /// 有读屏软件在听的话，把画面上有什么告诉它。fresh 是刚来问的那个窗口
+    fn speak(&mut self, fresh: Option<HWND>) {
+        let toasts = [Where::Panel, Where::Window].map(|w| self.app.nav(w).toast.as_ref().map(|t| (t.id, t.text.clone())));
+        let (panel, window) = (self.panel.as_ref().map(|p| p.host.hwnd), self.window.as_ref().map(|w| w.host.hwnd));
+        // 刚露面时读屏软件还没接上，念了也听不到
+        let card = self.app.show.as_ref().filter(|s| s.seen).map(|s| (s.id, format!("{}\n{}", s.note.title, s.note.lines.join("\n"))));
+        let said = self.said;
+        for h in self.hosts().filter(|h| fresh.is_none_or(|f| f == h.hwnd)) {
+            let news = if Some(h.hwnd) == panel { &toasts[0] } else if Some(h.hwnd) == window { &toasts[1] } else { &None };
+            speak::refresh(h, "Mio", news.as_ref().filter(|t| t.0 > said.0).map(|t| &*t.1));
+        }
+        if let Some(c) = &self.card { speak::refresh(&c.host, "Mio", card.as_ref().filter(|c| c.0 > said.1).map(|c| &*c.1)); }
+        self.said = (toasts.iter().flatten().map(|t| t.0).max().unwrap_or(0).max(said.0), card.map_or(0, |c| c.0).max(said.1));
     }
 
     fn handle(&mut self, e: Event) -> Result<()> {
@@ -279,6 +303,19 @@ impl Shell {
                 self.app.linger(12.0);
                 Ok(())
             }
+            Event::Far(Far::Press(h, id)) => {
+                let act = self.host(HWND(h as _), |a| a.press(id))?;
+                let chosen = act.is_some() && self.is_menu(HWND(h as _));
+                self.act(act);
+                if chosen { self.menu = None; }
+                Ok(())
+            }
+            Event::Far(Far::Fill(h, id, words)) => {
+                let act = self.host(HWND(h as _), |a| Ok(a.fill(id, words)))?;
+                self.act(act);
+                Ok(())
+            }
+            Event::Far(Far::Focus(h, id)) => self.host(HWND(h as _), |a| a.focus_on(id)),
             Event::Far(f) => {
                 self.far(f);
                 self.stale = true;
@@ -520,6 +557,7 @@ impl Shell {
                 let words = match a.export_to(&path) { Ok(()) => T!("已导出 %d 个订阅", a.subs().len()), Err(e) => T!("没有存上：%@", &e.to_string()) };
                 a.say(Some(Where::Window), words, None);
             }
+            Far::Press(..) | Far::Focus(..) | Far::Fill(..) => {}
             Far::Load(path) => a.offer(&std::fs::read(path).unwrap_or_default(), Where::Window),
         }
     }

@@ -5,6 +5,7 @@ use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Accessibility::UiaRootObjectId;
 use windows::Win32::UI::Controls::{EM_GETCUEBANNER, EM_SETCUEBANNER, MARGINS, WM_MOUSELEAVE};
 use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -172,6 +173,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         super::event::WM_LINE => post(Event::Line(*unsafe { Box::from_raw(l.0 as *mut String) })),
         super::event::WM_FAR => super::event::collect(),
         WM_HOTKEY if h == HOME.get() => post(Event::Hotkey),
+        WM_GETOBJECT if l.0 as i32 == UiaRootObjectId => return super::speak::answer(h, w, l),
+        WM_DESTROY => super::speak::forget(h),
         WM_LEFT => post(Event::Left(h, HWND(w.0 as _))),
         // 输入框的底色和字色
         WM_CTLCOLOREDIT => unsafe {

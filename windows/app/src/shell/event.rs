@@ -96,6 +96,10 @@ pub enum Far {
     /// 选好了要存到哪、要读哪个
     Save(PathBuf),
     Load(PathBuf),
+    /// 读屏软件要点哪个窗口里的哪一样、要把焦点放上去、要填字
+    Press(isize, u64),
+    Focus(isize, u64),
+    Fill(isize, u64, String),
 }
 /// 先放在这里，再叫主线程来取
 static BOX: Mutex<Vec<Far>> = Mutex::new(vec![]);
