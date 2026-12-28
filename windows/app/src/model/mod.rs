@@ -184,6 +184,8 @@ pub struct App {
     pub pinned: Option<bool>,
     /// 存着的快捷键被别的应用占了
     pub blocked: [bool; 2],
+    /// 锁着屏，画面上有什么都没人看见
+    pub covered: bool,
     /// 系统允不允许发通知
     pub notes: Option<bool>,
     /// 猫送来的卡片
@@ -234,6 +236,7 @@ impl App {
             eyed: None,
             stamp: None,
             blocked: [false; 2],
+            covered: false,
             login: None,
             pinned: None,
             notes: None,

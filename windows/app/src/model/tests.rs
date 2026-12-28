@@ -428,6 +428,21 @@ fn alarm_rings_or_holds() {
     assert_eq!((sub(&a, id).told.map(|t| t.on), a.duty(free).next), (Day::parse("2026-12-25"), at("2026-12-26", 0)));
 }
 
+#[test]
+fn covered_card_is_not_told() {
+    let (mut a, id) = due_app(9 * 60);
+    let due = a.duty(Scene::default()).now;
+    let note = a.note(&due, false).unwrap();
+    a.present(note);
+    a.rise(20.0);
+    a.covered = true;
+    run(&mut a, 1.0);
+    assert!(sub(&a, id).told.is_none(), "锁着屏，字没人看见");
+    a.covered = false;
+    a.reveal();
+    run(&mut a, 1.0);
+    assert!(sub(&a, id).told.is_some());
+}
 
 #[test]
 fn unspoken_mail_survives_restart() {

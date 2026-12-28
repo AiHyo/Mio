@@ -481,10 +481,11 @@ impl Shell {
             }
             Event::Session(what) => {
                 match what {
-                    WTS_SESSION_LOCK | WTS_CONSOLE_DISCONNECT | WTS_REMOTE_DISCONNECT => self.locked = true,
+                    WTS_SESSION_LOCK | WTS_CONSOLE_DISCONNECT | WTS_REMOTE_DISCONNECT => (self.locked, self.app.covered) = (true, true),
                     // 刚解锁时桌面还没露出来，等一下再看
                     WTS_SESSION_UNLOCK | WTS_CONSOLE_CONNECT | WTS_REMOTE_CONNECT => {
-                        self.locked = false;
+                        (self.locked, self.app.covered) = (false, false);
+                        self.app.reveal();
                         self.app.woke();
                         self.wait(1.2);
                     }

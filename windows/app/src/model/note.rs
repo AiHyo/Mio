@@ -142,7 +142,7 @@ impl App {
     /// 展开了，字都看得见才算提醒过
     fn spread(&mut self, id: u32) {
         self.after(0.4, Tag::Seen, move |a| {
-            let Some(s) = a.show.as_mut().filter(|s| s.id == id) else { return };
+            let Some(s) = a.show.as_mut().filter(|s| s.id == id && !a.covered) else { return };
             s.seen = true;
             if s.note.demo || s.note.is_mail() { return; }
             let (list, day) = (s.note.charges.clone(), s.note.day);
@@ -150,12 +150,14 @@ impl App {
         });
         self.stay();
     }
+    /// 解锁了。锁着的时候没人看得见，亮着的那张从头算起
+    pub fn reveal(&mut self) { if let Some(id) = self.up().filter(|s| s.phase == Phase::Open).map(|s| s.id) { self.spread(id); } }
     /// 从头数该停多久
     pub fn stay(&mut self) { if let Some(t) = self.up().map(|s| s.note.stay()) { self.linger(t); } }
 
     /// 停够时间就收起。指针停在上面，等它移开
     pub fn linger(&mut self, seconds: f64) {
-        self.after(seconds, Tag::Expire, |a| if a.up().is_some_and(|s| !s.hover) { a.orders.push(Order::Expire); });
+        self.after(seconds, Tag::Expire, |a| if !a.covered && a.up().is_some_and(|s| !s.hover) { a.orders.push(Order::Expire); });
     }
     pub fn hover_note(&mut self, on: bool) {
         let Some(s) = &mut self.show else { return };
