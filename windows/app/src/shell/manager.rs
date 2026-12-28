@@ -36,7 +36,8 @@ fn client(h: HWND, k: f32) -> (f32, f32) {
 impl Manager {
     /// 开在鼠标所在的那个屏幕正中
     pub fn open(app: &App) -> Result<Self> {
-        let hwnd = create(Frame::Window, app.look)?;
+        let own = create(Frame::Window, app.look)?;
+        let hwnd = own.0;
         unsafe {
             let mut at = POINT::default();
             let _ = GetCursorPos(&mut at);
@@ -49,8 +50,8 @@ impl Manager {
             // 左、右、下三边各有一圈看不见的，是给鼠标拖的
             let (w, h) = (((SIZE.0 * k) as i32 + edge(dpi) * 2).min(work.right - work.left), ((SIZE.1 * k) as i32 + edge(dpi)).min(work.bottom - work.top));
             // 先放到那个屏幕上，缩放才是对的。换了缩放系统会把它再放大一遍，所以要放两次
-            for _ in 0..2 { let _ = SetWindowPos(hwnd, None, (work.left + work.right - w) / 2, (work.top + work.bottom - h) / 2, w, h, SWP_NOACTIVATE | SWP_NOZORDER | SWP_FRAMECHANGED); }
-            let mut me = Self { host: Host::new(hwnd, client(hwnd, k), views::window, app.look)?, icons: Icons::default() };
+            for _ in 0..2 { SetWindowPos(hwnd, None, (work.left + work.right - w) / 2, (work.top + work.bottom - h) / 2, w, h, SWP_NOACTIVATE | SWP_NOZORDER | SWP_FRAMECHANGED)?; }
+            let mut me = Self { host: Host::new(own, client(hwnd, k), views::window, app.look)?, icons: Icons::default() };
             me.wear(app);
             me.host.render(app, false)?;
             let _ = ShowWindow(hwnd, SW_SHOW);

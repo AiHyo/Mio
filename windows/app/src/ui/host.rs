@@ -23,7 +23,7 @@ use crate::art::motion::{Spring, now};
 use crate::gfx::Gfx;
 use crate::shell::event::{Keys, WM_BEAT};
 use crate::shell::speak::label;
-use crate::shell::window::{BEAM, watch_edit};
+use crate::shell::window::{BEAM, Own, watch_edit};
 
 pub type Id = u64;
 
@@ -80,6 +80,8 @@ pub enum Do {
 }
 
 pub struct Host {
+    /// 写在最前面，拆的时候窗口最先走
+    _own: Own,
     pub hwnd: HWND,
     pub stage: Stage,
     pub tree: Node,
@@ -116,11 +118,10 @@ const NOTCH: f32 = 96.0;
 const ROLLING: Spring = Spring::new(0.3, 1.0);
 
 impl Host {
-    pub fn new(hwnd: HWND, size: (f32, f32), view: fn(&App) -> Node, look: Look) -> Result<Self> {
+    pub fn new(own: Own, size: (f32, f32), view: fn(&App) -> Node, look: Look) -> Result<Self> {
+        let hwnd = own.0;
         let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
-        // 从这里起窗口归它管，没搭成也要拆掉
-        let stage = Stage::new(hwnd, scale, look.calm).inspect_err(|_| { let _ = unsafe { DestroyWindow(hwnd) }; })?;
-        Ok(Self { hwnd, stage, tree: blank(0.0, 0.0), view, size, top: 0.0, rolls: HashMap::new(), mouse: None, hover: None, press: None, focus: None, ring: false, trap: None, over: None, edit: None, tip: None, pulse: None, gliding: false, away: false, owed: vec![] })
+        Ok(Self { _own: own, hwnd, stage: Stage::new(hwnd, scale, look.calm)?, tree: blank(0.0, 0.0), view, size, top: 0.0, rolls: HashMap::new(), mouse: None, hover: None, press: None, focus: None, ring: false, trap: None, over: None, edit: None, tip: None, pulse: None, gliding: false, away: false, owed: vec![] })
     }
 
     fn scale(&self) -> f32 { self.stage.scale }
@@ -453,7 +454,7 @@ impl Host {
             let side = match f.text.align { Align::End => ES_RIGHT, Align::Center => ES_CENTER, _ => ES_LEFT };
             let style = WS_CHILD | WINDOW_STYLE((ES_AUTOHSCROLL | side | if f.secret { ES_PASSWORD } else { 0 }) as u32);
             let hwnd = CreateWindowExW(WS_EX_LAYERED, w!("EDIT"), &HSTRING::from(&f.value), style, 0, 0, 0, 0, Some(self.hwnd), None, None, None)?;
-            SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA)?;
+            let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA);
             let family = if f.text.display { w!("Segoe UI Variable Display") } else { w!("Segoe UI Variable Text") };
             let font = CreateFontW(-(f.text.size * self.scale()).round() as i32, 0, 0, 0, i32::from(f.text.weight), 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, 0, family);
             let send = |m: u32, w: usize, l: isize| SendMessageW(hwnd, m, Some(WPARAM(w)), Some(LPARAM(l)));
@@ -568,10 +569,6 @@ impl Host {
         Ok(())
     }
 
-}
-
-impl Drop for Host {
-    fn drop(&mut self) { let _ = unsafe { DestroyWindow(self.hwnd) }; }
 }
 
 pub fn read(h: HWND) -> String {

@@ -74,7 +74,13 @@ pub enum Frame {
     Note,
 }
 
-pub fn create(frame: Frame, look: Look) -> Result<HWND> {
+/// 窗口归谁管，谁没了它就跟着拆
+pub struct Own(pub HWND);
+impl Drop for Own {
+    fn drop(&mut self) { let _ = unsafe { DestroyWindow(self.0) }; }
+}
+
+pub fn create(frame: Frame, look: Look) -> Result<Own> {
     let (ex, style, back) = match frame {
         // 没有 WS_CAPTION，系统只给一块灰，不给毛玻璃
         Frame::Panel => (WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOREDIRECTIONBITMAP, WS_POPUP | WS_CAPTION | WS_CLIPCHILDREN, DWMSBT_TRANSIENTWINDOW),
@@ -82,17 +88,18 @@ pub fn create(frame: Frame, look: Look) -> Result<HWND> {
         Frame::Note => (WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP, WS_POPUP, DWMSBT_NONE),
     };
     unsafe {
-        let h = CreateWindowExW(ex, w!("Mio"), w!("Mio"), style, 0, 0, 0, 0, None, None, Some(GetModuleHandleW(None)?.into()), None)?;
+        let own = Own(CreateWindowExW(ex, w!("Mio"), w!("Mio"), style, 0, 0, 0, 0, None, None, Some(GetModuleHandleW(None)?.into()), None)?);
+        let h = own.0;
         if frame == Frame::Note {
             // 自己拿窗口后面的画面来做毛玻璃
             attribute(h, DWMWA_USE_HOSTBACKDROPBRUSH, 1);
-            return Ok(h);
+            return Ok(own);
         }
         DwmExtendFrameIntoClientArea(h, &MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 })?;
         attribute(h, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND.0);
         attribute(h, DWMWA_SYSTEMBACKDROP_TYPE, back.0);
         dress(h, look);
-        Ok(h)
+        Ok(own)
     }
 }
 

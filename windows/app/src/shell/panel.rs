@@ -31,7 +31,8 @@ pub struct Panel {
 
 impl Panel {
     pub fn open(app: &App, view: fn(&App) -> Node, look: Look) -> Result<Self> {
-        let hwnd = create(Frame::Panel, look)?;
+        let own = create(Frame::Panel, look)?;
+        let hwnd = own.0;
         let Dock { area, scale: k, left, top, .. } = Tray::dock();
         unsafe {
             let height = HEIGHT.min((area.bottom - area.top) as f32 / k - GAP * 2.0);
@@ -40,8 +41,8 @@ impl Panel {
             let x = if left { area.left + gap } else { area.right - w - gap };
             let y = if top { area.top + gap } else { area.bottom - h - gap };
             // 先放到那个屏幕上，缩放才是对的
-            let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE);
-            let mut host = Host::new(hwnd, (w as f32 / k, h as f32 / k), view, look)?;
+            SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE)?;
+            let mut host = Host::new(own, (w as f32 / k, h as f32 / k), view, look)?;
             host.render(app, false)?;
             let mut me = Self { host, spot: POINT { x, y }, low: Track::new(if look.calm { 0.0 } else { RISE * k }), closing: false };
             let t = now();

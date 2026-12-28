@@ -23,14 +23,15 @@ impl Card {
         let mut all = full(app);
         all.number(1);
         let high = all.measure(&gfx, WIDTH).1;
-        let hwnd = create(Frame::Note, app.look)?;
+        let own = create(Frame::Note, app.look)?;
+        let hwnd = own.0;
         let dock = Tray::dock();
         let (k, area) = (dock.scale, dock.area);
         let px = |v: f32| (v * k).round() as i32;
         let (w, h) = (px(ROOM.0 + WIDTH + ROOM.2), px(ROOM.1 + high + ROOM.3));
         let x = if dock.left { area.left + px(16.0 - ROOM.0) } else { area.right - w };
-        let _ = unsafe { SetWindowPos(hwnd, Some(HWND_TOPMOST), x, area.bottom - h, w, h, SWP_NOACTIVATE) };
-        let mut host = Host::new(hwnd, (w as f32 / k, h as f32 / k), view, app.look)?;
+        unsafe { SetWindowPos(hwnd, Some(HWND_TOPMOST), x, area.bottom - h, w, h, SWP_NOACTIVATE)?; }
+        let mut host = Host::new(own, (w as f32 / k, h as f32 / k), view, app.look)?;
         host.render(app, false)?;
         let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
         // 收在小箭头里时不知道在哪，就从右边一点的地方升起来

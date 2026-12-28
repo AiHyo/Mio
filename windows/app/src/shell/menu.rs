@@ -21,7 +21,8 @@ impl Menu {
         let mut all = tray_menu(app);
         all.number(1);
         let (w, h) = all.measure(&gfx, 320.0);
-        let hwnd = create(Frame::Panel, app.look)?;
+        let own = create(Frame::Panel, app.look)?;
+        let hwnd = own.0;
         unsafe {
             let screen = MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST);
             let (mut info, mut dpi, mut same) = (MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() }, 96, 96);
@@ -31,8 +32,8 @@ impl Menu {
             let (pw, ph) = ((w * k).round() as i32, (h * k).round() as i32);
             let gap = (4.0 * k) as i32;
             let (x, y) = ((x - pw).clamp(area.left + gap, (area.right - pw - gap).max(area.left + gap)), (y - ph).clamp(area.top + gap, (area.bottom - ph - gap).max(area.top + gap)));
-            let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, pw, ph, SWP_NOACTIVATE);
-            let mut host = Host::new(hwnd, (pw as f32 / k, ph as f32 / k), tray_menu, app.look)?;
+            SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, pw, ph, SWP_NOACTIVATE)?;
+            let mut host = Host::new(own, (pw as f32 / k, ph as f32 / k), tray_menu, app.look)?;
             host.render(app, false)?;
             let _ = ShowWindow(hwnd, SW_SHOW);
             let _ = SetForegroundWindow(hwnd);
