@@ -79,7 +79,7 @@ pub fn line(app: &mut Shell, l: &str) -> Result<()> {
         },
         "idle" => println!("idle {:.1} {:?}", super::system::idle(), super::system::busy()),
         "look" => println!("look {:?}", app.app.look),
-        "quit" => unsafe { PostQuitMessage(0) },
+        "quit" => super::window::leave(),
         _ => println!("unknown {l}"),
     }
     Ok(())

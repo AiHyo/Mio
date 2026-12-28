@@ -27,10 +27,27 @@ thread_local! {
     pub static BEAM: Cell<bool> = const { Cell::new(false) };
     /// 输入法正在拼字，还没选词
     static SPELLING: Cell<bool> = const { Cell::new(false) };
+    /// 已经在退出了
+    static LEAVING: Cell<bool> = const { Cell::new(false) };
 }
 
-/// 告诉已经开着的那个 Mio：又有人点开了
-pub fn again_message() -> u32 { unsafe { RegisterWindowMessageW(w!("Mio.Again")) } }
+fn again_message() -> u32 { unsafe { RegisterWindowMessageW(w!("Mio.Again")) } }
+/// 告诉已经开着的那个 Mio：又有人点开了。它收下了才返回真
+pub fn knock() -> bool {
+    unsafe {
+        let Ok(home) = FindWindowW(w!("Mio"), w!("Mio.Home")) else { return false };
+        // 系统不一定让它到最前面来，不让也得把话带到
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
+        let mut heard = 0;
+        SendMessageTimeoutW(home, again_message(), WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, 1_000, Some(&mut heard));
+        heard == 1
+    }
+}
+/// 退出
+pub fn leave() {
+    LEAVING.set(true);
+    unsafe { PostQuitMessage(0) };
+}
 
 pub fn register() -> Result<()> {
     unsafe {
@@ -206,7 +223,12 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         WM_TIMECHANGE if h == HOME.get() => post(Event::Clock),
         WM_POWERBROADCAST if h == HOME.get() && matches!(w.0 as u32, PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND) => post(Event::Woke),
         _ if m == TASKBAR.get() && h == HOME.get() => post(Event::Taskbar),
-        _ if m == AGAIN.get() && h == HOME.get() => post(Event::Again),
+        // 回答收没收下：正要退出时收下也没用，让来的那个自己开
+        _ if m == AGAIN.get() && h == HOME.get() => {
+            if LEAVING.get() { return LRESULT(0); }
+            post(Event::Again);
+            return LRESULT(1);
+        }
         _ => return unsafe { DefWindowProcW(h, m, w, l) },
     }
     LRESULT(0)

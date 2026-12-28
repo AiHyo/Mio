@@ -21,7 +21,7 @@ use mio_core::T;
 use mio_core::database::NoteStyle;
 use mio_core::store::Store;
 use windows::Win32::Foundation::*;
-use windows::Win32::System::Threading::CreateMutexW;
+use windows::Win32::System::Threading::{CreateMutexW, WaitForSingleObject};
 use windows::Win32::System::WinRT::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -119,17 +119,23 @@ pub fn hear(h: HWND) { SHELL.with(|s| if let Ok(mut s) = s.try_borrow_mut() && l
 /// 要关机、注销了
 pub fn ending() { SHELL.with(|s| if let Ok(mut s) = s.try_borrow_mut() && let Some(s) = s.as_mut() { s.leave(); }) }
 
+/// 请已经开着的那个出来。它可能还没准备好，也可能正要走：不应声就等一会儿，它走了就自己来
+unsafe fn take_over(one: HANDLE) -> bool {
+    for _ in 0..30 {
+        if window::knock() { return false; }
+        if unsafe { WaitForSingleObject(one, 100) } != WAIT_TIMEOUT { return true; }
+    }
+    false
+}
+
 fn start() -> Result<()> {
     let called = std::env::args().any(|a| a == CALLED);
     let brief = called || std::env::args().any(|a| a == REMIND);
+    // 自己点开的要打开面板；系统带起来的，安静待着
+    let quiet = brief || std::env::args().any(|a| a == BACKGROUND);
     unsafe {
-        let _one = CreateMutexW(None, true, w!("Mio.Running"))?;
-        if GetLastError() == ERROR_ALREADY_EXISTS {
-            if brief { return Ok(()); }
-            // 系统不一定让，不让也得把话带到
-            let _ = AllowSetForegroundWindow(ASFW_ANY);
-            return PostMessageW(Some(HWND_BROADCAST), window::again_message(), WPARAM(0), LPARAM(0));
-        }
+        let one = CreateMutexW(None, true, w!("Mio.Running"))?;
+        if GetLastError() == ERROR_ALREADY_EXISTS && (quiet || !take_over(one)) { return Ok(()); }
         window::register()?;
         let folder = system::folder();
         let app = match App::load(Store::new(&folder), system::zone(), system::shift(), system::languages()) {
@@ -142,8 +148,7 @@ fn start() -> Result<()> {
         };
         let mut shell = Shell { app, tray: Tray::default(), panel: None, window: None, card: None, menu: None, hooked: None, sight: Sight::Closed, locked: false, schedule: Schedule::default(), toasts: Toasts::default(), brief, called, held: false, worn: None, left: -1.0, stale: false, said: (0, 0), queue: None };
         shell.app.look = system::look();
-        // 自己点开的，把面板打开；开机时系统带起来的，安静待着
-        if !brief && !std::env::args().any(|a| a == BACKGROUND) { shell.app.orders.push(Order::Open); }
+        if !quiet { shell.app.orders.push(Order::Open); }
         if !brief { service::follow(); }
         system::watch_session(HOME.get());
         if called {
@@ -374,10 +379,7 @@ impl Shell {
             if !std::mem::take(&mut self.stale) { break; }
             self.render()?;
         }
-        if self.brief && !self.called && self.card.is_none() && !self.held { unsafe { PostQuitMessage(0) }; }
-        unsafe {
-            if let Some(at) = self.app.soonest() { SetTimer(Some(HOME.get()), TICK, ((at - now()) * 1000.0).max(0.0) as u32 + 10, None); } else { let _ = KillTimer(Some(HOME.get()), TICK); }
-        }
+        if self.brief && !self.called && self.card.is_none() && !self.held { window::leave(); }
         Ok(())
     }
 
@@ -702,7 +704,7 @@ impl Shell {
                 Ok(())
             }
             Order::Quit => {
-                unsafe { PostQuitMessage(0) };
+                window::leave();
                 Ok(())
             }
         }
