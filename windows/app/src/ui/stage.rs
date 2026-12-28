@@ -252,6 +252,8 @@ impl Stage {
 
     /// editing 是正在打字的输入框，它的字由真的输入框显示。animated 为假时直接到位
     pub fn show(&mut self, tree: &Node, editing: Option<u64>, animated: bool) -> Result<()> {
+        #[cfg(feature = "rehearse")]
+        crate::shell::rehearse::broken("draw")?;
         self.round += 1;
         let empty = self.layers.is_empty();
         let visual = self.place(tree, 0, (0.0, 0.0), 1.0, empty, editing, animated)?;

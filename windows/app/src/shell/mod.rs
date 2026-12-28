@@ -80,6 +80,8 @@ pub struct Shell {
     left: f64,
     /// 应用自己排的事，已经约好的下一次
     next: Option<f64>,
+    /// 上次画面出错重来是什么时候
+    mended: f64,
     /// 数据动过，窗口要重新摆
     stale: bool,
     /// 读屏软件已经念过的提示条、卡片
@@ -153,7 +155,7 @@ fn start() -> Result<()> {
                 return Ok(());
             }
         };
-        let mut shell = Shell { app, tray: Tray::default(), panel: None, window: None, card: None, menu: None, hooked: None, sight: Sight::Closed, locked: false, schedule: Schedule::default(), toasts: Toasts::default(), brief, called, held: false, worn: None, left: -1.0, next: None, stale: false, said: (0, 0), queue: None };
+        let mut shell = Shell { app, tray: Tray::default(), panel: None, window: None, card: None, menu: None, hooked: None, sight: Sight::Closed, locked: false, schedule: Schedule::default(), toasts: Toasts::default(), brief, called, held: false, worn: None, left: -1.0, next: None, mended: f64::MIN, stale: false, said: (0, 0), queue: None };
         shell.app.look = system::look();
         if !quiet { shell.app.orders.push(Order::Open); }
         if !brief { service::follow(); }
@@ -204,9 +206,33 @@ impl Shell {
 
     /// 画面出了错，多半是图形那一套断了：窗口全拆掉，它跟着放掉，管理窗口重新开一个
     fn mend(&mut self) {
-        if self.panel.take().is_some_and(|p| !p.is_closing()) { self.app.rest(); }
+        self.drop_panel();
         (self.menu, self.card) = (None, None);
-        if self.window.take().is_some() { self.window = Manager::open(&self.app).ok(); }
+        // 卡片没画出来不算提醒过，过一会儿再来
+        self.app.unsaid();
+        self.wait(60.0);
+        if let Some(w) = &mut self.window { let _ = w.host.leave_edit(); }
+        self.owed();
+        // 刚重来过又坏，就不再开了，不然没完没了
+        let last = std::mem::replace(&mut self.mended, now());
+        if self.window.take().is_none() { return; }
+        if now() - last > 10.0 { self.window = Manager::open(&self.app).ok(); }
+        if self.window.is_none() { self.app.leave_window(); }
+    }
+    /// 马上拆掉面板，不等收起的动画。没打完的字先收好
+    fn drop_panel(&mut self) {
+        if let Some(p) = self.panel.as_mut().filter(|p| !p.is_closing()) {
+            let _ = p.host.leave_edit();
+            self.owed();
+            self.app.rest();
+        }
+        self.panel = None;
+    }
+    /// 卡片换个地方、换个样子重新开，说到哪还接着说
+    fn drop_card(&mut self) {
+        if let Some(c) = &mut self.card { let _ = c.host.gone(); }
+        self.owed();
+        self.card = None;
     }
 
     /// 有读屏软件在听的话，把画面上有什么告诉它。fresh 是刚来问的那个窗口
@@ -297,15 +323,14 @@ impl Shell {
                 if self.hosts().all(|x| x.hwnd != h || (x.stage.scale * 96.0).round() as u32 == dpi) { return Ok(()); }
                 if let Some(w) = self.window.as_mut().filter(|w| w.host.hwnd == h) { return w.rescale(&self.app); }
                 if self.card.as_ref().is_some_and(|c| c.host.hwnd == h) {
-                    self.app.gone();
+                    self.drop_card();
                     return Ok(());
                 }
                 if self.is_menu(h) {
                     self.menu = None;
                     return Ok(());
                 }
-                self.panel = None;
-                self.app.rest();
+                self.drop_panel();
                 Ok(())
             }
             Event::Close(h) => {
@@ -321,9 +346,8 @@ impl Shell {
                 self.close()
             }
             Event::Screen => {
-                // 卡片还没说完的，会在新的地方重新开
                 self.menu = None;
-                self.app.gone();
+                self.drop_card();
                 self.close()
             }
             Event::Tray(WM_CONTEXTMENU, x, y) => {
@@ -341,7 +365,7 @@ impl Shell {
                 let look = system::look();
                 if look != self.app.look {
                     self.stale = true;
-                    self.app.gone();
+                    self.drop_card();
                 }
                 self.app.look = look;
                 Ok(())
@@ -425,7 +449,13 @@ impl Shell {
     fn settle(&mut self) -> Result<()> {
         for _ in 0..5 {
             self.owed();
-            for o in std::mem::take(&mut self.app.orders) { self.obey(o)?; }
+            for o in std::mem::take(&mut self.app.orders) {
+                // 面板打不开，图标和提醒还是要有
+                if let Err(e) = self.obey(o) {
+                    log(&e);
+                    self.mend();
+                }
+            }
             self.dress();
             self.style();
             self.hook();

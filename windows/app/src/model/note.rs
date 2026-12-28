@@ -154,6 +154,11 @@ impl App {
         self.step(id, Phase::Gone);
         self.after(0.18, Tag::Note, |a| a.gone());
     }
+    /// 没画出来，当没说过
+    pub fn unsaid(&mut self) {
+        for t in [Tag::Note, Tag::Seen, Tag::Expire] { self.cancel(t); }
+        self.show = None;
+    }
     /// 收完了。压着的、排着的，外壳会再来问一遍
     pub fn gone(&mut self) {
         for t in [Tag::Note, Tag::Seen, Tag::Expire] { self.cancel(t); }

@@ -81,6 +81,8 @@ impl Drop for Own {
 }
 
 pub fn create(frame: Frame, look: Look) -> Result<Own> {
+    #[cfg(feature = "rehearse")]
+    super::rehearse::broken(match frame { Frame::Panel => "panel", Frame::Window => "window", Frame::Note => "note" })?;
     let (ex, style, back) = match frame {
         // 没有 WS_CAPTION，系统只给一块灰，不给毛玻璃
         Frame::Panel => (WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOREDIRECTIONBITMAP, WS_POPUP | WS_CAPTION | WS_CLIPCHILDREN, DWMSBT_TRANSIENTWINDOW),

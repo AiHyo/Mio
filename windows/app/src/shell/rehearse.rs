@@ -12,6 +12,12 @@ use super::Shell;
 use super::event::{HOME, WM_LINE};
 use crate::ui::node::{Kind, Role};
 
+thread_local! {
+    /// 故意弄坏的是什么：开哪种窗口、画画
+    static BROKEN: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+}
+pub fn broken(what: &str) -> Result<()> { if BROKEN.with_borrow(|b| b.split('+').any(|w| w == what)) { Err(E_FAIL.into()) } else { Ok(()) } }
+
 pub fn listen() {
     // 系统起动的，没有人在那头发命令
     if super::system::argument("--home").is_some() { return; }
@@ -78,6 +84,7 @@ pub fn line(app: &mut Shell, l: &str) -> Result<()> {
             None => println!("card none"),
         },
         "idle" => println!("idle {:.1} {:?}", super::system::idle(), super::system::busy()),
+        "break" => BROKEN.set(rest.into()),
         "look" => println!("look {:?}", app.app.look),
         "quit" => super::window::leave(),
         _ => println!("unknown {l}"),

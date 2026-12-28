@@ -128,7 +128,7 @@ impl Host {
 
     /// 换到了缩放不一样的屏幕：画过的都不能用了，从头画
     pub fn rescale(&mut self) -> Result<()> {
-        self.edit = None;
+        self.leave_edit()?;
         self.stage.clear(unsafe { GetDpiForWindow(self.hwnd) } as f32 / 96.0)
     }
 
