@@ -15,13 +15,23 @@ from drive import EXE, moment
 AT, FAR = 'C:\\mio\\play', '10.0.2.2'  # 从虚拟机里看，这台 Mac 就是这个地址
 
 
+def wire(x):
+    """剧本里认出来的，换成这边小进程的写法：金额是字，周期是 [几, 什么]"""
+    if isinstance(x, list): return [wire(v) for v in x]
+    if not isinstance(x, dict): return x
+    if set(x) == {'count', 'unit'}: return [x['count'], x['unit']]
+    if set(x) <= {'amount', 'currency', 'cycle'} and 'amount' in x: return [str(x['amount']), x.get('currency'), wire(x.get('cycle'))]
+    if set(x) == {'brand', 'kind', 'last4'} or set(x) == {'brand', 'last4'}: return [x['brand'], x.get('kind'), x['last4']]
+    return {k: str(v) if k == 'amount' else wire(v) for k, v in x.items()}
+
+
 class Mio:
     """和 rehearse.py 里的那个一样用。数据在虚拟机里，要看的时候搬一份出来"""
 
     def __init__(self, subs=(), now=None, settings=None, home=None, zone='Asia/Shanghai', gmail=None, wait=0.5, mode='quiet', notes=False, locked=False, reader=None, site=None, update=None):
         fresh = home is None; self.here = home or tempfile.mkdtemp(prefix='mio-')
         if fresh: Path(self.here, 'mio.json').write_text(json.dumps({'subscriptions': list(subs), 'settings': {'theme': 'light', **(settings or {})}}))
-        if reader is not None: Path(self.here, 'reader.json').write_text(json.dumps(reader))
+        if reader is not None: Path(self.here, 'reader.json').write_text(json.dumps(wire(reader)))
         self.there = f'{AT}\\{Path(self.here).name}'
         for f in Path(self.here).rglob('*'):
             if f.is_file(): vm.Lab.put(f, '\\'.join([self.there, *f.relative_to(self.here).parts]))
@@ -79,7 +89,9 @@ class Mio:
         found = vm.Lab.run('cmd', '/c', f'chcp 65001 >nul & dir /s /b /a-d {self.there}')[1].decode('utf-8', 'replace').split('\r\n'); names = [n[len(self.there) + 1:] for n in found if n]
         folder = tempfile.mkdtemp(prefix='mio-')
         for n in names:
-            for to in {n, n.replace('cache\\', '')}: f = Path(folder, *to.split('\\')); f.parent.mkdir(parents=True, exist_ok=True); f.write_bytes(vm.Lab.get(f'{self.there}\\{n}'))
+            try: data = vm.Lab.get(f'{self.there}\\{n}')
+            except RuntimeError: continue  # 刚列出来就没了：正在存的临时文件
+            for to in {n, n.replace('cache\\', '')}: f = Path(folder, *to.split('\\')); f.parent.mkdir(parents=True, exist_ok=True); f.write_bytes(data)
         self.here, old = folder, self.here; return folder
     home = property(fetch)
     def saved(self): return json.loads(vm.Lab.get(self.there + '\\mio.json'))
@@ -108,7 +120,7 @@ def imports(tool):
 # 没填成的，Mac 版在底下弹一句，这边写在添加页最上面那一条里
 READING = {"s['提示']": "s['没填成']", "m.state()['提示']": "m.state()['没填成']", '这张图没看成，再试一次': '这张图没看成', "m.press('取消'); same(m.state()['在看']": "m.press('停下'); same(m.state()['在看']", "'选账单窗口'": "'截图'"}
 # 面板比 Mac 的宽几个点，图也就大一点；叫法不一样的几处
-WORDS = {'356×148': '360×150', '356×89': '360×90', '356×119': '360×120', '356×267': '360×270', '356×178': '360×180', '160×160': '162×162', '密码没能存进钥匙串': '密码没能存进凭据管理器', 'os.kill(p, 9)': 'kill(m, p)', "subprocess.run(['nm', '-u', Path(APP).with_name(tool)], capture_output=True, text=True, check=True).stdout": 'imports(tool)'}
+WORDS = {'356×148': '360×150', '356×89': '360×90', '356×119': '360×120', '356×267': '360×270', '356×178': '360×180', '160×160': '162×162', '密码没能存进钥匙串': '密码没能存进凭据管理器', 'os.kill(p, 9)': 'kill(m, p)', "same(subprocess.run(['pgrep', '-P', str(m.p.pid)], capture_output=True, text=True).stdout, ''": 'same(helpers(m), []', "subprocess.run(['nm', '-u', Path(APP).with_name(tool)], capture_output=True, text=True, check=True).stdout": 'imports(tool)'}
 def windows(space):
     """Mac 上靠“密码存得慢”拖住的几个场景，这边存得快，改成让服务器答得慢"""
     scene, Gmail, NOW, ME, same, linked = (space[x] for x in ('scene', 'Gmail', 'NOW', 'ME', 'same', 'linked'))
@@ -150,8 +162,8 @@ def windows(space):
 
     @scene
     def 看账单_没截就从哪来回哪去():
-        m = Mio(now=NOW, reader=[{'code': 5}, {'code': 5}]); m.do('open add', 0.7, 'type 网', 0.3); m.press('截图'); same(m.state()['面板'], False, '先让开'); m.until('回来了', lambda s: s['面板']); s = m.state(); same((s['停在'], s['搜索'], s['在看']), (['add'], '网', False))
-        m.do('close', 0.5, 'scan', 1); same(m.state()['面板'], False, '按快捷键来的，没截就算了'); m.quit()
+        m = Mio(now=NOW, reader=[{'code': 5, 'after': 0.8}, {'code': 5}]); m.do('open add', 0.7, 'type 网', 0.3); m.press('截图'); same(m.state()['面板'], False, '先让开'); m.until('回来了', lambda s: s['面板']); s = m.state(); same((s['停在'], s['搜索'], s['在看']), (['add'], '网', False))
+        m.do('close', 0.5, 'scan', 1.2); same(m.state()['面板'], False, '按快捷键来的，没截就算了'); m.quit()
 
     @scene
     def 看账单_拖进来():
@@ -159,8 +171,9 @@ def windows(space):
         m.do('drop C:\\图.png', 1); same(m.state()['草稿'], '甲 20 ', '填到一半的不会被盖掉'); m.quit()
 
 # 凭据管理器一写就好，没有 Mac 钥匙串那种“还没存完就退出了”
+# 系统截图不说自己出没出错，没截到就当是不截了
 # 小进程不回话要重试、等系统准备，是 Mac 上才有的事；复制的是什么分不分得清，拿真的剪贴板另考
-SKIP = ('正在存密码时退出', '退出时没删完的密码', '断开后马上退出', '小进程不回话', '一直不回话', '复制的是什么')
+SKIP = ('正在存密码时退出', '退出时没删完的密码', '断开后马上退出', '选窗口时点了取消', '小进程不回话', '一直不回话', '复制的是什么')
 
 def scenes():
     source = (MAC / 'rehearse.py').read_text()
