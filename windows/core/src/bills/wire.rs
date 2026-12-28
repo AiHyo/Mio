@@ -32,7 +32,8 @@ fn bill(m: &Map<String, Value>) -> Bill {
     let list = |k: &str| m.get(k).and_then(Value::as_array).into_iter().flatten().take(MOST);
     let day = |v: &Value| Day::parse(v.as_str()?);
     Bill {
-        name: word("name").unwrap_or_default().chars().filter(|c| !c.is_control()).take(80).collect(),
+        // 数字太多的，可能把整个卡号认成了名字，不要
+        name: word("name").filter(|n| n.chars().filter(|c| c.is_numeric()).count() < 12).unwrap_or_default().chars().filter(|c| !c.is_control()).take(80).collect(),
         brand: word("brand").and_then(brands::get).map(|b| b.key),
         amount: m.get("amount").and_then(amount),
         currency: word("currency").and_then(currency),
@@ -83,4 +84,7 @@ fn nonsense_is_dropped() {
     let b = &unpack(br#"[{"name":"A\u0000\u001bB","brand":"no-such","amount":"-5","currency":"XXX","cycle":[0,"day"],"day":"2027-13-40","monthDay":99,"amounts":[["-1"],[]],"cards":[["visa"]]}]"#).unwrap()[0];
     assert_eq!((&*b.name, b.brand, b.amount, b.currency, b.cycle, b.day, b.month_day), ("AB", None, None, None, None, None, None));
     assert!(b.amounts.is_empty() && b.cards.is_empty());
+    // 整个卡号不能当成名字存下来
+    let name = |s: &str| unpack(&pack(&[Bill { name: s.into(), ..Bill::default() }])).unwrap().remove(0).name;
+    assert_eq!((name("卡号 4242 4242 4242 4242"), name("Microsoft 365")), (String::new(), "Microsoft 365".into()));
 }
