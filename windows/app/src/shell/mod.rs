@@ -96,7 +96,7 @@ pub struct Shell {
     /// 剪贴板里看过的那张，是它第几次换内容时的
     looked: u32,
     /// 等系统的截图：看见过它的界面没有、又有几次没看见了
-    snip: (bool, u32),
+    snip: (bool, u32, f64),
     /// 正在查新版、装新版的小进程
     updater: Option<update::Worker>,
     /// 是系统叫起来的：不放图标，办完事就走
@@ -205,7 +205,7 @@ fn start() -> Result<()> {
                 return Ok(());
             }
         };
-        let mut shell = Shell { app, tray: Tray::default(), panel: None, window: None, card: None, menu: None, hooked: [None; 2], sight: Sight::Closed, locked: false, schedule: Schedule::default(), toasts: Toasts::default(), post: Post::default(), couriers: vec![], reader: None, looked: 0, snip: (false, 0), updater: None, stray: (HWND::default(), 0.0), brief, called, held: false, worn: None, left: -1.0, next: None, mended: f64::MIN, stale: false, said: (0, 0), queue: None };
+        let mut shell = Shell { app, tray: Tray::default(), panel: None, window: None, card: None, menu: None, hooked: [None; 2], sight: Sight::Closed, locked: false, schedule: Schedule::default(), toasts: Toasts::default(), post: Post::default(), couriers: vec![], reader: None, looked: 0, snip: (false, 0, 0.0), updater: None, stray: (HWND::default(), 0.0), brief, called, held: false, worn: None, left: -1.0, next: None, mended: f64::MIN, stale: false, said: (0, 0), queue: None };
         shell.app.look = system::look();
         shell.app.mail.file = system::cache().join("mail.json");
         shell.app.recall_update(system::cache().join("update.txt"));
@@ -925,8 +925,9 @@ impl Shell {
     /// 截图的界面还开着没有。开过又没了，剪贴板也没动静，就是不截了
     fn await_snip(&mut self) -> Result<()> {
         let there = system::is_snipping();
-        self.snip = if there { (true, 0) } else { (self.snip.0, self.snip.1 + 1) };
-        if self.snip.1 < if self.snip.0 { 5 } else { 32 } { return Ok(()); }
+        self.snip = if there { (true, 0, self.snip.2) } else { (self.snip.0, self.snip.1 + 1, self.snip.2) };
+        // 开着截图工具自己的窗口，也像是在截图，所以最多等三分钟
+        if self.snip.1 < if self.snip.0 { 5 } else { 32 } && now() - self.snip.2 < 180.0 { return Ok(()); }
         self.snipped(false)
     }
     /// 截好了，或者不截了
@@ -1008,7 +1009,7 @@ impl Shell {
             Order::Snip(at) => {
                 // 先让开，免得挡着要截的，或者把自己截进去
                 if at == Where::Panel { self.drop_panel(); } else if let Some(w) = &self.window { let _ = unsafe { ShowWindow(w.host.hwnd, SW_MINIMIZE) }; }
-                self.snip = (false, 0);
+                self.snip = (false, 0, now());
                 #[cfg(feature = "rehearse")]
                 if system::crowd() {
                     play::snip();
