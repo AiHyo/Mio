@@ -103,11 +103,11 @@ pub fn told(a: &App, d: &Draft) -> Option<Node> {
 /// 照截图填上的一格：刚填好时一格接一格亮一下，再留一个小点，改过就没了
 /// left、top 是小点的位置
 pub fn marked(a: &App, i: usize, own: bool, (left, top): (f32, f32), n: Node) -> Node {
-    if !own { return n; }
     let p = palette();
-    let glow = a.scan.lit.then(|| row(()).at(0.0, 0.0).grow().radius(6.0).bg(p.accent.alpha(0.2)).key("glow").enter(Enter { wait: 0.26 + 0.12 * i as f32, ..Enter::FADE }));
+    let glow = (own && a.scan.lit).then(|| row(()).at(0.0, 0.0).grow().radius(6.0).bg(p.accent.alpha(0.2)).key("glow").enter(Enter { wait: 0.26 + 0.12 * i as f32, ..Enter::FADE }));
     // 底板的角比它还大，单独成层会缺角，所以画在外面这一层里
-    let dot = row(row(()).size(4.0, 4.0).radius(2.0).bg(p.accent)).at(left, top).key("dot").enter(Enter::FADE);
+    let dot = own.then(|| row(row(()).size(4.0, 4.0).radius(2.0).bg(p.accent)).at(left, top).key("dot").enter(Enter::FADE));
+    // 点没了，外面这一层也留着：少了它就成了另一格，正打着的字会断
     stack((glow, n, dot))
 }
 /// 这几格是不是还和截图上的一样：名称、金额、周期、日期、卡

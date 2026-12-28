@@ -475,6 +475,22 @@ fn leave_for_pictures_is_per_letter() {
     assert!(!own.is_like(&web("https://example.com/a.png")) && !web("https://example.com/b.png").is_like(&web("https://example.com/a.png")));
 }
 
+/// 照截图填好的一格，打第一个字时小点没了，但还得是同一格，不然接着打的字就丢了
+#[test]
+fn filled_field_stays_itself() {
+    let mut a = app();
+    let d = a.draft("Netflix", None, None);
+    a.start(d, AT);
+    let bill = Bill { name: "Netflix".into(), amount: Amount::read("20"), currency: Some("USD"), ..Bill::default() };
+    let draft = a.panel.draft.as_mut().unwrap();
+    (draft.sub.amount, draft.priced, draft.bill) = (Amount::read("20").unwrap(), true, Some(bill));
+    let tag = crate::ui::node::text("").tag((Page::New, Slot::Amount)).tag;
+    fn field(n: &crate::ui::node::Node, tag: Option<u64>) -> Option<u64> { if n.tag == tag { Some(n.id) } else { n.kids.iter().find_map(|k| field(k, tag)) } }
+    let look = |a: &App| { let mut n = crate::views::panel(a); n.number(1); field(&n, tag).unwrap() };
+    let before = look(&a);
+    a.typed(AT, Page::New, Slot::Amount, "3");
+    assert_eq!(look(&a), before);
+}
 
 #[test]
 fn night_waits_for_morning() {
