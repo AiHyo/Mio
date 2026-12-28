@@ -24,6 +24,13 @@ fn pack(bytes: &[u8]) -> String {
     out
 }
 
+#[test]
+fn 各国的老编码都认得() {
+    for (charset, bytes, text) in [("gb18030", "d5cbb5a59439fc36", "账单😀"), ("gbk", "8ea486ced5cbb5a5", "帳單账单"), ("big5", "b162b3e6", "帳單"), ("shift_jis", "90bf8b818f91b1", "請求書ｱ"), ("euc-jp", "c0c1b5e1bdf1", "請求書"), ("iso-2022-jp", "1b2442404135613d71244724391b2842", "請求書です"), ("euc-kr", "c3bbb1b8bcad", "청구서"), ("cp949", "8c63b9e6b0a2c7cf", "똠방각하"), ("windows-1250", "dae86574207ab3", "Účet zł"), ("windows-1251", "d1f7b8f2", "Счёт"), ("windows-1252", "436166e920972080", "Café — €"), ("windows-1253", "cbefe3e1f1e9e1f3ecfcf2", "Λογαριασμός"), ("windows-1254", "46617475726120fdf0fe", "Fatura ığş"), ("windows-1255", "e7f9e1e5ef", "חשבון"), ("windows-1256", "ddc7cae6d1c9", "فاتورة"), ("windows-1257", "73e0736b61697461", "sąskaita"), ("windows-1258", "686f6120f0f56e", "hoa đơn"), ("iso-8859-2", "dae86574", "Účet"), ("iso-8859-5", "c1e7f1e2", "Счёт"), ("iso-8859-9", "fdf0fe", "ığş"), ("iso-8859-15", "3520a4", "5 €"), ("koi8-r", "f3dea3d4", "Счёт")] {
+        assert_eq!(mime::text(&hex(bytes), Some(charset)), text, "{charset}");
+    }
+}
+
 /// 写成一行一段，方便核对。空一行是和上一段空开；[ ] 是链接，** 是粗体；{ } 是图：在哪、多大、自带的说明
 fn show(r: &Body) -> String {
     let one = |(i, b): (usize, &Block)| {

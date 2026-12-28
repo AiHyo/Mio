@@ -15,7 +15,7 @@ pub fn text(bytes: &[u8], charset: Option<&str>) -> String {
     // 写着 gb2312 的邮件常常混着更大的字符集
     let wide = match name {
         "gb2312" | "gbk" | "x-gbk" => "gb18030",
-        "ks_c_5601-1987" => "cp949",
+        "ks_c_5601-1987" | "cp949" => "windows-949",
         "x-sjis" => "shift_jis",
         "iso-8859-1" => "windows-1252",
         n => n,
