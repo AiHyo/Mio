@@ -27,6 +27,8 @@ pub struct Tray {
 }
 
 const ID: u32 = 1;
+/// 图标没放上，过一会儿再放的定时器
+pub const MISSING: usize = 5;
 
 fn data(flags: NOTIFY_ICON_DATA_FLAGS) -> NOTIFYICONDATAW { NOTIFYICONDATAW { cbSize: size_of::<NOTIFYICONDATAW>() as u32, hWnd: HOME.get(), uID: ID, uFlags: flags, ..Default::default() } }
 
@@ -50,21 +52,21 @@ impl Tray {
         (d.hIcon, d.uCallbackMessage) = (icon, WM_TRAY);
         for (to, c) in d.szTip.iter_mut().take(127).zip(tip.encode_utf16()) { *to = c; }
         unsafe {
-            if !fresh && Shell_NotifyIconW(NIM_MODIFY, &d).as_bool() {
-                let _ = DestroyIcon(self.icon);
-            } else {
-                // 任务栏还没起来时会放不上，等它起来会来叫
-                let _ = Shell_NotifyIconW(NIM_ADD, &d);
+            if fresh || !Shell_NotifyIconW(NIM_MODIFY, &d).as_bool() {
+                // 任务栏忙的时候会说没放上，其实可能放上了，改得动就算数
+                let there = Shell_NotifyIconW(NIM_ADD, &d).as_bool() || Shell_NotifyIconW(NIM_MODIFY, &d).as_bool();
                 let mut v = data(NOTIFY_ICON_DATA_FLAGS(0));
                 v.Anonymous.uVersion = NOTIFYICON_VERSION_4;
                 let _ = Shell_NotifyIconW(NIM_SETVERSION, &v);
+                if !there { SetTimer(Some(HOME.get()), MISSING, 3_000, None); }
             }
+            let _ = DestroyIcon(std::mem::replace(&mut self.icon, icon));
         }
-        (self.icon, self.shown) = (icon, Some((look, tip.into())));
+        self.shown = Some((look, tip.into()));
         other
     }
 
-    /// 任务栏重新启动后，再放一次
+    /// 任务栏重新启动了，或者上次没放上，再放一次
     pub fn again(&mut self) { if let Some((look, tip)) = self.shown.take() { let _ = self.show(look, &tip); } }
 
     /// 图标在屏幕上的位置；收在小箭头里时为空

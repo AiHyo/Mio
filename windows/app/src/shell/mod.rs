@@ -245,6 +245,11 @@ impl Shell {
                 self.stale |= self.app.tick(now());
                 Ok(())
             }
+            Event::Timer(h, tray::MISSING) if h == HOME.get() => {
+                let _ = unsafe { KillTimer(Some(h), tray::MISSING) };
+                self.tray.again();
+                Ok(())
+            }
             Event::Timer(h, ALARM) if h == HOME.get() => self.ring(),
             Event::Timer(h, SILENT) if h == HOME.get() => {
                 let _ = unsafe { KillTimer(Some(h), SILENT) };
