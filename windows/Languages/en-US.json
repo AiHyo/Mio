@@ -40,5 +40,7 @@
  "这台电脑没装文字识别": "Text recognition isn’t installed",
  "这张图没看成": "Couldn’t read this image",
  "选货币": "Choose currency",
- "重新截一张": "Snip again"
+ "重新截一张": "Snip again",
+ "已付、稍后提醒": "Paid or remind me later",
+ "稍后提醒": "Remind me later"
 }

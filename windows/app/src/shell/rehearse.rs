@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use mio_core::mail::man::{Event, Wire as _};
 use windows::Win32::Foundation::*;
-use windows::Win32::Graphics::Gdi::ClientToScreen;
+use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::ProcessStatus::*;
 use windows::Win32::System::Threading::GetCurrentProcess;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -41,6 +41,30 @@ fn memory() -> (f64, f64) {
     (m.PrivateUsage as f64 / 1048576.0, m.PrivateWorkingSetSize as f64 / 1048576.0)
 }
 
+/// 把屏幕上这一块连着拍 n 张，横着拼成一张 BMP，回答每张是第几毫秒拍的
+fn film(file: &str, n: i32, [x, y, w, h]: [i32; 4]) {
+    unsafe {
+        let screen = GetDC(None);
+        let (dc, all) = (CreateCompatibleDC(Some(screen)), CreateCompatibleBitmap(screen, w * n, h));
+        SelectObject(dc, all.into());
+        let (start, mut at) = (Instant::now(), vec![]);
+        for i in 0..n {
+            let _ = BitBlt(dc, w * i, 0, w, h, Some(screen), x, y, SRCCOPY);
+            at.push(start.elapsed().as_millis().to_string());
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let mut head = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: w * n, biHeight: h, biPlanes: 1, biBitCount: 32, ..Default::default() }, ..Default::default() };
+        let mut data = vec![0u8; (w * n * h * 4) as usize];
+        GetDIBits(dc, all, 0, h as u32, Some(data.as_mut_ptr().cast()), &mut head, DIB_RGB_COLORS);
+        let mut out = b"BM".to_vec();
+        for v in [54 + data.len() as u32, 0, 54, 40, (w * n) as u32, h as u32, 1 | 32 << 16, 0, data.len() as u32, 0, 0, 0, 0] { out.extend(v.to_le_bytes()); }
+        out.extend(data);
+        let _ = std::fs::write(file, out);
+        println!("filmed {}", at.join(" "));
+        let _ = (DeleteDC(dc), DeleteObject(all.into()), ReleaseDC(None, screen));
+    }
+}
+
 pub fn line(app: &mut Shell, l: &str) -> Result<()> {
     let (word, rest) = l.split_once(' ').unwrap_or((l, ""));
     match word {
@@ -59,18 +83,24 @@ pub fn line(app: &mut Shell, l: &str) -> Result<()> {
             let (private, set) = memory();
             println!("mem {private:.2} {set:.2}");
         }
+        "film" => {
+            let all: Vec<&str> = rest.split(' ').collect();
+            let [file, n, x, y, w, h] = all[..] else { return Ok(()) };
+            let (file, n, at) = (file.to_owned(), n.parse().unwrap_or(1), [x, y, w, h].map(|v| v.parse().unwrap_or(0)));
+            std::thread::spawn(move || film(&file, n, at));
+        }
         "tree" => {
             if let Some(h) = app.top() {
-                let k = h.stage.scale;
                 let mut p = POINT::default();
                 let _ = unsafe { ClientToScreen(h.hwnd, &mut p) };
                 let mut all = vec![];
                 h.tree.seen(&mut |n| if n.act.is_some() || n.role != Role::None || matches!(n.kind, Kind::Field(_) | Kind::Scroll) { all.push(n); });
                 for n in all {
                     let Some((at, clip)) = h.place(n.id) else { continue };
+                    let r = h.pixels(at);
                     let value = if let Kind::Field(f) = &n.kind { f.value.clone() } else { String::new() };
                     let whole = clip.y <= at.y && clip.y + clip.h >= at.y + at.h - 0.5;
-                    println!("node {:?}\t{}\t{value}\t{:.0}\t{:.0}\t{:.0}\t{:.0}\t{}\t{}", n.role, n.spoken(), p.x as f32 + at.x * k, p.y as f32 + at.y * k, at.w * k, at.h * k, n.enabled, whole);
+                    println!("node {:?}\t{}\t{value}\t{:.0}\t{:.0}\t{:.0}\t{:.0}\t{}\t{}", n.role, n.spoken(), p.x as f32 + r.x, p.y as f32 + r.y, r.w, r.h, n.enabled, whole);
                 }
             }
             println!("end");

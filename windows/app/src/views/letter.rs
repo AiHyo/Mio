@@ -8,7 +8,7 @@ use mio_core::mail::body::{Block, GAP, Kind as What, Picture, Rank, Run};
 use mio_core::subscription::Subscription;
 use mio_core::{T, money};
 
-use super::pages::page;
+use super::pages::page_with;
 use super::{LETTER, drop, pick};
 use crate::App;
 use crate::model::album::{Album, Reach};
@@ -42,8 +42,8 @@ pub fn view(a: &App) -> Option<Node> {
     let rule = col(row(()).h(1.0).bg(palette().line)).pad((SIDE, 13.0));
     let paper = card((head(a, r), rule, content)).pad((0.0, 13.0, 0.0, 15.0)).key("letter");
     let about: Vec<Node> = if r.pays && (r.body.is_some() || r.failed || !live) { a.subs_about(&r.letter).into_iter().map(|s| paid(a, s)).collect() } else { vec![] };
-    let strip = (!about.is_empty()).then(|| col(about).gap(6.0).pad((12.0, 0.0, 12.0, 12.0)).key("about").enter(Enter::from(0.0, 20.0)));
-    Some(col((page(AT, "", (more(a, r), out), paper).grow(), strip)))
+    let strip = (!about.is_empty()).then(|| col(about).gap(6.0).pad((12.0, 0.0, 12.0, 8.0)).key("about").enter(Enter::from(0.0, 20.0)));
+    Some(page_with(AT, "", (more(a, r), out), paper, strip))
 }
 
 fn more(a: &App, r: &Reading) -> Node {

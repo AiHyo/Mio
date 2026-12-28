@@ -655,10 +655,11 @@ impl Shell {
 
     fn render(&mut self) -> Result<()> {
         if self.window.is_some() && self.app.manage.pane == Pane::General && self.app.memory.is_none() { self.app.memory = Some(service::memory()); }
-        let shown = [(Where::Panel, self.panel.as_mut().filter(|p| !p.is_closing()).map(|p| &mut p.host)), (Where::Window, self.window.as_mut().filter(|w| !w.host.away).map(|w| &mut w.host))];
-        for (at, host) in shown {
+        let (panel, window) = (self.panel.as_mut().filter(|p| !p.is_closing()), self.window.as_mut().filter(|w| !w.host.away));
+        if let Some(p) = panel { p.render(&self.app)?; }
+        if let Some(w) = window { w.host.render(&self.app, true)?; }
+        for (at, host) in [(Where::Panel, self.panel.as_mut().filter(|p| !p.is_closing()).map(|p| &mut p.host)), (Where::Window, self.window.as_mut().filter(|w| !w.host.away).map(|w| &mut w.host))] {
             let Some(host) = host else { continue };
-            host.render(&self.app, true)?;
             let nav = self.app.nav_mut(at);
             if let Some(id) = nav.focus.take().and_then(|k| host.tagged(k)) { host.write(id)?; }
             if let Some(id) = nav.reveal.take().and_then(|k| host.tagged(k)) { host.reveal(id)?; }

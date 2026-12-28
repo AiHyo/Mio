@@ -13,6 +13,7 @@ use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::*;
+use windows_numerics::Vector3;
 
 use super::node::{Act, Align, Color, Enter, Field, Kind, Lit, Node, Over, Pop, Rect, Rich, Role, Typed, blank};
 use super::stage::{Shine, Stage};
@@ -92,6 +93,10 @@ pub struct Host {
     pub size: (f32, f32),
     /// 上面有多少看不见，内容从这里往下摆
     pub top: f32,
+    /// 内容多高窗口就多高，最高到这里。坐标从底边往上算，长高时最下面一排不动
+    pub most: Option<f32>,
+    /// 坐标的零点在窗口里多低的地方：从上往下算的是 0，从底边算的就是窗口现在的高
+    base: f32,
     rolls: HashMap<Id, Roll>,
     mouse: Option<(f32, f32)>,
     hover: Option<Id>,
@@ -130,7 +135,7 @@ impl Host {
     pub fn new(own: Own, size: (f32, f32), view: fn(&App) -> Node, look: Look) -> Result<Self> {
         let hwnd = own.0;
         let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
-        Ok(Self { _own: own, hwnd, stage: Stage::new(hwnd, scale, look.calm)?, tree: blank(0.0, 0.0), view, size, top: 0.0, rolls: HashMap::new(), mouse: None, hover: None, press: None, pick: None, drag: false, tap: (f64::MIN, 0.0, 0.0, 0), focus: None, ring: false, trap: None, over: None, edit: None, tip: None, pulse: None, gliding: false, away: false, owed: vec![] })
+        Ok(Self { _own: own, hwnd, stage: Stage::new(hwnd, scale, look.calm)?, tree: blank(0.0, 0.0), view, size, top: 0.0, most: None, base: 0.0, rolls: HashMap::new(), mouse: None, hover: None, press: None, pick: None, drag: false, tap: (f64::MIN, 0.0, 0.0, 0), focus: None, ring: false, trap: None, over: None, edit: None, tip: None, pulse: None, gliding: false, away: false, owed: vec![] })
     }
 
     fn scale(&self) -> f32 { self.stage.scale }
@@ -147,16 +152,34 @@ impl Host {
         let mut tree = (self.view)(app);
         tree.number(1);
         tree.measure(&gfx, self.size.0);
+        let mut pop = tree.lift();
+        let editing = self.edit.as_ref().map(|e| e.node).filter(|id| tree.trail(*id).last().is_some_and(|n| n.enabled));
+        if editing.is_none() { self.edit = None; }
+        if let Some(most) = self.most {
+            let high = tree.kids.iter_mut().filter(|k| !k.covered).map(|k| k.measure(&gfx, self.size.0).1).fold(0.0, f32::max);
+            // 弹出来的菜单、日历比面板还高的话，面板跟着长
+            let room = pop.as_mut().map_or(0.0, |p| p.1.node.measure(&gfx, self.size.0 - EDGE * 2.0).1 + EDGE * 2.0);
+            let high = high.max(room).min(most).round();
+            // 高矮要变的，先按原来的高摆一遍：新来的那页也从原来的高长起，和窗口一起走
+            if animated && high != self.size.1 && pop.is_none() {
+                tree.arrange(&gfx, self.whole());
+                tree.rect = Rect::new(0.0, 0.0, self.size.0, 0.0);
+                light(&mut tree, editing);
+                doze(&mut tree, None, &self.rolls);
+                self.stage.show(&tree, editing, true)?;
+            }
+            self.size.1 = high;
+        }
         tree.arrange(&gfx, self.whole());
+        // 面板最外层自己不动，里面的各自从底边算
+        if self.most.is_some() { tree.rect = Rect::new(0.0, 0.0, self.size.0, 0.0); }
         // 内容变短了，卷过头的退回来
         let before = std::mem::take(&mut self.rolls);
         self.rolls = rolls(&tree, &before);
-        if let Some((id, pop)) = tree.lift() {
-            hang(&gfx, &mut tree, &self.rolls, id, pop, self.size);
+        if let Some((id, pop)) = pop {
+            hang(&gfx, &mut tree, &self.rolls, id, pop, self.whole());
             self.rolls = rolls(&tree, &before);
         }
-        let editing = self.edit.as_ref().map(|e| e.node).filter(|id| tree.trail(*id).last().is_some_and(|n| n.enabled));
-        if editing.is_none() { self.edit = None; }
         light(&mut tree, editing);
         doze(&mut tree, None, &self.rolls);
         self.mark(&mut tree);
@@ -171,7 +194,22 @@ impl Host {
         self.beat()
     }
 
-    fn whole(&self) -> Rect { Rect::new(0.0, self.top, self.size.0, self.size.1 - self.top) }
+    fn whole(&self) -> Rect { if self.most.is_some() { Rect::new(0.0, -self.size.1, self.size.0, self.size.1) } else { Rect::new(0.0, self.top, self.size.0, self.size.1 - self.top) } }
+
+    /// 窗口现在这么高了。只给坐标从底边算的用
+    pub fn rise(&mut self, high: f32) -> Result<()> {
+        self.base = high;
+        self.stage.root.SetOffset(Vector3 { x: 0.0, y: high * self.scale(), z: 0.0 })?;
+        self.settle();
+        Ok(())
+    }
+    /// 鼠标在内容的哪里
+    fn spot(&self, x: i32, y: i32) -> (f32, f32) { (x as f32 / self.scale(), y as f32 / self.scale() - self.base) }
+    /// 这一块在窗口里的位置，按像素算。窗口还在长高的，按长好以后算
+    pub fn pixels(&self, r: Rect) -> Rect {
+        let (k, base) = (self.scale(), if self.most.is_some() { self.size.1 } else { 0.0 });
+        Rect::new(r.x * k, (r.y + base) * k, r.w * k, r.h * k)
+    }
 
     /// 菜单、确认框刚开，键盘进到里面；关了就回到原来那里
     fn fence(&mut self) -> Result<()> {
@@ -254,8 +292,7 @@ impl Host {
 
     fn hint(&mut self, to: Option<(Id, Rc<str>)>) -> Result<()> {
         if self.tip.is_none() && to.is_some() { self.tip = Some(Tip::new(self.hwnd)?); }
-        let k = self.scale();
-        let to = to.and_then(|(id, words)| self.place(id).map(|(r, _)| (id, words, Rect::new(r.x * k, r.y * k, r.w * k, r.h * k))));
+        let to = to.and_then(|(id, words)| self.place(id).map(|(r, _)| (id, words, self.pixels(r))));
         if let Some(t) = &mut self.tip { t.point(to.as_ref().map(|(id, words, at)| (*id, &**words, *at))); }
         Ok(())
     }
@@ -264,7 +301,7 @@ impl Host {
 
     pub fn moved(&mut self, x: i32, y: i32) -> Result<()> {
         let (px, py) = (x, y);
-        let (x, y) = (x as f32 / self.scale(), y as f32 / self.scale());
+        let (x, y) = self.spot(x, y);
         self.mouse = Some((x, y));
         for id in self.stage.cats.keys().copied().collect::<Vec<_>>() {
             if let Some((at, _)) = self.place(id) {
@@ -338,7 +375,7 @@ impl Host {
     pub fn wheel(&mut self, turn: i32, x: i32, y: i32) -> Result<()> {
         let mut p = POINT { x, y };
         let _ = unsafe { ScreenToClient(self.hwnd, &mut p) };
-        let (x, y) = (p.x as f32 / self.scale(), p.y as f32 / self.scale());
+        let (x, y) = self.spot(p.x, p.y);
         let Some(id) = self.at(x, y).iter().rev().find(|n| matches!(n.kind, Kind::Scroll) && self.rolls[&n.id].most > 0.0).map(|n| n.id) else { return Ok(()) };
         let r = self.rolls[&id];
         // 一格一格转的滚轮走得平滑一点；触摸板本来就是连续的，直接跟手
@@ -515,7 +552,8 @@ impl Host {
     /// 按着的时候：选中从按下的地方到这里
     fn stretch(&mut self, x: f32, y: f32) -> Result<()> {
         // 拖到边上，页面跟着卷
-        if let Some((id, at)) = self.at(x.clamp(1.0, self.size.0 - 1.0), y.clamp(self.top + 1.0, self.size.1 - 1.0)).iter().rev().find(|n| matches!(n.kind, Kind::Scroll)).map(|n| (n.id, n.rect)) {
+        let all = self.whole();
+        if let Some((id, at)) = self.at(x.clamp(1.0, all.w - 1.0), y.clamp(all.y + 1.0, all.y + all.h - 1.0)).iter().rev().find(|n| matches!(n.kind, Kind::Scroll)).map(|n| (n.id, n.rect)) {
             let by = if y < at.y + 14.0 { -18.0 } else if y > at.y + at.h - 14.0 { 18.0 } else { 0.0 };
             if by != 0.0 { self.roll(id, self.rolls[&id].y + by, false)?; }
         }
@@ -640,7 +678,9 @@ impl Host {
         let Some(e) = &self.edit else { return };
         let Some((at, clip)) = self.place(e.node) else { return };
         let Some(Kind::Field(f)) = self.tree.find(e.node).map(|n| &n.kind) else { return };
-        let (k, inner) = (self.scale(), at.inset(self.tree.find(e.node).unwrap().pad));
+        let (k, down) = (self.scale(), |r: Rect| r.moved(0.0, self.base));
+        let (at, clip) = (down(at), down(clip));
+        let inner = at.inset(self.tree.find(e.node).unwrap().pad);
         unsafe {
             if !f.secret && f.value != e.value {
                 // 换字会把光标挪到最前面，放回原来的地方
@@ -779,25 +819,27 @@ fn place(n: &Node, rolls: &HashMap<Id, Roll>, id: Id, dy: f32, clip: Rect) -> Op
 }
 
 /// 菜单、日历贴着点开它的那一块。下面放不下就翻到上面，点别处就收起来
-fn hang(gfx: &Gfx, tree: &mut Node, rolls: &HashMap<Id, Roll>, id: Id, pop: Pop, size: (f32, f32)) {
-    const EDGE: f32 = 8.0;
+/// 离面板的边多远
+const EDGE: f32 = 8.0;
+fn hang(gfx: &Gfx, tree: &mut Node, rolls: &HashMap<Id, Roll>, id: Id, pop: Pop, all: Rect) {
     const GAP: f32 = 4.0;
-    let all = Rect::new(0.0, 0.0, size.0, size.1);
     let Some((at, _)) = place(tree, rolls, id, 0.0, all) else { return };
     let mut n = pop.node;
-    let (below, above) = (size.1 - at.y - at.h - GAP - EDGE, at.y - GAP - EDGE);
-    let high = n.measure(gfx, size.0 - EDGE * 2.0).1;
+    let (below, above) = (all.y + all.h - at.y - at.h - GAP - EDGE, at.y - all.y - GAP - EDGE);
+    let high = n.measure(gfx, all.w - EDGE * 2.0).1;
     let down = high <= below || below >= above;
-    n.max.1 = n.max.1.min(if down { below } else { above });
+    // 两边都放不下，就不贴着它了，能露多少露多少
+    let free = high > below.max(above);
+    n.max.1 = n.max.1.min(all.h - EDGE * 2.0);
     n.wants.0 = -1.0;
-    let (w, h) = n.measure(gfx, size.0 - EDGE * 2.0);
+    let (w, h) = n.measure(gfx, all.w - EDGE * 2.0);
     let x = match pop.align { Align::End => at.x + at.w - w, Align::Center => at.x + (at.w - w) / 2.0, _ => at.x };
-    let y = if down { at.y + at.h + GAP } else { at.y - GAP - h };
+    let y = if free { all.y + (all.h - h) / 2.0 } else if down { at.y + at.h + GAP } else { at.y - GAP - h };
     (n.layer, n.trap, n.solid, n.z) = (true, true, true, 101);
     n.enter = Some(Enter::from(0.0, if down { -10.0 } else { 10.0 }));
     n.number(id ^ 0x5EED);
-    n.arrange(gfx, Rect::new(x.clamp(EDGE, (size.0 - w - EDGE).max(EDGE)), y, w, h));
-    let mut away = blank(size.0, size.1).solid();
+    n.arrange(gfx, Rect::new(x.clamp(EDGE, (all.w - w - EDGE).max(EDGE)), y, w, h));
+    let mut away = blank(all.w, all.h).solid();
     (away.act, away.rect) = (Some(pop.close), all);
     tree.kids.extend([away, n]);
 }

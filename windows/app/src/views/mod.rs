@@ -33,7 +33,10 @@ pub const LETTER: Room = Room { card: 360.0, inner: 332.0, scale: 1.0 };
 /// 托盘上面的面板
 pub fn panel(a: &App) -> Node {
     let p = palette();
-    stack((deck(a, Where::Panel, home::view(a)), above(a, Where::Panel))).bg(if a.look.glass { p.glass } else { p.win })
+    // 底板贴着底边，比面板最高时还高。这样面板长高变矮、换页的时候，它和最下面一排的底都纹丝不动
+    let foot = col((row(()).h(1.0).bg(p.stroke), row(()).h(FOOT).bg(p.fg.alpha(0.03))));
+    let back = col((space(), foot)).size(WIDTH, 640.0).at(0.0, -0.0).covered(true).bg(if a.look.glass { p.glass } else { p.win }).key("back");
+    stack((back, deck(a, Where::Panel, home::view(a)), above(a, Where::Panel)))
 }
 
 /// 右键点托盘图标弹出的菜单
@@ -47,6 +50,11 @@ pub fn tray_menu(a: &App) -> Node {
     let all = col((one(Glyph::Plus, T!("添加订阅"), Order::Add), one(Glyph::Snip, T!("截图添加"), Order::Snap), one(Glyph::Tune, T!("设置…"), Order::Manage(None)), line, one(Glyph::Close, T!("退出 Mio"), Order::Quit)));
     stack(all.gap(1.0)).pad(4.0).min_w(168.0).trap().role(Role::Menu).bg(if a.look.glass { p.glass } else { p.win })
 }
+
+/// 面板最下面一排多高
+const FOOT: f32 = 50.0;
+/// 面板最下面的一排，离任务栏最近：切换、返回、标题、按钮都在这里，面板长高变矮它也不动
+fn foot(inside: Node) -> Node { inside.gap(6.0).pad((12.0, 10.0, 12.0, 10.0)).h(FOOT + 1.0).opacity(1.0).key("foot") }
 
 /// 一叠页面：最上面的露着，下面的退到左边等着
 fn deck(a: &App, at: Where, root: Node) -> Vec<Node> {
@@ -75,7 +83,7 @@ fn toast(at: Where, t: &Toast) -> Node {
     let (right, room) = if undo.is_some() { (6.0, 240.0) } else { (14.0, 320.0) };
     let bar = row((text(&t.text).lines(3).color(ink).max_w(if at == Where::Panel { room } else { room + 130.0 }), undo)).gap(12.0).min_h(40.0).pad((14.0, 6.0, right, 6.0)).radius(6.0).bg(Color::rgb(back)).shadow().solid();
     let bar = bar.key(t.id).enter(Enter { scale: 0.94, ..Enter::from(0.0, 24.0) }).leave(Enter::from(0.0, 8.0)).lively();
-    stack(bar).align(Align::Center).justify(Align::End).pad((0.0, 0.0, 0.0, 14.0)).at(0.0, 0.0).grow().key("toast").z(3)
+    stack(bar).align(Align::Center).justify(Align::End).pad((0.0, 0.0, 0.0, if at == Where::Panel { 64.0 } else { 14.0 })).at(0.0, 0.0).grow().key("toast").z(3)
 }
 
 /// 确认框。退订时猫会探头问一句；删除这类不能反悔的不放猫

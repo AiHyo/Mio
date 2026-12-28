@@ -6,7 +6,7 @@ use mio_core::quick::QuickLine;
 use mio_core::subscription::Subscription;
 use mio_core::{T, money};
 
-use super::{cards, form, scan};
+use super::{cards, foot, form, scan};
 use crate::App;
 use crate::model::brand;
 use crate::model::nav::{Page, Sheet, Slot, Where};
@@ -28,14 +28,17 @@ pub fn view(a: &App, at: Where, s: &Sheet) -> Option<Node> {
     }
 }
 
-/// 固定的标题栏，加能滚动的内容
-pub fn page(at: Where, title: &str, right: impl Put, content: impl Put) -> Node {
-    let wide = at == Where::Window;
+/// 能滚动的内容，加固定的一排：返回、标题、按钮。窗口里在上面，面板里在下面
+pub fn page(at: Where, title: &str, right: impl Put, content: impl Put) -> Node { page_with(at, title, right, content, None) }
+/// strip 是贴着那一排、不跟着滚的
+pub fn page_with(at: Where, title: &str, right: impl Put, content: impl Put, strip: Option<Node>) -> Node {
     let back = square(Glyph::Back, T!("返回"), false, move |a| a.pop(at));
-    let name = if wide { text(title).font(20.0, 600).display() } else { text(title).font(15.0, 650).role(Role::Heading) };
-    let (top, inner): (Pad, Pad) = if wide { ((14.0, 4.0, 16.0, 6.0).into(), (20.0, 6.0, 20.0, 20.0).into()) } else { ((12.0, 12.0, 12.0, 6.0).into(), (12.0, 5.0, 12.0, 12.0).into()) };
-    let head = row((back, name.pad((4.0, 0.0, 0.0, 0.0)).grow(), right)).gap(6.0).pad(top).min_h(48.0);
-    col((head, scroll(col(content).gap(9.0).pad(inner)).key("scroll").grow()))
+    if at == Where::Window {
+        let head = row((back, text(title).font(20.0, 600).display().pad((4.0, 0.0, 0.0, 0.0)).grow(), right)).gap(6.0).pad((14.0, 4.0, 16.0, 6.0)).min_h(48.0);
+        return col((head, scroll(col(content).gap(9.0).pad((20.0, 6.0, 20.0, 20.0))).key("scroll").grow(), strip));
+    }
+    let bar = row((back, text(title).font(15.0, 650).role(Role::Heading).pad((4.0, 0.0, 0.0, 0.0)).grow(), right));
+    col((scroll(col(content).gap(9.0).pad((12.0, 12.0, 12.0, 8.0))).key("scroll").grow(), strip, foot(bar)))
 }
 
 /// 随改随存的页面右上角：存了一下就闪一下“已保存”

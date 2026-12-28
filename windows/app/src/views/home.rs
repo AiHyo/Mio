@@ -1,4 +1,4 @@
-//! 面板首页：大数字和猫、快扣款的、接下来的。
+//! 面板首页：大数字和猫、快扣款的、接下来的。切换和按钮在最下面一排。
 use mio_core::day::Day;
 use mio_core::id::Id;
 use mio_core::language as say;
@@ -6,7 +6,7 @@ use mio_core::reminders::{Later, upcoming_total};
 use mio_core::subscription::{Status, Subscription};
 use mio_core::{T, money};
 
-use super::{WIDTH, cards, drop, mail, pick};
+use super::{WIDTH, drop, foot, mail, pick};
 use crate::App;
 use crate::art::cat::Pose;
 use crate::model::mail::Tab;
@@ -22,7 +22,7 @@ pub fn view(a: &App) -> Node {
     let subs = a.tab == Tab::Subs;
     let unread = a.mail.unread().len();
     let badge = if a.mail.is_stuck() { "!".into() } else if unread == 0 { String::new() } else if unread > 99 { "99+".into() } else { unread.to_string() };
-    let head = row((
+    let bar = row((
         segments("tab", &[(Tab::Subs, T!("订阅").to_owned(), String::new()), (Tab::Mail, T!("邮件").to_owned(), badge)], a.tab, App::turn_to),
         space(),
         subs.then(|| square(Glyph::Plus, T!("添加订阅"), true, |a| a.add(AT)).key("plus").enter(Enter::grow(0.8)).leave(Enter::grow(0.8))),
@@ -30,8 +30,8 @@ pub fn view(a: &App) -> Node {
     ));
     let side = if subs { -46.0 } else { 46.0 };
     let list = if subs { list(a) } else { mail::list(a) }.key(("tab", a.tab)).enter(Enter::from(side, 0.0)).leave(Enter::from(side, 0.0));
-    let body = col((hero(a), list)).pad((12.0, 0.0, 12.0, 12.0));
-    col((head.gap(6.0).pad((12.0, 12.0, 12.0, 6.0)).min_h(48.0), scroll(body).key("scroll").grow()))
+    let body = col((hero(a), list)).pad((12.0, 4.0, 12.0, 8.0));
+    col((scroll(body).key("scroll").grow(), foot(bar)))
 }
 
 fn hero(a: &App) -> Node {
@@ -54,8 +54,8 @@ fn hero(a: &App) -> Node {
         (T!("未来 30 天"), first, rest)
     };
     let words = col((text(top).color(p.fg2), rolling(&big, 30.0, room, 650, p.fg).h(36.0), small)).gap(1.0).w(room + 10.0).pad((10.0, 9.0, 0.0, 0.0)).at(0.0, 0.0);
-    let puss = show.then(|| cat(a.settings().coat, pose(a), true).w(104.0).at(-0.0, 16.0).label(T!("摸摸猫")).role(Role::Button).key("cat"));
-    stack((words, puss)).h(98.0).key("hero").tag("hero").z(2)
+    let puss = show.then(|| cat(a.settings().coat, pose(a), true).w(104.0).at(-0.0, 12.0).label(T!("摸摸猫")).role(Role::Button).key("cat"));
+    stack((words, puss)).h(94.0).key("hero").tag("hero").z(2)
 }
 
 fn pose(a: &App) -> Pose { if a.joyful { Pose::Joy } else if a.tab == Tab::Mail { mail::pose(a) } else if !a.subs().is_empty() && a.due_count() == 0 { Pose::Sleep } else { Pose::Awake } }
@@ -87,7 +87,7 @@ pub fn paw(size: f32, of: Paw) -> Node {
     glyph(Glyph::Paw, size).color(if of == Paw::Paid { p.ok } else { p.due }).tilt(-14.0).enter(Enter::grow(2.1)).lively().key("stamp")
 }
 
-/// 快扣款的卡片
+/// 快扣款的一条：只占一行，要做的合成一个按钮
 fn due_card(a: &App, s: &Subscription) -> Node {
     let p = palette();
     let (id, charge) = (s.id, s.next(a.today));
@@ -96,33 +96,29 @@ fn due_card(a: &App, s: &Subscription) -> Node {
     let hot = if charge.trial_end { T!("%@试用到期", &soon) } else { T!("%@扣款", &soon) };
     let every = if charge.trial_end { T!("到期后%@", &say::every(s.cycle)) } else { say::every(s.cycle) };
     let price = money::text(s.amount, &s.currency);
-    let label = [&*s.name, &hot, &price, &every].join(T!("，"));
-    let tag = a.card(s.card).map(|c| (cards::mark(c.brand(), 11.0), (!c.last4().is_empty()).then(|| text(c.last4()).small())));
-    let head = row((
-        brand_icon(brand(s), &s.name, 42.0, false),
-        col((text(&s.name).weight(600), text(&hot).weight(600).color(p.hot()))).gap(1.0).grow(),
-        col((text(&price).weight(600).right(), row((text(&every).small(), tag)).gap(5.0).justify(Align::End))).gap(1.0).pad((0.0, 0.0, 21.0, 0.0)).opacity(if stamp.is_some() { 0.0 } else { 1.0 }),
-    ));
+    let again = s.snooze.as_ref().filter(|z| z.due == charge.day && z.until > a.now()).map(|z| T!("%@ %@ 再提醒", &say::relative(Day::of(z.until, &*a.zone) - a.today), &say::clock(z.until, &*a.zone)));
+    let card = a.card(s.card).map(say::spoken);
+    let label = [Some(s.name.clone()), Some(hot.clone()), Some(price.clone()), Some(every.clone()), card, again.clone()].into_iter().flatten().collect::<Vec<_>>().join(T!("，"));
+    let facts = row((text(&hot).weight(600).color(p.hot()), text(&price).weight(600), text(again.unwrap_or(every)).small())).gap(6.0);
 
-    let options = a.plan().later(charge, a.now());
-    let later = match &s.snooze {
-        Some(z) if z.due == charge.day && z.until > a.now() => Some(text(T!("%@ %@ 再提醒", &say::relative(Day::of(z.until, &*a.zone) - a.today), &say::clock(z.until, &*a.zone))).small().pad((4.0, 0.0, 0.0, 0.0))),
-        _ if options.is_empty() => None,
-        _ => Some(drop(a, AT, key(("later", id)), button(Look::Plain, (text(T!("稍后")), glyph(Glyph::Down, 13.0)), |_| {}), Align::Start, || menu(options.iter().map(|(kind, at)| {
-            let (at, clock) = (*at, say::clock(*at, &*a.zone));
-            pick(AT, if *kind == Later::TwoHours { T!("2 小时后（%@）", &clock) } else { T!("明天 %@", &clock) }, None, move |a| a.snooze(id, None, at, Some(AT)))
-        }).collect::<Vec<_>>()))),
-    };
-    let ink = if a.over == Some(id) { p.fg } else { p.fg2 };
-    let acts = row((
-        button(Look::Plain, (glyph(Glyph::Check, 13.0), text(T!("知道了"))), move |a| a.press(id, Paw::Seen, AT)),
-        (!charge.trial_end).then(|| pill(Look::Plain, T!("已付"), move |a| a.press(id, Paw::Paid, AT)).tip(T!("自己付过了，这期不再提醒"))),
-        later,
-        space(),
-        row((text(T!("编辑")).color(ink), glyph(Glyph::Next, 13.0).color(ink))).gap(2.0).pad((0.0, 0.0, 2.0, 0.0)),
-    ));
-    let body = col((head.gap(12.0), acts.gap(7.0))).gap(10.0).pad((12.0, 11.0));
-    stack((body, stamp.map(|x| row((space(), paw(74.0, x))).pad((0.0, 0.0, 20.0, 0.0)))))
+    let options = if s.snooze.as_ref().is_some_and(|z| z.due == charge.day && z.until > a.now()) { vec![] } else { a.plan().later(charge, a.now()) };
+    let paid = !charge.trial_end;
+    let seen = row((glyph(Glyph::Check, 14.0), text(T!("知道了")))).gap(6.0).h(30.0).pad((10.0, 0.0)).radius(4.0).hover(p.fill).role(Role::Button).label(T!("知道了")).on(move |a| a.press(id, Paw::Seen, AT));
+    let more = (paid || !options.is_empty()).then(|| {
+        let face = row(glyph(Glyph::Down, 13.0)).center().size(28.0, 30.0).radius(4.0).hover(p.fill).role(Role::Button).label(T!("更多操作")).tip(if paid { T!("已付、稍后提醒") } else { T!("稍后提醒") });
+        let face = drop(a, AT, key(("later", id)), face, Align::End, || menu((
+            paid.then(|| pick(AT, T!("已付"), None, move |a| a.press(id, Paw::Paid, AT)).tip(T!("自己付过了，这期不再提醒"))),
+            (paid && !options.is_empty()).then(rule),
+            options.iter().map(|(kind, at)| {
+                let (at, clock) = (*at, say::clock(*at, &*a.zone));
+                pick(AT, if *kind == Later::TwoHours { T!("2 小时后（%@）", &clock) } else { T!("明天 %@", &clock) }, None, move |a| a.snooze(id, None, at, Some(AT)))
+            }).collect::<Vec<_>>(),
+        )));
+        (row(()).size(1.0, 30.0).bg(p.stroke), face)
+    });
+    let split = row((seen, more)).radius(4.0).bg(p.btn).stroke(p.stroke).opacity(if stamp.is_some() { 0.0 } else { 1.0 }).key("acts");
+    let body = row((brand_icon(brand(s), &s.name, 36.0, false), col((text(&s.name).weight(600), facts)).gap(1.0).grow(), split)).gap(11.0).pad((10.0, 9.0));
+    stack((body, stamp.map(|x| row((space(), paw(52.0, x))).pad((0.0, 0.0, 26.0, 0.0)))))
         .bg(p.due_card()).stroke(p.due_edge()).radius(8.0).key(id).tag(id).enter(Enter { scale: 0.97, ..Enter::from(0.0, -10.0) }).leave(Enter::grow(0.95))
         .label(label).over(over_of(id)).on(move |a| a.push(AT, Page::Edit(id)))
 }

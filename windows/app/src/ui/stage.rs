@@ -404,7 +404,9 @@ impl Stage {
         let ids: Vec<u64> = order.iter().map(|o| o.0).collect();
         if ids != l.kids {
             let inside = l.inside.as_ref().unwrap().Children()?;
-            for (id, visual) in &order {
+            // 前面次序没变的不动：重新放一遍，正在退场的就被它们盖住了
+            let still = l.kids.iter().filter(|k| ids.contains(k)).zip(&ids).take_while(|(a, b)| a == b).count();
+            for (id, visual) in &order[still..] {
                 if l.kids.contains(id) { inside.Remove(visual)?; }
                 inside.InsertAtTop(visual)?;
             }

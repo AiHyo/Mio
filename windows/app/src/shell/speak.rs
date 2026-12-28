@@ -80,7 +80,7 @@ pub fn refresh(host: &Host, name: &str, news: Option<&str>) {
     // 刚冒出来的窗口还没人问过，有人在听就先记上，不然第一句话念不到
     if !unsafe { UiaClientsAreListening() }.as_bool() && ASKED.with_borrow(|all| !all.contains_key(&(host.hwnd.0 as isize))) { return; }
     let shared = list(host.hwnd);
-    let (k, top, mut nodes) = (f64::from(host.stage.scale), host.tree.trapped(), vec![]);
+    let (top, mut nodes) = (host.tree.trapped(), vec![]);
     gather(top.unwrap_or(&host.tree), false, &mut nodes);
     let asking = top.filter(|n| n.role == Role::Dialog).map(|n| n.id);
     let items: Vec<_> = nodes
@@ -89,7 +89,7 @@ pub fn refresh(host: &Host, name: &str, news: Option<&str>) {
             let (at, clip) = host.place(n.id)?;
             let (top, bottom) = (at.y.max(clip.y), (at.y + at.h).min(clip.y + clip.h).max(at.y.max(clip.y)));
             // 正在打字的那一格是真的输入框，系统自己会说
-            (host.editing() != Some(n.id)).then(|| Item { id: n.id, role: n.role, name: n.spoken(), help: n.tip.as_deref().filter(|t| *t != n.spoken()).unwrap_or_default().into(), value: if let Kind::Field(f) = &n.kind { Some(if f.secret { String::new() } else { f.value.clone() }) } else { None }, acts: n.act.is_some() || matches!(n.kind, Kind::Field(_)), on: n.enabled, at: [at.x, top, at.w, bottom - top].map(|v| f64::from(v) * k) })
+            (host.editing() != Some(n.id)).then(|| Item { id: n.id, role: n.role, name: n.spoken(), help: n.tip.as_deref().filter(|t| *t != n.spoken()).unwrap_or_default().into(), value: if let Kind::Field(f) = &n.kind { Some(if f.secret { String::new() } else { f.value.clone() }) } else { None }, acts: n.act.is_some() || matches!(n.kind, Kind::Field(_)), on: n.enabled, at: { let r = host.pixels(crate::ui::node::Rect::new(at.x, top, at.w, bottom - top)); [r.x, r.y, r.w, r.h].map(f64::from) } })
         })
         .collect();
     // 正在打字的那一格不在清单里

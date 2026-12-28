@@ -13,7 +13,8 @@ use crate::ui::host::Host;
 use crate::ui::node::Node;
 
 pub const WIDTH: f32 = 384.0;
-const HEIGHT: f32 = 706.0;
+/// 内容多高就多高，最高到这里，再多的在里面滚
+const MOST: f32 = 566.0;
 /// 离屏幕边、离任务栏多远
 const GAP: f32 = 12.0;
 /// 从多低的地方升上来
@@ -23,9 +24,13 @@ pub const LATE: usize = 2;
 
 pub struct Panel {
     pub host: Host,
-    /// 停下来时在哪
+    /// 靠任务栏的那条边在哪：任务栏在下面时是底边，在上面时是顶边
     spot: POINT,
+    up: bool,
+    wide: i32,
     low: Track<f32>,
+    /// 现在多高
+    tall: Track<f32>,
     closing: bool,
 }
 
@@ -35,19 +40,20 @@ impl Panel {
         let hwnd = own.0;
         let Dock { area, scale: k, left, top, .. } = Tray::dock();
         unsafe {
-            let height = HEIGHT.min((area.bottom - area.top) as f32 / k - GAP * 2.0);
-            let (w, h) = ((WIDTH * k).round() as i32, (height * k).round() as i32);
-            let gap = (GAP * k).round() as i32;
-            let x = if left { area.left + gap } else { area.right - w - gap };
-            let y = if top { area.top + gap } else { area.bottom - h - gap };
+            let most = MOST.min((area.bottom - area.top) as f32 / k - GAP * 2.0);
+            let (wide, gap) = ((WIDTH * k).round() as i32, (GAP * k).round() as i32);
+            let x = if left { area.left + gap } else { area.right - wide - gap };
+            let y = if top { area.top + gap } else { area.bottom - gap };
             // 先放到那个屏幕上，缩放才是对的
-            SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE)?;
-            let mut host = Host::new(own, (w as f32 / k, h as f32 / k), view, look)?;
+            SetWindowPos(hwnd, Some(HWND_TOPMOST), x, if top { y } else { y - 100 }, wide, 100, SWP_NOACTIVATE)?;
+            let mut host = Host::new(own, (wide as f32 / k, most), view, look)?;
+            host.most = Some(most);
             host.render(app, false)?;
-            let mut me = Self { host, spot: POINT { x, y }, low: Track::new(if look.calm { 0.0 } else { RISE * k }), closing: false };
+            let tall = Track::new(host.size.1);
+            let mut me = Self { host, spot: POINT { x, y }, up: !top, wide, low: Track::new(if look.calm { 0.0 } else { RISE * k }), tall, closing: false };
             let t = now();
             me.low.go(0.0, Some(How::Spring(BASE)), t, 0.0);
-            me.glide(t);
+            me.glide(t)?;
             let root = me.host.stage.root.clone();
             root.SetOpacity(0.0)?;
             me.host.stage.fade(&root, 1.0, 0.14, 0.0)?;
@@ -60,10 +66,27 @@ impl Panel {
     }
 
     /// 挪到这一刻该在的地方；到了就停
-    fn glide(&mut self, t: f64) {
-        let y = self.spot.y + self.low.now(t).round() as i32;
-        let _ = unsafe { SetWindowPos(self.host.hwnd, None, self.spot.x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) };
-        self.host.gliding = t < self.low.end();
+    fn glide(&mut self, t: f64) -> Result<()> {
+        let k = self.host.stage.scale;
+        let high = (self.tall.now(t) * k).round() as i32;
+        let y = self.spot.y - if self.up { high } else { 0 } + self.low.now(t).round() as i32;
+        self.host.rise(high as f32 / k)?;
+        let _ = unsafe { SetWindowPos(self.host.hwnd, None, self.spot.x, y, self.wide, high, SWP_NOZORDER | SWP_NOACTIVATE) };
+        self.host.gliding = t < self.low.end().max(self.tall.end());
+        Ok(())
+    }
+
+    /// 照现在的数据重新摆一遍，内容长高变矮了，窗口也跟着
+    pub fn render(&mut self, app: &App) -> Result<()> {
+        let before = self.host.size.1;
+        self.host.render(app, true)?;
+        if self.host.size.1 != before && !self.closing {
+            let t = now();
+            self.tall.go(self.host.size.1, (!self.host.stage.calm).then_some(How::Spring(BASE)), t, 0.0);
+            self.glide(t)?;
+            self.host.beat()?;
+        }
+        Ok(())
     }
 
     pub fn close(&mut self) -> Result<()> {
@@ -82,7 +105,7 @@ impl Panel {
     /// 一帧。收完了返回 true，该拆了
     pub fn pulsed(&mut self) -> Result<bool> {
         let t = now();
-        if self.host.gliding { self.glide(t); }
+        if self.host.gliding { self.glide(t)?; }
         if self.closing && !self.host.gliding { return Ok(true); }
         self.host.pulsed()?;
         Ok(false)
