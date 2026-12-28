@@ -100,7 +100,7 @@ impl Store {
         self.keep_old()?;
         let copy = self.backups().join(format!("mio-{}.json", today.iso()));
         if self.file().exists() && !copy.exists() {
-            let _ = fs::copy(self.file(), copy);
+            let _ = fs::read(self.file()).and_then(|old| Self::write(&old, &copy));
             let all = self.backup_names();
             for old in &all[..all.len().saturating_sub(KEPT_BACKUPS)] { let _ = fs::remove_file(self.backups().join(old)); }
         }
