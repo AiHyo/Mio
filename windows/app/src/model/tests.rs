@@ -200,9 +200,9 @@ fn groups() {
     assert!(a.groups().is_empty());
     a.change(y, false, |s| s.group = "娱乐".into());
     a.undo_last(AT);
-    assert_eq!((&*sub(&a, x).group, &*sub(&a, y).group), ("AI", "AI"));
-    a.choose_group(AT, Page::Edit(y), "AI");
-    assert_eq!(&*sub(&a, y).group, "", "再点一下取消");
+    assert_eq!((&*sub(&a, x).group, &*sub(&a, y).group), ("AI", "娱乐"), "后来改过的不动");
+    a.choose_group(AT, Page::Edit(x), "AI");
+    assert_eq!(&*sub(&a, x).group, "", "再点一下取消");
 }
 
 #[test]

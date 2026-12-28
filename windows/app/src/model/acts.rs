@@ -427,7 +427,7 @@ impl App {
             })
         } else {
             let ids: Vec<Id> = self.subs().iter().filter(|s| s.group == name).map(|s| s.id).collect();
-            self.undo(&ids, |s, old| s.group.clone_from(&old.group))
+            self.undo(&ids, |s, old| if s.group.is_empty() { s.group.clone_from(&old.group); })
         };
         self.rename_group(cards, name, "");
         self.say(Some(at), T!("已解散“%@”", name), Some(back));
