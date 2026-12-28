@@ -47,6 +47,16 @@ pub fn base64(bytes: &[u8]) -> Vec<u8> {
     out
 }
 
+pub fn to_base64(bytes: &[u8]) -> String {
+    const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for c in bytes.chunks(3) {
+        let n = c.iter().fold(0, |n, b| n << 8 | *b as usize) << (8 * (3 - c.len()));
+        for k in 0..4 { out.push(if k <= c.len() { LETTERS[n >> (18 - 6 * k) & 63] as char } else { '=' }); }
+    }
+    out
+}
+
 /// 标题里用下划线代替空格，正文里没有这条
 pub fn quoted(b: &[u8], header: bool) -> Vec<u8> {
     let hex = |b: u8| (b as char).to_digit(16).map(|d| d as u8);

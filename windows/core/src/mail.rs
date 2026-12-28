@@ -2,8 +2,10 @@
 pub mod body;
 pub mod html;
 pub mod imap;
+pub mod man;
 pub mod mime;
 pub mod picture;
+pub mod shelf;
 mod text;
 pub mod track;
 pub mod web;
