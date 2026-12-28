@@ -183,7 +183,11 @@ fn 开着的时候文件被换掉_新版的不盖_坏的挪开() {
     let newer = format!(r#"{{"version": {}, "subscriptions": []}}"#, VERSION + 1);
     store.write(&newer);
     assert!(store.save(&sample(2), TODAY).is_err() && fs::read_to_string(store.file()).unwrap() == newer);
-    store.write("{坏掉");
-    store.save(&sample(2), TODAY).unwrap();
-    assert_eq!((store.load().0.subscriptions.len(), names(store.folder.clone(), "mio-damaged-").len()), (2, 1));
+    let old = |n: usize| names(store.folder.clone(), "mio-damaged-").iter().for_each(|x| fs::rename(store.folder.join(x), store.folder.join(format!("旧{n}"))).unwrap());
+    for (n, broken) in ["{坏掉", r#"{"version": 2, "subscriptions": "不是列表"}"#].into_iter().enumerate() {
+        store.write(broken);
+        store.save(&sample(2), TODAY).unwrap();
+        assert_eq!((store.load().0.subscriptions.len(), names(store.folder.clone(), "mio-damaged-").len()), (2, 1));
+        old(n);
+    }
 }

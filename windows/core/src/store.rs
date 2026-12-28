@@ -71,9 +71,9 @@ impl Store {
             // 开着的时候被换成了新版写的，不能盖
             Ok(a) if a > VERSION => return Err(io::Error::other(T!("数据来自更新版本的 Mio"))),
             Ok(a) if a < VERSION => a,
-            Ok(_) => return Ok(()),
+            Ok(_) if Database::decode(&data).is_ok() => return Ok(()),
             // 开着的时候坏了，挪开留着
-            Err(_) => return fs::rename(self.file(), self.folder.join(format!("mio-damaged-{}.json", now()))),
+            _ => return fs::rename(self.file(), self.folder.join(format!("mio-damaged-{}.json", now()))),
         };
         // 回到旧版用过一阵再升上来的，和上次留的不一样，另留一份
         let kept: Vec<_> = names(&self.backups())?.into_iter().filter(|n| n.starts_with("format-")).collect();
