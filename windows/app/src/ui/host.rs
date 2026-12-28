@@ -153,7 +153,7 @@ impl Host {
         tree.number(1);
         tree.measure(&gfx, self.size.0);
         let mut pop = tree.lift();
-        let editing = self.edit.as_ref().map(|e| e.node).filter(|id| tree.trail(*id).last().is_some_and(|n| n.enabled));
+        let editing = self.edit.as_ref().map(|e| e.node).filter(|id| tree.trail(*id).last().is_some_and(|n| n.enabled && matches!(n.kind, Kind::Field(_))));
         if editing.is_none() { self.edit = None; }
         if let Some(most) = self.most {
             let high = tree.kids.iter_mut().filter(|k| !k.covered).map(|k| k.measure(&gfx, self.size.0).1).fold(0.0, f32::max);
