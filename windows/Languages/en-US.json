@@ -10,5 +10,9 @@
  "有事时，小猫角上显示什么": "What the cat shows when something needs you",
  "小圆点": "Dot",
  "数字": "Number",
- "系统通知": "Windows"
+ "系统通知": "Windows",
+ "复制": "Copy",
+ "复制全文": "Copy all text",
+ "复制链接": "Copy link",
+ "已复制": "Copied"
 }

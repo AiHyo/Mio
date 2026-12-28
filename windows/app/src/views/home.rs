@@ -102,7 +102,7 @@ fn due_card(a: &App, s: &Subscription) -> Node {
         _ => Some(drop(a, AT, key(("later", id)), button(Look::Plain, (text(T!("稍后")), glyph(Glyph::Down, 13.0)), |_| {}), Align::Start, || menu(options.iter().map(|(kind, at)| {
             let (at, clock) = (*at, say::clock(*at, &*a.zone));
             pick(AT, if *kind == Later::TwoHours { T!("2 小时后（%@）", &clock) } else { T!("明天 %@", &clock) }, None, move |a| a.snooze(id, None, at, Some(AT)))
-        }).collect()))),
+        }).collect::<Vec<_>>()))),
     };
     let ink = if a.over == Some(id) { p.fg } else { p.fg2 };
     let acts = row((

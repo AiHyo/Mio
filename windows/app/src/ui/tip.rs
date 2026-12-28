@@ -33,6 +33,8 @@ impl Tip {
             send(TTM_SETTIPBKCOLOR, turn(back).0 as usize, 0);
             send(TTM_SETTIPTEXTCOLOR, turn(p.fg.mix(back, p.fg.a())).0 as usize, 0);
             send(TTM_SETMARGIN, 0, &raw const *&RECT { left: edge(6.0), top: edge(4.0), right: edge(6.0), bottom: edge(4.0) } as isize);
+            // 定了最宽，写成几行的才会换行
+            send(TTM_SETMAXTIPWIDTH, 0, edge(320.0) as isize);
             Ok(Self { hwnd, owner, now: None })
         }
     }

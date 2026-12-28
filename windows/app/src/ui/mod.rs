@@ -5,6 +5,7 @@ mod layout;
 pub mod node;
 #[cfg_attr(not(windows), allow(dead_code))]
 pub mod parts;
+pub mod print;
 #[cfg(windows)]
 pub mod stage;
 #[cfg(windows)]
@@ -72,6 +73,8 @@ impl Palette {
     /// 快扣款的卡片：橙色淡淡地混进底色里
     pub fn due_card(self) -> Color { if self.dark { Color(0x38_F29A55) } else { Color(0xC4_FBE4D3) } }
     pub fn due_edge(self) -> Color { self.due.alpha(0.42) }
+    /// 能点的字
+    pub fn link(self) -> Color { self.accent.mix(self.fg, 0.72) }
     pub fn hot(self) -> Color { self.red.mix(self.fg, if self.dark { 0.66 } else { 0.82 }) }
 }
 

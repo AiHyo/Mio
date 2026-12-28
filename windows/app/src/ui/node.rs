@@ -3,9 +3,12 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
 use mio_core::database::Coat;
+use mio_core::mail::web::Url;
 
+use super::print::Print;
 use crate::App;
 use crate::art::cat::Pose;
+use crate::model::Order;
 
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub struct Rect {
@@ -17,6 +20,11 @@ pub struct Rect {
 impl Rect {
     pub const fn new(x: f32, y: f32, w: f32, h: f32) -> Self { Self { x, y, w, h } }
     pub fn has(self, x: f32, y: f32) -> bool { x >= self.x && y >= self.y && x < self.x + self.w && y < self.y + self.h }
+    /// 把两块都包进去
+    pub fn join(self, o: Self) -> Self {
+        let (x, y) = (self.x.min(o.x), self.y.min(o.y));
+        Self { x, y, w: (self.x + self.w).max(o.x + o.w) - x, h: (self.y + self.h).max(o.y + o.h) - y }
+    }
     pub fn moved(self, dx: f32, dy: f32) -> Self { Self { x: self.x + dx, y: self.y + dy, ..self } }
     pub fn inset(self, p: Pad) -> Self { Self { x: self.x + p.l, y: self.y + p.t, w: (self.w - p.l - p.r).max(0.0), h: (self.h - p.t - p.b).max(0.0) } }
 }
@@ -84,6 +92,34 @@ pub struct Text {
     pub height: f32,
 }
 
+/// 样子一样的一截字
+#[derive(Clone, PartialEq, Debug)]
+pub struct Span {
+    pub words: Rc<str>,
+    pub size: f32,
+    pub weight: u16,
+    pub color: Color,
+    /// 每个字一样宽，写代码的那种
+    pub mono: bool,
+}
+
+/// 能选中、能复制的一段字，里面可以有粗有细。链接是它的孩子，各占其中一截
+#[derive(Clone, PartialEq, Debug)]
+pub struct Rich {
+    pub spans: Vec<Span>,
+    pub height: f32,
+    /// 同 Text
+    pub lines: u32,
+    pub align: Align,
+    /// 和上一段一起复制时，中间隔着什么
+    pub before: &'static str,
+    /// 选中了第几个字到第几个，按 UTF-16 数
+    pub picked: (u32, u32),
+}
+impl Rich {
+    pub fn words(&self) -> String { self.spans.iter().map(|s| &*s.words).collect() }
+}
+
 #[derive(Clone, PartialEq, Debug)]
 pub struct Icon {
     /// SVG 的路径
@@ -130,7 +166,9 @@ pub enum Kind {
     Wrap,
     Grid(usize),
     Text(Text),
+    Rich(Rich),
     Icon(Icon),
+    Picture(Rc<Print>),
     Field(Field),
     Scroll,
     Cat { coat: Coat, pose: Pose, whole: bool },
@@ -161,6 +199,7 @@ pub enum Role {
     Tab(bool),
     Toggle(bool),
     Choice(bool),
+    Link,
     Menu,
     MenuItem,
     Dialog,
@@ -247,6 +286,16 @@ pub struct Node {
     pub trap: bool,
     /// 上面盖着别的页，点不到也听不到
     pub covered: bool,
+    /// 很长的一页里，离得远的先不画。lazy 是可以这样，asleep 是现在正这样
+    pub lazy: bool,
+    pub asleep: bool,
+    /// 一明一暗地等着
+    pub breathe: bool,
+    /// 链接占上级那段字里的第几个到第几个；折了行就不是一整块，按这几块算
+    pub part: Option<(u32, u32)>,
+    /// 链接去哪，右键能复制
+    pub address: Option<Rc<str>>,
+    pub spots: Vec<Rect>,
     pub rect: Rect,
     pub(super) wants: (f32, f32, f32),
 }
@@ -334,6 +383,12 @@ fn node(kind: Kind, kids: impl Put) -> Node {
         pop: None,
         trap: false,
         covered: false,
+        lazy: false,
+        asleep: false,
+        breathe: false,
+        part: None,
+        address: None,
+        spots: vec![],
         rect: Rect::default(),
         wants: (-1.0, 0.0, 0.0),
     }
@@ -357,6 +412,16 @@ pub fn text(words: impl AsRef<str>) -> Node {
     let t = Text { words: words.as_ref().into(), size: 14.0, weight: 400, color: super::palette().fg, lines: 1, align: Align::Start, display: false, height: 20.0 };
     Node { role: Role::Text, ..node(Kind::Text(t), ()) }
 }
+/// 能选中的字。links 是其中的链接
+pub fn rich(spans: Vec<Span>, links: Vec<Node>) -> Node {
+    let height = spans.first().map_or(20.0, |s| (s.size * 1.5).round());
+    Node { role: Role::Text, ..node(Kind::Rich(Rich { spans, height, lines: 0, align: Align::Start, before: "\n", picked: (0, 0) }), links) }
+}
+/// 同上，从头到尾一个样子
+pub fn prose(words: impl AsRef<str>, size: f32, weight: u16, color: Color) -> Node { rich(vec![Span { words: words.as_ref().into(), size, weight, color, mono: false }], vec![]) }
+/// 一段字里的链接，占第几个到第几个
+pub fn link(part: (u32, u32), words: impl AsRef<str>) -> Node { Node { part: Some(part), ..node(Kind::Row, ()) }.label(words) }
+pub fn picture(print: Rc<Print>) -> Node { Node { layer: true, ..node(Kind::Picture(print), ()) } }
 pub fn icon(path: &'static str, size: f32) -> Node { node(Kind::Icon(Icon { path, canvas: 24.0, origin: (0.0, 0.0), size, color: super::palette().fg, line: 1.7 }), ()) }
 pub fn field(value: &str, hint: impl AsRef<str>, change: impl Fn(&mut App, String) + 'static) -> Node {
     let Kind::Text(text) = text("").kind else { unreachable!() };
@@ -375,6 +440,8 @@ impl Node {
             _ => {}
         })
     }
+    /// 一段能选中的字，怎么排
+    pub fn rich(self, f: impl FnOnce(&mut Rich)) -> Self { self.with(|n| if let Kind::Rich(r) = &mut n.kind { f(r) }) }
 
     /// 给它一个名字：排在哪里都认得出是同一个，变化时自己动
     pub fn key(self, key: impl Hash) -> Self {
@@ -429,6 +496,12 @@ impl Node {
         let role = if self.role == Role::None { Role::Button } else { self.role };
         Self { act: Some(Rc::new(act)), role, ..self }
     }
+    /// 点了用浏览器打开。停在上面时写着去哪个网站
+    pub fn visit(self, url: &Url) -> Self {
+        let to: Rc<str> = url.to_string().into();
+        let go = to.clone();
+        Self { address: Some(to), ..self.role(Role::Link).tip(url.host()) }.on(move |a| a.orders.push(Order::Visit(go.to_string())))
+    }
     pub fn alt(self, act: impl Fn(&mut App) + 'static) -> Self { Self { alt: Some(Rc::new(act)), ..self } }
     pub fn over(self, act: impl Fn(&mut App, bool) + 'static) -> Self { Self { over: Some(Rc::new(act)), ..self } }
     pub fn hover(self, c: Color) -> Self { Self { hover: Some(c), ..self } }
@@ -444,6 +517,8 @@ impl Node {
     pub fn tag(self, tag: impl Hash) -> Self { Self { tag: Some(crate::model::nav::key(tag)), ..self } }
     pub fn trap(self) -> Self { Self { trap: true, ..self } }
     pub fn covered(self, covered: bool) -> Self { Self { covered, ..self } }
+    pub fn lazy(self) -> Self { Self { lazy: true, layer: true, ..self } }
+    pub fn breathe(self) -> Self { Self { breathe: true, layer: true, ..self } }
     /// 开着的时候从自己这里弹出来
     pub fn pop(self, open: bool, align: Align, close: impl Fn(&mut App) + 'static, node: impl FnOnce() -> Node) -> Self {
         if !open { return self; }
@@ -465,6 +540,7 @@ impl Node {
     pub fn filled(self) -> Self { self.line(0.0) }
     /// 图案画在多大的画布上，左上角在哪
     pub fn canvas(self, canvas: f32, origin: (f32, f32)) -> Self { self.with(|n| if let Kind::Icon(i) = &mut n.kind { (i.canvas, i.origin) = (canvas, origin); }) }
+    pub fn secret(self) -> Self { self.with(|n| if let Kind::Field(f) = &mut n.kind { f.secret = true }) }
     pub fn on_enter(self, act: impl Fn(&mut App) + 'static) -> Self { self.with(|n| if let Kind::Field(f) = &mut n.kind { f.enter = Some(Rc::new(act)) }) }
     pub fn on_escape(self, act: impl Fn(&mut App) + 'static) -> Self { self.with(|n| if let Kind::Field(f) = &mut n.kind { f.escape = Some(Rc::new(act)) }) }
     pub fn on_done(self, act: impl Fn(&mut App) + 'static) -> Self { self.with(|n| if let Kind::Field(f) = &mut n.kind { f.done = Some(Rc::new(act)) }) }
@@ -474,6 +550,7 @@ impl Node {
         if let Some(l) = &self.label { return l.to_string(); }
         match &self.kind {
             Kind::Text(t) => t.words.to_string(),
+            Kind::Rich(r) => r.words(),
             Kind::Field(f) => f.hint.to_string(),
             _ => self.kids.iter().map(Self::spoken).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("，"),
         }

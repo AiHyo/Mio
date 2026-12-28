@@ -359,7 +359,7 @@ impl App {
     pub fn ask_unsubscribe(&mut self, id: Id, at: Where) {
         let Some(s) = self.db.sub(id) else { return };
         let mut choices = vec![Choice::new(T!("是，已经退订了"), Style::Primary, move |a| a.unsubscribe(id, at))];
-        if let Some(b) = brand(s) && let Some(link) = b.manage { choices.push(Choice::new(T!("去 %@ 官网退订", b.title), Style::Plain, move |a| a.orders.push(Order::Visit(link))).out()); }
+        if let Some(b) = brand(s) && let Some(link) = b.manage { choices.push(Choice::new(T!("去 %@ 官网退订", b.title), Style::Plain, move |a| a.orders.push(Order::Visit(link.into()))).out()); }
         choices.push(Choice::new(T!("还没退订"), Style::Plain, |_| {}));
         let title = T!("已经退订 %@ 了吗？", &s.name);
         self.ask(at, Ask { title, text: T!("Mio 不能替你退订，要先在官网完成。标记后不再提醒，记录会留在“已退订”里，随时能恢复。").into(), cat: true, choices });

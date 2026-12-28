@@ -196,7 +196,7 @@ fn choice<T: Clone + PartialEq + 'static>(a: &App, name: &'static str, options: 
     drop(a, AT, key(name), face, Align::End, || menu(options.into_iter().map(|(v, title)| {
         let (on, set) = (v == *value, set.clone());
         pick(AT, title, Some(on), move |a| set(a, v.clone()))
-    }).collect()).max_h(396.0))
+    }).collect::<Vec<_>>()).max_h(396.0))
 }
 
 fn remind(a: &App) -> Node {
@@ -226,7 +226,7 @@ fn remind(a: &App) -> Node {
         heading(T!("通知样式"), "", false),
         rows(vec![
             Some(setting(T!("谁来通知"), "", segments("style", &styles, s.note_style, |a, v| a.set(|s| s.note_style = v)))),
-            off.then(|| setting(T!("允许系统通知"), T!("被关掉了，现在还是由猫来送"), pill(Look::Plain, T!("去打开"), |a| a.orders.push(Order::Visit("ms-settings:notifications"))))),
+            off.then(|| setting(T!("允许系统通知"), T!("被关掉了，现在还是由猫来送"), pill(Look::Plain, T!("去打开"), |a| a.orders.push(Order::Visit("ms-settings:notifications".into()))))),
             Some(setting(T!("看看效果"), "", pill(Look::Plain, T!("来一条试试"), |a| a.orders.push(Order::Try)))),
         ]),
     ))
@@ -296,7 +296,7 @@ fn recorder(a: &App) -> impl Put + use<> {
     let on = a.manage.recording;
     let now = a.settings().hotkey.as_deref().and_then(Combo::read);
     let words = if on { T!("按下组合键…").to_owned() } else { now.map_or_else(|| T!("点一下设置").to_owned(), |c| c.to_string()) };
-    let ink = if on { p.accent.mix(p.fg, 0.72) } else if now.is_some() { p.fg } else { p.fg2 };
+    let ink = if on { p.link() } else if now.is_some() { p.fg } else { p.fg2 };
     let cap = row(text(words).font(12.0, 400).leading(17.0).color(ink)).center().h(25.0).pad((9.0, 0.0)).radius(4.0).hover(p.fill).on(|a| a.manage.recording = !a.manage.recording);
     let cap = if on { cap.bg(p.accent.alpha(0.14)) } else { cap.bg(p.btn).stroke(p.stroke).under(p.stroke2, 1.0) };
     let clear = (now.is_some() && !on).then(|| tiny(Glyph::Close, T!("清除快捷键"), |a| a.orders.push(Order::Hotkey(None))));

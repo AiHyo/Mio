@@ -10,7 +10,7 @@ use crate::App;
 
 /// 16×16 的线条图标，和 Mac 版同一套
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-#[allow(dead_code, reason = "信封那几个等邮件做好才用得上")]
+#[allow(dead_code, reason = "识别账单、更新的那几个还没用上")]
 pub enum Glyph {
     Plus,
     Tune,
@@ -114,7 +114,7 @@ pub fn sheet(n: Node) -> Node {
     let p = palette();
     n.radius(8.0).bg(p.win.mix(Color::rgb(0xFF_FFFF), 0.96)).stroke(p.ring).shadow()
 }
-pub fn menu(items: Vec<Node>) -> Node { sheet(col(scroll(col(items).pad(4.0).glide()).grow())).min_w(168.0).role(Role::Menu) }
+pub fn menu(items: impl Put) -> Node { sheet(col(scroll(col(items).pad(4.0).glide()).grow())).min_w(168.0).role(Role::Menu) }
 
 /// 分段选择，白色滑块跟着滑
 pub fn segments<T: Copy + PartialEq + 'static>(name: impl Hash + Copy, options: &[(T, String, String)], value: T, pick: impl Fn(&mut App, T) + Clone + 'static) -> Node {
@@ -150,7 +150,7 @@ pub fn rolling(words: &str, size: f32, room: f32, weight: u16, color: Color) -> 
 
 pub fn chip(title: impl AsRef<str>, on: bool, act: impl Fn(&mut App) + 'static) -> Node {
     let p = palette();
-    let n = row(text(&title).color(if on { p.accent.mix(p.fg, 0.72) } else { p.fg })).center().h(27.0).pad((10.0, 0.0)).radius(4.0).hover(p.fill).role(Role::Choice(on)).on(act);
+    let n = row(text(&title).color(if on { p.link() } else { p.fg })).center().h(27.0).pad((10.0, 0.0)).radius(4.0).hover(p.fill).role(Role::Choice(on)).on(act);
     if on { n.bg(p.accent.alpha(0.17)) } else { n.bg(p.btn).stroke(p.stroke) }
 }
 

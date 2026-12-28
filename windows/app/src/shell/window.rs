@@ -23,8 +23,8 @@ thread_local! {
     /// 任务栏重启时系统群发的消息，编号是临时定的
     static TASKBAR: Cell<u32> = const { Cell::new(0) };
     static AGAIN: Cell<u32> = const { Cell::new(0) };
-    /// 鼠标停在能打字的地方
-    pub static BEAM: Cell<bool> = const { Cell::new(false) };
+    /// 鼠标现在该是什么样：平常的空着，别的是系统里的编号
+    pub static SHAPE: Cell<Option<PCWSTR>> = const { Cell::new(None) };
     /// 输入法正在拼字，还没选词
     static SPELLING: Cell<bool> = const { Cell::new(false) };
     /// 已经在退出了
@@ -197,8 +197,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         WM_KEYDOWN => post(Event::Key(h, VIRTUAL_KEY(w.0 as u16), Keys::now())),
         // 和 Alt 一起按的。Alt+F4、Alt+空格还是系统的
         WM_SYSKEYDOWN if !matches!(VIRTUAL_KEY(w.0 as u16), VK_F4 | VK_SPACE | VK_MENU | VK_F10) => post(Event::Key(h, VIRTUAL_KEY(w.0 as u16), Keys::now())),
-        WM_SETCURSOR if l.0 & 0xFFFF == HTCLIENT as isize && BEAM.get() => {
-            unsafe { SetCursor(LoadCursorW(None, IDC_IBEAM).ok()) };
+        WM_SETCURSOR if l.0 & 0xFFFF == HTCLIENT as isize && SHAPE.get().is_some() => {
+            unsafe { SetCursor(LoadCursorW(None, SHAPE.get().unwrap()).ok()) };
             return LRESULT(1);
         }
         WM_COMMAND if l.0 != 0 && (w.0 >> 16) as u32 == EN_CHANGE => post(Event::Typed(h)),

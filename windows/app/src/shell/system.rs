@@ -12,6 +12,9 @@ use windows::Win32::Foundation::*;
 use windows::Win32::Globalization::{GetUserPreferredUILanguages, MUI_LANGUAGE_NAME};
 use windows::Win32::Graphics::Dxgi::*;
 use windows::Win32::System::Com::CoTaskMemFree;
+use windows::Win32::System::DataExchange::*;
+use windows::Win32::System::Memory::*;
+use windows::Win32::System::Ole::CF_UNICODETEXT;
 use windows::Win32::System::Registry::*;
 use windows::Win32::System::RemoteDesktop::*;
 use windows::Win32::System::SystemInformation::GetTickCount;
@@ -24,6 +27,7 @@ use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::*;
 
+use super::event::HOME;
 use crate::ui::node::Color;
 use crate::ui::{ACCENT, Look};
 
@@ -88,7 +92,27 @@ pub fn languages() -> Vec<String> {
 }
 
 /// 用浏览器打开网页，或者打开系统设置里的一页
-pub fn visit(link: &str) { let _ = unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(link), None, None, SW_SHOWNORMAL) }; }
+pub fn visit(link: &str) {
+    let _ = unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(link), None, None, SW_SHOWNORMAL) };
+}
+
+/// 放进剪贴板
+pub fn copy(words: &str) -> Result<()> {
+    let all: Vec<u16> = words.replace("\r\n", "\n").replace('\n', "\r\n").encode_utf16().chain([0]).collect();
+    unsafe {
+        OpenClipboard(Some(HOME.get()))?;
+        let done = (|| {
+            EmptyClipboard()?;
+            let m = GlobalAlloc(GMEM_MOVEABLE, all.len() * 2)?;
+            std::ptr::copy_nonoverlapping(all.as_ptr(), GlobalLock(m).cast(), all.len());
+            let _ = GlobalUnlock(m);
+            // 放成了，这块内存就归系统管
+            SetClipboardData(CF_UNICODETEXT.0.into(), Some(HANDLE(m.0))).map(|_| ()).inspect_err(|_| { let _ = GlobalFree(Some(m)); })
+        })();
+        let _ = CloseClipboard();
+        done
+    }
+}
 
 /// 打开文件夹并选中这个文件
 pub fn reveal(file: &Path) {

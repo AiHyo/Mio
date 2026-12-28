@@ -65,7 +65,8 @@ pub enum Order {
     Close,
     /// 打开管理窗口；空着是回到上次看的那一项
     Manage(Option<Pane>),
-    Visit(&'static str),
+    Visit(String),
+    Copy(String),
     Export,
     Import,
     Login(bool),

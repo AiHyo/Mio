@@ -64,13 +64,13 @@ pub fn forget(h: HWND) {
 }
 
 /// 能点的，和不在能点的东西里面的字
-fn gather<'a>(n: &'a Node, inside: bool, out: &mut Vec<&'a Node>) {
-    if n.covered { return; }
+pub fn gather<'a>(n: &'a Node, inside: bool, out: &mut Vec<&'a Node>) {
+    if n.covered || matches!(&n.kind, Kind::Text(t) if t.words.is_empty()) { return; }
     let acts = n.act.is_some() || matches!(n.kind, Kind::Field(_));
     let mut busy = false;
     n.walk(&mut |k| busy |= k.act.is_some() || matches!(k.kind, Kind::Field(_)));
     // 起了名字的一整块当一样念，里面还有能点的就分开念
-    let says = !inside && (matches!(n.kind, Kind::Text(_)) || n.label.is_some() && !busy);
+    let says = !inside && (matches!(n.kind, Kind::Text(_) | Kind::Rich(_)) || n.label.is_some() && !busy);
     if acts || says { out.push(n); }
     for k in &n.kids { gather(k, inside || acts || says, out); }
 }
@@ -183,6 +183,7 @@ impl IRawElementProviderSimple_Impl for Voice_Impl {
             Role::MenuItem => UIA_MenuItemControlTypeId,
             Role::Edit => UIA_EditControlTypeId,
             Role::Image => UIA_ImageControlTypeId,
+            Role::Link => UIA_HyperlinkControlTypeId,
             _ if i.acts => UIA_ButtonControlTypeId,
             _ => UIA_TextControlTypeId,
         };

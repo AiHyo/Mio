@@ -13,6 +13,7 @@ use windows_numerics::{Matrix3x2, Vector2, Vector3};
 
 use super::node::{Color, Enter, Kind, Node, Rect};
 use super::palette;
+use super::print::Print;
 use crate::art::cat::{self, Cat, Wake, Xf};
 use crate::art::motion::{BASE, POP, Spring, now, slow};
 use crate::art::pen::{Brush, Kept};
@@ -72,6 +73,7 @@ struct Layer {
     inside: Option<ContainerVisual>,
     plate: Option<(SpriteVisual, Plate)>,
     art: Option<Art>,
+    photo: Option<(SpriteVisual, Rc<Print>)>,
     thumb: Option<SpriteVisual>,
     at: Vector3,
     size: Vector2,
@@ -203,6 +205,15 @@ impl Stage {
         v.cast::<Visual>()?.StartAnimation(h!("Opacity"), &a)
     }
 
+    /// 一明一暗，一直到拿掉为止
+    fn breathe(&self, v: &ContainerVisual) -> Result<()> {
+        let a = self.gfx.compositor.CreateScalarKeyFrameAnimation()?;
+        for (at, to) in [(0.0, 1.0), (0.5, 0.45), (1.0, 1.0)] { a.InsertKeyFrame(at, to)?; }
+        a.SetDuration(span(1.5))?;
+        a.SetIterationBehavior(AnimationIterationBehavior::Forever)?;
+        v.StartAnimation(h!("Opacity"), &a)
+    }
+
     fn swell(&self, v: &impl Interface, center: Vector3, from: Option<f32>, to: f32, s: Spring, wait: f32) -> Result<()> {
         let v: Visual = v.cast()?;
         v.SetCenterPoint(center)?;
@@ -304,7 +315,7 @@ impl Stage {
         let center = if let Kind::Bubble { bead: Some(x), .. } = n.kind { Vector3 { x: self.px(x), y: size.y - self.px(BEAD / 2.0), z: 0.0 } } else { Vector3 { x: size.x / 2.0, y: size.y / 2.0, z: 0.0 } };
         let mut l = match old {
             Some(l) => l,
-            None => Layer { visual: c.CreateContainerVisual()?, inside: None, glass: None, plate: None, art: None, thumb: None, at, size, center, opacity: n.opacity, kids: vec![], up, leave: n.leave, round: 0 },
+            None => Layer { visual: c.CreateContainerVisual()?, inside: None, glass: None, plate: None, art: None, photo: None, thumb: None, at, size, center, opacity: n.opacity, kids: vec![], up, leave: n.leave, round: 0 },
         };
         (l.round, l.leave, l.center) = (self.round, n.leave, center);
         let (moving, v, spring) = (animated && !self.calm, l.visual.clone(), if n.lively { POP } else { BASE });
@@ -327,6 +338,7 @@ impl Stage {
                 v.SetOpacity(0.0)?;
                 self.fade(&v, n.opacity, 0.16, f64::from(e.wait))?;
             }
+            if n.breathe && !self.calm { self.breathe(&v)?; }
         } else {
             if at != l.at { if moving { self.slide(&v, at, spring, 0.0)? } else { v.SetOffset(at)? } }
             if size != l.size { if moving { self.stretch(&v, size, spring)? } else { v.SetSize(size)? } }
@@ -367,6 +379,7 @@ impl Stage {
         kids.sort_by_key(|(k, _)| k.z);
         self.art(&mut l, paints)?;
         if let Kind::Cat { coat, pose, whole } = n.kind { self.puppet(n, &l, coat, pose, whole)?; }
+        if let Kind::Picture(p) = &n.kind { self.photo(&mut l, p, n.radius)?; }
 
         // 孩子
         if l.inside.is_none() && !kids.is_empty() {
@@ -490,6 +503,24 @@ impl Stage {
         a.sprite.SetOffset(Vector3 { x: left, y: top, z: 0.0 })?;
         self.gfx.draw(&a.surface, resize, self.scale, (-left / self.scale, -top / self.scale), |ctx| self.gfx.paint(ctx, &paints, self.scale))?;
         (a.paints, a.size) = (paints, size);
+        Ok(())
+    }
+
+    /// 信里的一张图，四角照 radius 裁圆
+    fn photo(&self, l: &mut Layer, print: &Rc<Print>, radius: f32) -> Result<()> {
+        let c = &self.gfx.compositor;
+        if l.photo.as_ref().is_none_or(|p| !Rc::ptr_eq(&p.1, print)) {
+            if let Some((old, _)) = l.photo.take() { l.visual.Children()?.Remove(&old)?; }
+            let brush = c.CreateSurfaceBrushWithSurface(&self.gfx.print(print)?)?;
+            brush.SetStretch(CompositionStretch::Fill)?;
+            let sprite = c.CreateSpriteVisual()?;
+            sprite.SetBrush(&brush)?;
+            l.visual.Children()?.InsertAtTop(&sprite)?;
+            l.photo = Some((sprite, print.clone()));
+        }
+        let (sprite, round) = (&l.photo.as_ref().unwrap().0, Vector2 { x: radius * self.scale, y: radius * self.scale });
+        sprite.SetSize(l.size)?;
+        if radius > 0.0 { sprite.SetClip(&c.CreateRectangleClipWithSidesAndRadius(0.0, 0.0, l.size.x, l.size.y, round, round, round, round)?)?; }
         Ok(())
     }
 
@@ -674,6 +705,11 @@ fn gather<'a>(n: &'a Node, origin: (f32, f32), dim: f32, bare: bool, editing: Op
             text.color = t.color.alpha(dim);
             paints.push(Paint::Words { at: inner, text });
         }
+        Kind::Rich(r) => {
+            let mut rich = r.clone();
+            for s in &mut rich.spans { s.color = s.color.alpha(dim); }
+            paints.push(Paint::Prose { at: inner, rich });
+        }
         Kind::Icon(i) => {
             let spot = Rect::new(inner.x + (inner.w - i.size) / 2.0, inner.y + (inner.h - i.size) / 2.0, i.size, i.size);
             paints.push(Paint::Path { at: spot, path: i.path, canvas: i.canvas, origin: i.origin, color: i.color.alpha(dim), line: i.line });
@@ -686,7 +722,7 @@ fn gather<'a>(n: &'a Node, origin: (f32, f32), dim: f32, bare: bool, editing: Op
         }
         _ => {}
     }
-    for k in &n.kids {
+    for k in n.kids.iter().filter(|k| !k.asleep) {
         if k.layer { kids.push((k, dim)); } else { gather(k, origin, if k.enabled { dim } else { dim * 0.4 }, false, editing, paints, kids); }
     }
 }

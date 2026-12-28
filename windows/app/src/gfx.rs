@@ -2,6 +2,7 @@
 //! 打开第一个窗口时才准备，最后一个窗口关掉就全部还回去。
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::{Rc, Weak};
 
 use mio_core::language::Lang;
@@ -13,13 +14,16 @@ use windows::Win32::Graphics::Direct2D::*;
 use windows::Win32::Graphics::Direct3D::*;
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::DirectWrite::*;
+use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
 use windows::Win32::System::WinRT::Composition::*;
 use windows::core::*;
 use windows_numerics::{Matrix3x2, Vector2};
 
 use crate::art::svg;
-use crate::ui::node::{Align, Color, Rect, Text};
+use crate::ui::node::{Align, Color, Rect, Rich, Text};
+use crate::ui::palette;
+use crate::ui::print::Print;
 
 pub struct Gfx {
     pub compositor: Compositor,
@@ -29,6 +33,9 @@ pub struct Gfx {
     d2d: ID2D1Device,
     dwrite: IDWriteFactory,
     texts: RefCell<HashMap<(TextKey, u32), Rc<Block>>>,
+    /// 能选中的那种字：每段多大都记着，排好的版只留最近用过的
+    shapes: RefCell<HashMap<u64, Rc<Shape>>>,
+    layouts: RefCell<HashMap<u64, IDWriteTextLayout>>,
     paths: RefCell<HashMap<usize, ID2D1PathGeometry>>,
 }
 
@@ -49,6 +56,13 @@ pub struct Block {
     h: f32,
 }
 
+/// 一段能选中的字排出来多大，里面的链接各占哪几块
+pub struct Shape {
+    pub w: f32,
+    pub h: f32,
+    pub spots: Vec<Vec<Rect>>,
+}
+
 thread_local! { static NOW: RefCell<Weak<Gfx>> = const { RefCell::new(Weak::new()) }; }
 
 /// 要画的一样东西。前后两次一样，就不用重画
@@ -62,13 +76,14 @@ pub enum Paint {
     /// 圆角框底边的一道线
     Under { at: Rect, radius: f32, color: Color, width: f32 },
     Words { at: Rect, text: Text },
+    Prose { at: Rect, rich: Rich },
     Path { at: Rect, path: &'static str, canvas: f32, origin: (f32, f32), color: Color, line: f32 },
 }
 
 impl Paint {
     pub fn at(&self) -> &Rect {
         match self {
-            Self::Fill { at, .. } | Self::Slant { at, .. } | Self::Ring { at, .. } | Self::Under { at, .. } | Self::Words { at, .. } | Self::Path { at, .. } => at,
+            Self::Fill { at, .. } | Self::Slant { at, .. } | Self::Ring { at, .. } | Self::Under { at, .. } | Self::Words { at, .. } | Self::Prose { at, .. } | Self::Path { at, .. } => at,
         }
     }
 }
@@ -92,12 +107,16 @@ impl Gfx {
             let graphics = compositor.cast::<ICompositorInterop>()?.CreateGraphicsDevice(&d2d)?;
             let caps = D2D1_CAP_STYLE_ROUND;
             let round = D2D1_STROKE_STYLE_PROPERTIES { startCap: caps, endCap: caps, dashCap: caps, lineJoin: D2D1_LINE_JOIN_ROUND, miterLimit: 10.0, ..Default::default() };
-            Ok(Self { compositor, graphics, round: (*factory).CreateStrokeStyle(&round, None)?, factory, d2d, dwrite: DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?, texts: RefCell::default(), paths: RefCell::default() })
+            Ok(Self { compositor, graphics, round: (*factory).CreateStrokeStyle(&round, None)?, factory, d2d, dwrite: DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?, texts: RefCell::default(), shapes: RefCell::default(), layouts: RefCell::default(), paths: RefCell::default() })
         }
     }
 
     /// 界面换了语言，字形跟着换
-    pub fn forget_texts(&self) { self.texts.borrow_mut().clear(); }
+    pub fn forget_texts(&self) {
+        self.texts.borrow_mut().clear();
+        self.shapes.borrow_mut().clear();
+        self.layouts.borrow_mut().clear();
+    }
 
     fn block(&self, t: &Text, width: f32) -> Rc<Block> {
         let width = if width.is_finite() { width.ceil() } else { 1e5 };
@@ -109,6 +128,27 @@ impl Gfx {
 
     fn lay(&self, t: &Text, width: f32) -> Result<Block> {
         let family = if t.display { w!("Segoe UI Variable Display") } else { w!("Segoe UI Variable Text") };
+        unsafe {
+            let format = self.format(family, t.weight, t.size, t.height, t.align, t.lines == 1)?;
+            let words: Vec<u16> = t.words.encode_utf16().collect();
+            let high = if t.lines == 0 { 1e5 } else { t.height * t.lines as f32 + 1.0 };
+            let layout = self.dwrite.CreateTextLayout(&words, &format, width, high)?;
+            if t.lines > 0 { self.trim(&layout, &format)?; }
+            let mut m = DWRITE_TEXT_METRICS::default();
+            layout.GetMetrics(&mut m)?;
+            let lines = if t.lines == 0 { m.lineCount } else { m.lineCount.min(t.lines) };
+            Ok(Block { layout, w: m.widthIncludingTrailingWhitespace.min(width).ceil(), h: t.height * lines.max(1) as f32 })
+        }
+    }
+
+    fn trim(&self, layout: &IDWriteTextLayout, format: &IDWriteTextFormat) -> Result<()> {
+        unsafe {
+            let dots = self.dwrite.CreateEllipsisTrimmingSign(format)?;
+            layout.SetTrimming(&DWRITE_TRIMMING { granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER, ..Default::default() }, &dots)
+        }
+    }
+
+    fn format(&self, family: PCWSTR, weight: u16, size: f32, height: f32, align: Align, single: bool) -> Result<IDWriteTextFormat> {
         let locale = match Lang::now() {
             Lang::ZhHans => w!("zh-CN"),
             Lang::ZhHant => w!("zh-TW"),
@@ -116,27 +156,90 @@ impl Gfx {
             Lang::EnUs | Lang::EnGb => w!("en-US"),
         };
         unsafe {
-            let format = self.dwrite.CreateTextFormat(family, None, DWRITE_FONT_WEIGHT(i32::from(t.weight)), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, t.size, locale)?;
+            let format = self.dwrite.CreateTextFormat(family, None, DWRITE_FONT_WEIGHT(i32::from(weight)), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, locale)?;
             // 每行一样高，夹着中文也不会忽高忽低
-            format.SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, t.height, (t.height - t.size * 1.33) / 2.0 + t.size * 1.079)?;
-            format.SetTextAlignment(match t.align {
+            format.SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, height, (height - size * 1.33) / 2.0 + size * 1.079)?;
+            format.SetTextAlignment(match align {
                 Align::Center => DWRITE_TEXT_ALIGNMENT_CENTER,
                 Align::End => DWRITE_TEXT_ALIGNMENT_TRAILING,
                 _ => DWRITE_TEXT_ALIGNMENT_LEADING,
             })?;
-            format.SetWordWrapping(if t.lines == 1 { DWRITE_WORD_WRAPPING_NO_WRAP } else { DWRITE_WORD_WRAPPING_EMERGENCY_BREAK })?;
-            let words: Vec<u16> = t.words.encode_utf16().collect();
-            let high = if t.lines == 0 { 1e5 } else { t.height * t.lines as f32 + 1.0 };
-            let layout = self.dwrite.CreateTextLayout(&words, &format, width, high)?;
-            if t.lines > 0 {
-                let dots = self.dwrite.CreateEllipsisTrimmingSign(&format)?;
-                layout.SetTrimming(&DWRITE_TRIMMING { granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER, ..Default::default() }, &dots)?;
-            }
-            let mut m = DWRITE_TEXT_METRICS::default();
-            layout.GetMetrics(&mut m)?;
-            let lines = if t.lines == 0 { m.lineCount } else { m.lineCount.min(t.lines) };
-            Ok(Block { layout, w: m.widthIncludingTrailingWhitespace.min(width).ceil(), h: t.height * lines.max(1) as f32 })
+            format.SetWordWrapping(if single { DWRITE_WORD_WRAPPING_NO_WRAP } else { DWRITE_WORD_WRAPPING_EMERGENCY_BREAK })?;
+            Ok(format)
         }
+    }
+
+    // ---- 能选中的字 ----
+
+    fn name(r: &Rich, width: f32) -> u64 {
+        let mut h = DefaultHasher::new();
+        for s in &r.spans { (&s.words, s.size.to_bits(), s.weight, s.mono).hash(&mut h); }
+        (r.height.to_bits(), r.lines, r.align as u8, width.to_bits()).hash(&mut h);
+        h.finish()
+    }
+    fn wide(width: f32) -> f32 { if width.is_finite() { width.ceil() } else { 1e5 } }
+
+    fn layout(&self, r: &Rich, width: f32) -> Result<IDWriteTextLayout> {
+        let name = Self::name(r, width);
+        let mut all = self.layouts.borrow_mut();
+        if let Some(l) = all.get(&name) { return Ok(l.clone()); }
+        if all.len() > 80 { all.clear(); }
+        let words: Vec<u16> = r.spans.iter().flat_map(|s| s.words.encode_utf16()).collect();
+        let size = r.spans.first().map_or(14.0, |s| s.size);
+        unsafe {
+            let format = self.format(w!("Segoe UI Variable Text"), 400, size, r.height, r.align, r.lines == 1)?;
+            let high = if r.lines == 0 { 1e6 } else { r.height * r.lines as f32 + 1.0 };
+            let layout = self.dwrite.CreateTextLayout(&words, &format, width, high)?;
+            if r.lines > 0 { self.trim(&layout, &format)?; }
+            for (s, at) in ranges(r) {
+                if s.weight != 400 { layout.SetFontWeight(DWRITE_FONT_WEIGHT(i32::from(s.weight)), at)?; }
+                if s.size != size { layout.SetFontSize(s.size, at)?; }
+                if s.mono { layout.SetFontFamilyName(w!("Cascadia Mono"), at)?; }
+            }
+            all.insert(name, layout.clone());
+            Ok(layout)
+        }
+    }
+
+    /// 排出来多大。links 是里面的链接各占第几个到第几个
+    pub fn prose(&self, r: &Rich, links: &[(u32, u32)], width: f32) -> Rc<Shape> {
+        let width = Self::wide(width);
+        let mut h = DefaultHasher::new();
+        (Self::name(r, width), links).hash(&mut h);
+        let name = h.finish();
+        if let Some(s) = self.shapes.borrow().get(&name) { return s.clone(); }
+        let layout = self.layout(r, width).unwrap();
+        let mut m = DWRITE_TEXT_METRICS::default();
+        let _ = unsafe { layout.GetMetrics(&mut m) };
+        let lines = if r.lines == 0 { m.lineCount } else { m.lineCount.min(r.lines) };
+        let new = Rc::new(Shape { w: m.widthIncludingTrailingWhitespace.min(width).ceil(), h: r.height * lines.max(1) as f32, spots: links.iter().map(|(from, to)| boxes(&layout, *from, *to)).collect() });
+        let mut all = self.shapes.borrow_mut();
+        if all.len() > 2000 { all.clear(); }
+        all.insert(name, new.clone());
+        new
+    }
+
+    /// 这一点在第几个字上，落在外面的按最近的那个。near 是点在后半边的，算下一个字的前面
+    pub fn point(&self, r: &Rich, width: f32, (x, y): (f32, f32), near: bool) -> u32 {
+        let (mut after, mut inside, mut m) = (BOOL(0), BOOL(0), DWRITE_HIT_TEST_METRICS::default());
+        let Ok(layout) = self.layout(r, Self::wide(width)) else { return 0 };
+        if unsafe { layout.HitTestPoint(x, y, &mut after, &mut inside, &mut m) }.is_err() { return 0; }
+        m.textPosition + if near && after.as_bool() { m.length } else { 0 }
+    }
+
+    /// 取来的图第一次露面：像素交给显示用的那一层，自己那份放掉
+    pub fn print(&self, p: &Print) -> Result<CompositionDrawingSurface> {
+        if let Some(f) = &*p.face.borrow() { return Ok(f.clone()); }
+        let face = self.surface(p.across as i32, p.down as i32)?;
+        let pixels = p.pixels.take();
+        self.draw(&face, None, 1.0, (0.0, 0.0), |ctx| unsafe {
+            let how = D2D1_BITMAP_PROPERTIES { pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED }, dpiX: 96.0, dpiY: 96.0 };
+            let b = (**ctx).CreateBitmap(D2D_SIZE_U { width: p.across, height: p.down }, Some(pixels.as_ptr().cast()), p.across * 4, &how)?;
+            (**ctx).DrawBitmap(&b, None, 1.0, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR, None);
+            Ok(())
+        })?;
+        p.face.replace(Some(face.clone()));
+        Ok(face)
     }
 
     pub fn measure(&self, t: &Text, width: f32) -> (f32, f32) {
@@ -240,6 +343,19 @@ impl Gfx {
                     let y = at.y + (at.h - b.h) / 2.0;
                     ctx.DrawTextLayout(Vector2 { x: at.x, y }, &b.layout, &brush(ctx, text.color)?, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
                 },
+                Paint::Prose { at, rich } => unsafe {
+                    let layout = self.layout(rich, Self::wide(at.w))?;
+                    let (from, to) = rich.picked;
+                    if from < to {
+                        let ink = brush(ctx, palette().accent.alpha(0.3))?;
+                        for r in boxes(&layout, from, to) { ctx.FillRectangle(&D2D_RECT_F { left: at.x + r.x, top: at.y + r.y, right: at.x + r.x + r.w, bottom: at.y + r.y + r.h }, &ink); }
+                    }
+                    let base = rich.spans.first().map_or(Color::CLEAR, |s| s.color);
+                    for (s, at) in ranges(rich) { if s.color != base { layout.SetDrawingEffect(&brush(ctx, s.color)?, at)?; } }
+                    ctx.DrawTextLayout(Vector2 { x: at.x, y: at.y }, &layout, &brush(ctx, base)?, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+                    // 画笔是这块画布的，不能留给下一次
+                    layout.SetDrawingEffect(None, DWRITE_TEXT_RANGE { startPosition: 0, length: u32::MAX })?;
+                },
                 Paint::Path { at, path, canvas, origin, color, line } => unsafe {
                     let mut old = Matrix3x2::default();
                     ctx.GetTransform(&mut old);
@@ -261,6 +377,26 @@ impl Drop for Gfx {
         let _ = self.compositor.Close();
         unsafe { self.d2d.ClearResources(0) };
     }
+}
+
+/// 每一截各占第几个到第几个
+fn ranges(r: &Rich) -> impl Iterator<Item = (&crate::ui::node::Span, DWRITE_TEXT_RANGE)> {
+    let mut from = 0;
+    r.spans.iter().map(move |s| {
+        let at = DWRITE_TEXT_RANGE { startPosition: from, length: s.words.encode_utf16().count() as u32 };
+        from += at.length;
+        (s, at)
+    })
+}
+/// 从第几个到第几个，在版面上占哪几块
+fn boxes(layout: &IDWriteTextLayout, from: u32, to: u32) -> Vec<Rect> {
+    let (mut all, mut n) = (vec![DWRITE_HIT_TEST_METRICS::default(); 4], 0);
+    let ask = |all: &mut Vec<_>, n: &mut u32| unsafe { layout.HitTestTextRange(from, to - from, 0.0, 0.0, Some(all), n) };
+    if ask(&mut all, &mut n).is_err() {
+        all.resize(n as usize, DWRITE_HIT_TEST_METRICS::default());
+        if ask(&mut all, &mut n).is_err() { return vec![]; }
+    }
+    all[..n as usize].iter().map(|m| Rect::new(m.left, m.top, m.width, m.height)).collect()
 }
 
 fn gradient(ctx: &ID2D1DeviceContext, (from, to): (Color, Color), a: (f32, f32), b: (f32, f32)) -> Result<ID2D1LinearGradientBrush> {

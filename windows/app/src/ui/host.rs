@@ -4,6 +4,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use mio_core::T;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::Graphics::Gdi::*;
@@ -13,7 +14,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::*;
 
-use super::node::{Act, Align, Color, Enter, Field, Kind, Lit, Node, Over, Pop, Rect, Typed, blank};
+use super::node::{Act, Align, Color, Enter, Field, Kind, Lit, Node, Over, Pop, Rect, Rich, Role, Typed, blank};
 use super::stage::{Shine, Stage};
 use super::tip::Tip;
 use super::{Look, palette};
@@ -23,7 +24,7 @@ use crate::art::motion::{Spring, now};
 use crate::gfx::Gfx;
 use crate::shell::event::{Keys, WM_BEAT};
 use crate::shell::speak::label;
-use crate::shell::window::{BEAM, Own, watch_edit};
+use crate::shell::window::{Own, SHAPE, watch_edit};
 
 pub type Id = u64;
 
@@ -77,6 +78,8 @@ impl Drop for Pulse {
 pub enum Do {
     Act(Act),
     Type(Typed, String),
+    /// 把选中的字放进剪贴板
+    Copy(String),
 }
 
 pub struct Host {
@@ -94,6 +97,12 @@ pub struct Host {
     hover: Option<Id>,
     /// 按下时指着谁、在哪
     press: Option<(Id, f32, f32)>,
+    /// 选中的字：从哪一段的第几个，到哪一段的第几个。先按下的在前
+    pick: Option<[(Id, u32); 2]>,
+    /// 正按着拖，要接着选
+    drag: bool,
+    /// 上一下点在哪、什么时候、连着第几下
+    tap: (f64, f32, f32, u32),
     focus: Option<Id>,
     /// 用键盘选的才画圈
     ring: bool,
@@ -121,7 +130,7 @@ impl Host {
     pub fn new(own: Own, size: (f32, f32), view: fn(&App) -> Node, look: Look) -> Result<Self> {
         let hwnd = own.0;
         let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
-        Ok(Self { _own: own, hwnd, stage: Stage::new(hwnd, scale, look.calm)?, tree: blank(0.0, 0.0), view, size, top: 0.0, rolls: HashMap::new(), mouse: None, hover: None, press: None, focus: None, ring: false, trap: None, over: None, edit: None, tip: None, pulse: None, gliding: false, away: false, owed: vec![] })
+        Ok(Self { _own: own, hwnd, stage: Stage::new(hwnd, scale, look.calm)?, tree: blank(0.0, 0.0), view, size, top: 0.0, rolls: HashMap::new(), mouse: None, hover: None, press: None, pick: None, drag: false, tap: (f64::MIN, 0.0, 0.0, 0), focus: None, ring: false, trap: None, over: None, edit: None, tip: None, pulse: None, gliding: false, away: false, owed: vec![] })
     }
 
     fn scale(&self) -> f32 { self.stage.scale }
@@ -149,6 +158,8 @@ impl Host {
         let editing = self.edit.as_ref().map(|e| e.node).filter(|id| tree.trail(*id).last().is_some_and(|n| n.enabled));
         if editing.is_none() { self.edit = None; }
         light(&mut tree, editing);
+        doze(&mut tree, None, &self.rolls);
+        self.mark(&mut tree);
         // 先换上，没画成时找东西也还对得上
         self.tree = tree;
         let fresh = self.stage.is_empty();
@@ -184,14 +195,14 @@ impl Host {
 
     /// 从外到里，最后一个是最里面的。上面的挡不住鼠标时，落到下面那一层
     fn path<'a>(&'a self, n: &'a Node, x: f32, y: f32) -> Option<Vec<&'a Node>> {
-        let inside = n.rect.has(x, y);
+        let inside = if n.spots.is_empty() { n.rect.has(x, y) } else { n.spots.iter().any(|s| s.has(x, y)) };
         if n.covered || n.clip && !inside { return None; }
         let dy = if let Kind::Scroll = n.kind { self.rolled(n) } else { 0.0 };
         if let Some(mut path) = n.kids.iter().rev().find_map(|k| self.path(k, x, y + dy)) {
             path.insert(0, n);
             return Some(path);
         }
-        (inside && (n.act.is_some() || n.solid || matches!(n.kind, Kind::Field(_) | Kind::Scroll | Kind::Cat { .. }))).then(|| vec![n])
+        (inside && (n.act.is_some() || n.solid || matches!(n.kind, Kind::Field(_) | Kind::Rich(_) | Kind::Scroll | Kind::Cat { .. }))).then(|| vec![n])
     }
 
     fn at(&self, x: f32, y: f32) -> Vec<&Node> { self.path(&self.tree, x, y).unwrap_or_default() }
@@ -220,7 +231,8 @@ impl Host {
         let line = gliding.and_then(|i| shine(i, list?));
         let spot = lit.last().filter(|i| Some(**i) != gliding).and_then(|i| shine(*i, *i));
         let over = path.iter().rev().find_map(|n| Some((n.id, n.over.clone()?)));
-        let beam = path.last().is_some_and(|n| n.enabled && matches!(n.kind, Kind::Field(_)));
+        // 正选着字，划过链接也不变成手
+        let shape = if self.drag { Some(IDC_IBEAM) } else { path.last().filter(|n| n.enabled).and_then(|n| if n.role == Role::Link { Some(IDC_HAND) } else if matches!(n.kind, Kind::Field(_) | Kind::Rich(_)) { Some(IDC_IBEAM) } else { None }) };
         let ring = self.focus.filter(|_| self.ring && self.edit.is_none()).and_then(|id| {
             let path = self.tree.trail(id);
             let (n, l) = (*path.last()?, self.stage.layer_of(&path)?);
@@ -235,7 +247,7 @@ impl Host {
             self.owed.extend(left.map(|o| tell(o.1, false)));
             self.owed.extend(self.over.as_ref().map(|o| tell(o.1.clone(), true)));
         }
-        if BEAM.replace(beam) != beam && self.mouse.is_some() { unsafe { SetCursor(LoadCursorW(None, if beam { IDC_IBEAM } else { IDC_ARROW }).ok()) }; }
+        if SHAPE.replace(shape) != shape && self.mouse.is_some() { unsafe { SetCursor(LoadCursorW(None, shape.unwrap_or(IDC_ARROW)).ok()) }; }
         self.stage.hover([line, spot])?;
         self.stage.ring(ring)
     }
@@ -263,6 +275,7 @@ impl Host {
                 });
             }
         }
+        if self.drag { self.stretch(x, y)?; }
         self.follow()?;
         if let Some(t) = &self.tip { t.relay(WM_MOUSEMOVE, px, py); }
         self.beat()
@@ -297,6 +310,7 @@ impl Host {
         let cat = path.iter().rev().find(|n| matches!(n.kind, Kind::Cat { .. })).map(|n| (n.id, fx < n.rect.x + n.rect.w * 0.46));
         self.press = self.hover.map(|id| (id, fx, fy));
         self.leave_edit()?;
+        self.grab(fx, fy)?;
         if let Some((id, left)) = cat { self.stage.tease(id, |c, t| c.pet(if left { -1.0 } else { 1.0 }, t)); }
         self.stage.press(true)?;
         self.beat()
@@ -305,9 +319,15 @@ impl Host {
     pub fn up(&mut self, x: i32, y: i32, right: bool) -> Result<Option<Do>> {
         self.moved(x, y)?;
         self.stage.press(false)?;
-        let pressed = self.press.take();
+        let mut pressed = self.press.take();
         let (fx, fy) = self.mouse.unwrap();
+        // 选了几个字就不算点；没选到的，当没按过
+        if std::mem::take(&mut self.drag) {
+            if self.picked().is_empty() { self.pick = None; } else { pressed = None; }
+            self.follow()?;
+        }
         if right {
+            if let Some(n) = self.at(fx, fy).iter().rev().find(|n| matches!(n.kind, Kind::Rich(_) | Kind::Picture(_)) || n.role == Role::Link).map(|n| n.id) { return self.words_menu(n, x, y); }
             return Ok(self.at(fx, fy).iter().rev().find(|n| n.enabled && n.alt.is_some()).and_then(|n| n.alt.clone()).map(Do::Act));
         }
         // 按下时输入框收尾，可能让列表变了样。手没挪过，点的就还是按下时指着的那个
@@ -326,13 +346,14 @@ impl Host {
         self.roll(id, r.y - turn as f32 / 120.0 * NOTCH, whole && self.edit.is_none())
     }
 
-    fn roll(&mut self, id: Id, y: f32, smooth: bool) -> Result<()> {
+    pub fn roll(&mut self, id: Id, y: f32, smooth: bool) -> Result<()> {
         let r = self.rolls.get_mut(&id).unwrap();
         let y = y.clamp(0.0, r.most);
         if y == r.y { return Ok(()); }
         r.y = y;
         let most = r.most;
         self.stage.scroll(id, y, most, smooth.then_some(ROLLING))?;
+        if doze(&mut self.tree, None, &self.rolls) { self.stage.show(&self.tree, self.edit.as_ref().map(|e| e.node), true)?; }
         self.follow()?;
         self.settle();
         Ok(())
@@ -393,6 +414,11 @@ impl Host {
     pub fn key(&mut self, key: VIRTUAL_KEY, keys: Keys) -> Result<(bool, Option<Do>)> {
         let arrows = self.edit.is_none() && (self.ring || self.trap.is_some());
         let step = match key {
+            VK_C | VK_INSERT if keys.ctrl && self.edit.is_none() && self.pick.is_some() => return Ok((true, Some(Do::Copy(self.picked())))),
+            VK_A if keys.ctrl && self.edit.is_none() => {
+                self.pick_all()?;
+                return Ok((true, None));
+            }
             VK_TAB if !keys.ctrl => if keys.shift { -1 } else { 1 },
             VK_DOWN | VK_RIGHT if arrows => 1,
             VK_UP | VK_LEFT if arrows && !keys.alt => -1,
@@ -482,6 +508,131 @@ impl Host {
         let editing = self.edit.as_ref().map(|e| e.node);
         light(&mut self.tree, editing);
         self.stage.show(&self.tree, editing, true)
+    }
+
+    // ---- 选字 ----
+
+    /// 按着的时候：选中从按下的地方到这里
+    fn stretch(&mut self, x: f32, y: f32) -> Result<()> {
+        // 拖到边上，页面跟着卷
+        if let Some((id, at)) = self.at(x.clamp(1.0, self.size.0 - 1.0), y.clamp(self.top + 1.0, self.size.1 - 1.0)).iter().rev().find(|n| matches!(n.kind, Kind::Scroll)).map(|n| (n.id, n.rect)) {
+            let by = if y < at.y + 14.0 { -18.0 } else if y > at.y + at.h - 14.0 { 18.0 } else { 0.0 };
+            if by != 0.0 { self.roll(id, self.rolls[&id].y + by, false)?; }
+        }
+        let (Some(to), Some(p)) = (self.nearest(x, y), &mut self.pick) else { return Ok(()) };
+        if p[1] == to || self.tap.3 > 1 { return Ok(()); }
+        p[1] = to;
+        self.repick()
+    }
+
+    /// 按下：从这里开始选。连点两下是一个词，三下是一整段
+    fn grab(&mut self, x: f32, y: f32) -> Result<()> {
+        let (t, had) = (now(), self.pick.take().is_some());
+        let near = (self.tap.1 - x).hypot(self.tap.2 - y) < 4.0 && t - self.tap.0 < f64::from(unsafe { GetDoubleClickTime() }) / 1000.0;
+        self.tap = (t, x, y, if near { self.tap.3 % 3 + 1 } else { 1 });
+        let on = self.at(x, y).iter().any(|n| matches!(n.kind, Kind::Rich(_)));
+        self.drag = on;
+        if let Some((id, i)) = self.nearest(x, y).filter(|_| on) {
+            let (from, to) = match self.tap.3 {
+                1 => (i, i),
+                n => self.tree.find(id).and_then(|n| if let Kind::Rich(r) = &n.kind { Some(r.words()) } else { None }).map_or((i, i), |w| if n == 2 { word(&w, i) } else { (0, w.encode_utf16().count() as u32) }),
+            };
+            self.pick = Some([(id, from), (id, to)]);
+        }
+        if had || self.pick.is_some_and(|p| p[0] != p[1]) { self.repick() } else { Ok(()) }
+    }
+
+    /// 露在外面的几段，按先后
+    fn proses<'a>(tree: &'a Node) -> Vec<(&'a Node, &'a Rich)> {
+        fn see<'a>(n: &'a Node, out: &mut Vec<(&'a Node, &'a Rich)>) {
+            if n.covered { return; }
+            if let Kind::Rich(r) = &n.kind { out.push((n, r)); }
+            for k in &n.kids { see(k, out); }
+        }
+        let mut out = vec![];
+        see(tree, &mut out);
+        out
+    }
+
+    /// 离这一点最近的那段，和在它的第几个字
+    fn nearest(&self, x: f32, y: f32) -> Option<(Id, u32)> {
+        let far = |r: Rect| (r.y - y).max(y - r.y - r.h).max(0.0) * 100.0 + (r.x - x).max(x - r.x - r.w).max(0.0);
+        let (n, r, at) = Self::proses(&self.tree).into_iter().filter(|(n, _)| !n.asleep).filter_map(|(n, r)| Some((n, r, self.place(n.id)?.0))).min_by(|a, b| far(a.2).total_cmp(&far(b.2)))?;
+        let inner = at.inset(n.pad);
+        Some((n.id, self.stage.gfx.point(r, inner.w, (x - inner.x, y - inner.y), self.tap.3 < 2)))
+    }
+
+    /// 把选中的记到每一段上，画的时候垫一层底色
+    fn mark(&mut self, tree: &mut Node) {
+        fn paint(n: &mut Node, on: &HashMap<Id, (u32, u32)>) {
+            if let Kind::Rich(r) = &mut n.kind { r.picked = on.get(&n.id).copied().unwrap_or_default(); }
+            for k in &mut n.kids { paint(k, on); }
+        }
+        let mut on = HashMap::new();
+        if let Some([a, b]) = self.pick {
+            let all = Self::proses(tree);
+            let seat = |id| all.iter().position(|(n, _)| n.id == id);
+            if let (Some(i), Some(j)) = (seat(a.0), seat(b.0)) {
+                let (a, b) = if (i, a.1) <= (j, b.1) { ((i, a.1), (j, b.1)) } else { ((j, b.1), (i, a.1)) };
+                for (k, (n, _)) in all.iter().enumerate().take(b.0 + 1).skip(a.0) { on.insert(n.id, (if k == a.0 { a.1 } else { 0 }, if k == b.0 { b.1 } else { u32::MAX })); }
+            } else {
+                self.pick = None;
+            }
+        }
+        paint(tree, &on);
+    }
+    fn repick(&mut self) -> Result<()> {
+        let mut tree = std::mem::replace(&mut self.tree, blank(0.0, 0.0));
+        self.mark(&mut tree);
+        self.tree = tree;
+        self.stage.show(&self.tree, self.edit.as_ref().map(|e| e.node), true)
+    }
+
+    fn pick_all(&mut self) -> Result<()> {
+        let all = Self::proses(&self.tree);
+        let ends = all.first().zip(all.last()).map(|(a, b)| [(a.0.id, 0), (b.0.id, b.1.words().encode_utf16().count() as u32)]);
+        if ends.is_none() { return Ok(()); }
+        self.pick = ends;
+        self.repick()
+    }
+
+    /// 选中的字
+    pub fn picked(&self) -> String {
+        let mut out = String::new();
+        for (_, r) in Self::proses(&self.tree) {
+            let (from, to) = r.picked;
+            if from >= to { continue; }
+            let words: Vec<u16> = r.words().encode_utf16().take(to as usize).skip(from as usize).collect();
+            if words.is_empty() { continue; }
+            if !out.is_empty() { out += r.before; }
+            out += &String::from_utf16_lossy(&words);
+        }
+        out
+    }
+
+    /// 在字上点右键：系统自己的菜单，和输入框里的一样
+    fn words_menu(&mut self, id: Id, x: i32, y: i32) -> Result<Option<Do>> {
+        let words = self.picked();
+        let link = self.tree.find(id).filter(|n| n.role == Role::Link).and_then(|n| n.address.clone());
+        if link.is_none() && !matches!(self.tree.find(id).map(|n| &n.kind), Some(Kind::Rich(_))) { return Ok(None); }
+        let chosen = unsafe {
+            let menu = CreatePopupMenu()?;
+            AppendMenuW(menu, if words.is_empty() { MF_GRAYED } else { MF_STRING }, 1, &HSTRING::from(T!("复制")))?;
+            if link.is_some() { AppendMenuW(menu, MF_STRING, 2, &HSTRING::from(T!("复制链接")))?; }
+            AppendMenuW(menu, MF_STRING, 3, &HSTRING::from(T!("全选")))?;
+            let mut p = POINT { x, y };
+            let _ = ClientToScreen(self.hwnd, &mut p);
+            let chosen = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, p.x, p.y, None, self.hwnd, None).0;
+            let _ = DestroyMenu(menu);
+            chosen
+        };
+        match chosen {
+            1 => return Ok(Some(Do::Copy(words))),
+            2 => return Ok(link.map(|l| Do::Copy(l.to_string()))),
+            3 => self.pick_all()?,
+            _ => {}
+        }
+        Ok(None)
     }
 
     /// 输入框贴着它那一格，卷出去的部分裁掉
@@ -586,6 +737,37 @@ fn rolls(tree: &Node, before: &HashMap<Id, Roll>) -> HashMap<Id, Roll> {
         }
     });
     out
+}
+
+/// 很长的信只画露出来的，和上下各一屏；卷到跟前再画别的。有变化就回答真
+fn doze(n: &mut Node, view: Option<(f32, f32)>, rolls: &HashMap<Id, Roll>) -> bool {
+    let mut changed = false;
+    if let Some((top, bottom)) = view.filter(|_| n.lazy) {
+        // 醒着的要离得更远才睡，不然在边上来回卷时没完没了
+        let room = (bottom - top) * if n.asleep { 1.0 } else { 1.5 };
+        let far = n.rect.y > bottom + room || n.rect.y + n.rect.h < top - room;
+        changed = far != std::mem::replace(&mut n.asleep, far);
+    }
+    let view = if let Kind::Scroll = n.kind { rolls.get(&n.id).map(|r| (n.rect.y + r.y, n.rect.y + r.y + n.rect.h)) } else { view };
+    for k in &mut n.kids { changed |= doze(k, view, rolls); }
+    changed
+}
+
+/// 第几个字所在的那个词，从第几个到第几个。汉字没有空格，选到标点为止
+fn word(words: &str, at: u32) -> (u32, u32) {
+    let kind = |c: char| if c.is_whitespace() { 0 } else if !c.is_alphanumeric() && c != '_' { 1 } else if c.is_ascii() { 2 } else { 3 };
+    let mut from = 0;
+    let mut run = (0, 0, u8::MAX);
+    for c in words.chars() {
+        let k = kind(c);
+        if k != run.2 {
+            if from > at { break; }
+            run = (from, from, k);
+        }
+        from += c.len_utf16() as u32;
+        run.1 = from;
+    }
+    (run.0, run.1)
 }
 
 fn place(n: &Node, rolls: &HashMap<Id, Roll>, id: Id, dy: f32, clip: Rect) -> Option<(Rect, Rect)> {

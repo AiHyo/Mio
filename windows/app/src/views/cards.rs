@@ -147,7 +147,7 @@ pub fn picker(a: &App, at: Where, page: Page, value: Option<Id>) -> Node {
     let p = palette();
     let chips: Vec<Node> = a.cards().into_iter().map(|c| {
         let (id, on) = (c.id, Some(c.id) == value);
-        let n = row(tag(a, c, if on { p.accent.mix(p.fg, 0.72) } else { p.fg })).h(27.0).pad((5.0, 0.0, 9.0, 0.0)).radius(4.0).hover(p.fill).role(Role::Choice(on)).tip(say::spoken(c));
+        let n = row(tag(a, c, if on { p.link() } else { p.fg })).h(27.0).pad((5.0, 0.0, 9.0, 0.0)).radius(4.0).hover(p.fill).role(Role::Choice(on)).tip(say::spoken(c));
         let n = n.on(move |a| a.edit(at, page, false, |s| s.card = if on { None } else { Some(id) })).alt(move |a| a.push(at, Page::Card(Some(id))));
         if on { n.bg(p.accent.alpha(0.17)) } else { n.bg(p.btn).stroke(p.stroke) }
     }).collect();

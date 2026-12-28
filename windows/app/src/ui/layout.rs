@@ -22,6 +22,11 @@ impl Node {
         let gaps = gap * (n - 1.0).max(0.0);
         let (w, h) = match &self.kind {
             Kind::Text(t) => gfx.measure(t, inner),
+            Kind::Rich(r) => {
+                let s = gfx.prose(r, &parts(&self.kids), inner);
+                (s.w, s.h)
+            }
+            Kind::Picture(p) => (p.across as f32, p.down as f32),
             Kind::Icon(i) => (i.size, i.size),
             Kind::Field(f) => (if inner.is_finite() { inner } else { 120.0 }, f.text.height),
             Kind::Cat { whole, .. } => {
@@ -88,6 +93,13 @@ impl Node {
         let (gap, align, justify) = (self.gap, self.align, self.justify);
         let gaps = gap * (self.kids.len() as f32 - 1.0).max(0.0);
         match self.kind {
+            Kind::Rich(ref t) => {
+                let s = gfx.prose(t, &parts(&self.kids), r.w);
+                for (k, spots) in self.kids.iter_mut().zip(&s.spots) {
+                    k.spots = spots.iter().map(|s| s.moved(r.x, r.y)).collect();
+                    k.rect = k.spots.iter().copied().reduce(Rect::join).unwrap_or(Rect::new(r.x, r.y, 0.0, 0.0));
+                }
+            }
             Kind::Row => {
                 let total: f32 = self.kids.iter().map(|k| k.grow).sum();
                 let mut left = r.w - gaps;
@@ -166,6 +178,8 @@ impl Node {
         }
     }
 }
+
+fn parts(links: &[Node]) -> Vec<(u32, u32)> { links.iter().filter_map(|k| k.part).collect() }
 
 struct Line {
     from: usize,

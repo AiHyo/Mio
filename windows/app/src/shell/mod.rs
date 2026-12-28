@@ -435,6 +435,7 @@ impl Shell {
         match d {
             Some(Do::Act(f)) => f(&mut self.app),
             Some(Do::Type(f, words)) => f(&mut self.app, words),
+            Some(Do::Copy(words)) => self.app.orders.push(Order::Copy(words)),
             None => return,
         }
         self.stale = true;
@@ -790,8 +791,9 @@ impl Shell {
             }
             Order::Close => self.close(),
             Order::Manage(pane) => self.manage(pane),
+            Order::Copy(words) => system::copy(&words),
             Order::Visit(link) => {
-                system::visit(link);
+                system::visit(&link);
                 Ok(())
             }
             Order::Quit => {
