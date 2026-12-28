@@ -655,9 +655,10 @@ impl Host {
         if link.is_none() && !matches!(self.tree.find(id).map(|n| &n.kind), Some(Kind::Rich(_))) { return Ok(None); }
         let chosen = unsafe {
             let menu = CreatePopupMenu()?;
-            AppendMenuW(menu, if words.is_empty() { MF_GRAYED } else { MF_STRING }, 1, &HSTRING::from(T!("复制")))?;
-            if link.is_some() { AppendMenuW(menu, MF_STRING, 2, &HSTRING::from(T!("复制链接")))?; }
-            AppendMenuW(menu, MF_STRING, 3, &HSTRING::from(T!("全选")))?;
+            let add = |id: usize, on: bool, name: &str| { let _ = AppendMenuW(menu, if on { MF_STRING } else { MF_GRAYED }, id, &HSTRING::from(name)); };
+            add(1, !words.is_empty(), T!("复制"));
+            if link.is_some() { add(2, true, T!("复制链接")); }
+            add(3, true, T!("全选"));
             let mut p = POINT { x, y };
             let _ = ClientToScreen(self.hwnd, &mut p);
             let chosen = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, p.x, p.y, None, self.hwnd, None).0;
@@ -705,7 +706,9 @@ impl Host {
             let seen = cross(clip, at);
             let cut = |v: f32| (v * k).round() as i32;
             let whole = cut(seen.y) <= y && cut(seen.y + seen.h) >= y + h;
-            SetWindowRgn(e.hwnd, if whole { None } else { Some(CreateRectRgn(0, cut(seen.y) - y, w, (cut(seen.y + seen.h) - y).max(cut(seen.y) - y))) }, true);
+            let part = (!whole).then(|| CreateRectRgn(0, cut(seen.y) - y, w, (cut(seen.y + seen.h) - y).max(cut(seen.y) - y)));
+            // 设上去的归系统管，没设上的自己收
+            if SetWindowRgn(e.hwnd, part, true) == 0 && let Some(r) = part { let _ = DeleteObject(r.into()); }
         }
     }
 
