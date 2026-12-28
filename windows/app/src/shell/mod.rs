@@ -503,6 +503,7 @@ impl Shell {
             for h in self.hosts() {
                 if words { h.stage.gfx.forget_texts(); }
                 window::dress(h.hwnd, now.look);
+                h.stage.hush(now.look.calm);
             }
             self.stale = true;
             self.worn = Some(now);
