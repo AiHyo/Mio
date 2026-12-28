@@ -1,4 +1,6 @@
 //! 读屏：告诉“讲述人”这类软件画面上有什么。它们从别的线程来问，给的是一份抄下来的清单；要点什么，转告主线程去点。
+#![allow(non_upper_case_globals)]
+
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};

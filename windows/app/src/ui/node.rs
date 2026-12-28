@@ -517,6 +517,7 @@ impl Node {
     /// 能摸的猫
     pub fn is_pet(&self) -> bool { self.label.is_some() && matches!(self.kind, Kind::Cat { .. }) }
     /// 只走露着的那几页
+    #[cfg(feature = "rehearse")]
     pub fn seen<'a>(&'a self, see: &mut impl FnMut(&'a Self)) {
         if self.covered { return; }
         see(self);

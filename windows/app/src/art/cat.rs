@@ -86,6 +86,7 @@ struct Extra {
 /// 部位，按从后往前画的顺序排，孩子紧跟在父亲后面
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 #[repr(usize)]
+#[allow(dead_code, reason = "有的部位不用单独点名，只占住顺序")]
 enum P {
     Tail,
     Body,

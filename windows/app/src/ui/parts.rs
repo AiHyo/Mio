@@ -10,6 +10,7 @@ use crate::App;
 
 /// 16×16 的线条图标，和 Mac 版同一套
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[allow(dead_code, reason = "信封那几个等邮件做好才用得上")]
 pub enum Glyph {
     Plus,
     Tune,
