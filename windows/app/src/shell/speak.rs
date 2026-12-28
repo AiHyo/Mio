@@ -56,7 +56,12 @@ pub fn answer(h: HWND, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe { UiaReturnRawElementProvider(h, w, l, &root) }
 }
 fn list(h: HWND) -> Shared { ASKED.with_borrow_mut(|all| all.entry(h.0 as isize).or_insert_with(|| Arc::new(Mutex::new(List { hwnd: h.0 as isize, ..Default::default() }))).clone()) }
-pub fn forget(h: HWND) { ASKED.with_borrow_mut(|all| all.remove(&(h.0 as isize))); }
+/// 窗口没了。还攥在别人手里的那几份，从此什么都答不上来
+pub fn forget(h: HWND) {
+    let Some(list) = ASKED.with_borrow_mut(|all| all.remove(&(h.0 as isize))) else { return };
+    *list.lock().unwrap() = List::default();
+    unsafe { UiaReturnRawElementProvider(h, WPARAM(0), LPARAM(0), None) };
+}
 
 /// 能点的，和不在能点的东西里面的字
 fn gather<'a>(n: &'a Node, inside: bool, out: &mut Vec<&'a Node>) {
