@@ -130,6 +130,8 @@ impl App {
             }
             Err(e) => {
                 self.saved = false;
+                // 磁盘可能只是一时写不了，过会儿再试；退出前也会再试一次
+                self.after(30.0, Tag::Save, Self::save);
                 let text = T!("没有存上：%@", &e.to_string());
                 // 晚一步说，免得被紧跟着的“已添加”盖掉
                 self.after(0.0, Tag::Trouble, move |a| for at in [Where::Panel, Where::Window] { a.say(Some(at), text.clone(), None); });
