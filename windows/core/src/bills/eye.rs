@@ -485,7 +485,7 @@ pub fn merge(looks: &[Look]) -> Scan {
         let check = replace(&text, &NUMBER, |s, r| {
             let own = digits(&s[r.clone()]);
             // 全角的数字核对不了，当没看清
-            if own.is_empty() { return s[r].chars().map(|c| if c.is_numeric() { '?' } else { c }).collect(); }
+            if s[r.clone()].contains(|c: char| c.is_numeric() && !c.is_ascii()) { return s[r].chars().map(|c| if c.is_numeric() { '?' } else { c }).collect(); }
             let times = known.iter().filter(|t| digits(t).windows(own.len()).any(|w| w == own)).count();
             if times >= 2 { s[r].into() } else { holes(&s[r]) }
         });

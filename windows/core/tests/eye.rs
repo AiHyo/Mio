@@ -37,7 +37,10 @@ fn a_number_seen_once_is_not_vouched_for() {
 }
 
 #[test]
-fn full_width_digits_are_not_vouched_for() { assert_eq!(read(&[(true, "Total １２３"), (true, "Total １２３")]), ("Total １２３".into(), "Total ???".into())); }
+fn full_width_digits_are_not_vouched_for() {
+    assert_eq!(read(&[(true, "Total １２３"), (true, "Total １２３")]), ("Total １２３".into(), "Total ???".into()));
+    assert_eq!(read(&[(true, "Total １23"), (true, "Total ９23")]).1, "Total ???");
+}
 
 #[test]
 fn a_pound_next_to_a_euro_stays() {
