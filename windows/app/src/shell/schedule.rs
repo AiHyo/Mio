@@ -1,7 +1,7 @@
 //! 系统的“任务计划”：Mio 没开着时，到点由它叫起来送一张卡片。每个用户一条，时间总是下一次提醒。
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::Duration;
 
 use mio_core::T;
@@ -19,10 +19,11 @@ const STALE: i64 = 400 * 86_400;
 
 #[derive(Default)]
 pub struct Schedule {
-    /// 上次交代的时间。外面空着是这次开起来还没交代过，里面空着是不用叫
-    told: Option<Option<Moment>>,
-    /// 上一次没交代成，下次有机会再说一遍
-    failed: Arc<AtomicBool>,
+    /// 上次交代的话。外面空着是这次开起来还没交代过，里面空着是不用叫
+    told: Option<Option<String>>,
+    /// 交代到第几回，系统收下的是第几回。对不上就是没办成，下次有机会再说一遍
+    count: u32,
+    heard: Arc<AtomicU32>,
     /// 旁边那条线程办完就会断开
     busy: Option<Receiver<()>>,
 }
@@ -32,19 +33,19 @@ impl Schedule {
     pub fn set(&mut self, at: Option<Moment>, zone: &dyn Zone, wait: bool) {
         #[cfg(feature = "rehearse")]
         if std::env::var_os("MIO_SPARE").is_none() && super::system::argument("--home").is_none() { return; }
-        if self.told != Some(at) || self.failed.swap(false, Ordering::Relaxed) {
-            self.told = Some(at);
+        let words = at.map(|m| xml(m, zone));
+        let idle = self.busy.as_ref().is_none_or(|b| b.try_recv() == Err(TryRecvError::Disconnected));
+        if self.told.as_ref() != Some(&words) || idle && self.heard.load(Ordering::Relaxed) != self.count {
+            self.told = Some(words.clone());
+            self.count += 1;
             let (done, busy) = channel::<()>();
-            let (before, words, failed) = (self.busy.replace(busy), at.map(|m| xml(m, zone)), self.failed.clone());
+            let (before, count, heard) = (self.busy.replace(busy), self.count, self.heard.clone());
             // 连系统的服务要几十毫秒，放到旁边去做；前一次没办完的先等它
-            let made = std::thread::Builder::new().stack_size(1 << 18).spawn(move || {
+            let _ = std::thread::Builder::new().stack_size(1 << 18).spawn(move || {
                 let _done = done;
                 if let Some(b) = before { let _ = b.recv(); }
-                let told = tell(words);
-                failed.store(told.is_err(), Ordering::Relaxed);
-                if let Err(e) = told { super::log(&e); }
+                match tell(words) { Ok(()) => heard.store(count, Ordering::Relaxed), Err(e) => super::log(&e) }
             });
-            if made.is_err() { self.failed.store(true, Ordering::Relaxed); }
         }
         // 系统的服务卡住时不能跟着卡住，关机还在等
         if wait && let Some(b) = self.busy.take() { let _ = b.recv_timeout(Duration::from_secs(4)); }
