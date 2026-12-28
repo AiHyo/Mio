@@ -29,7 +29,7 @@ impl Card {
         let px = |v: f32| (v * k).round() as i32;
         let (w, h) = (px(ROOM.0 + WIDTH + ROOM.2), px(ROOM.1 + high + ROOM.3));
         let x = if dock.left { area.left + px(16.0 - ROOM.0) } else { area.right - w };
-        unsafe { SetWindowPos(hwnd, Some(HWND_TOPMOST), x, area.bottom - h, w, h, SWP_NOACTIVATE)?; }
+        let _ = unsafe { SetWindowPos(hwnd, Some(HWND_TOPMOST), x, area.bottom - h, w, h, SWP_NOACTIVATE) };
         let mut host = Host::new(hwnd, (w as f32 / k, h as f32 / k), view, app.look)?;
         host.render(app, false)?;
         let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
@@ -37,8 +37,4 @@ impl Card {
         let icon = dock.icon.map_or(WIDTH - 110.0, |i| (i - x) as f32 / k - ROOM.0).clamp(24.0, WIDTH - 24.0);
         Ok((Self { host, id }, icon))
     }
-}
-
-impl Drop for Card {
-    fn drop(&mut self) { let _ = unsafe { DestroyWindow(self.host.hwnd) }; }
 }

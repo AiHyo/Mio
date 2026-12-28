@@ -17,7 +17,14 @@ const SIZE: (f32, f32) = (780.0, 600.0);
 
 pub struct Manager {
     pub host: Host,
-    icons: [HICON; 2],
+    /// 写在窗口后面，窗口拆了才还
+    icons: Icons,
+}
+
+#[derive(Default)]
+struct Icons([HICON; 2]);
+impl Drop for Icons {
+    fn drop(&mut self) { for i in self.0 { let _ = unsafe { DestroyIcon(i) }; } }
 }
 
 fn client(h: HWND, k: f32) -> (f32, f32) {
@@ -43,7 +50,7 @@ impl Manager {
             let (w, h) = (((SIZE.0 * k) as i32 + edge(dpi) * 2).min(work.right - work.left), ((SIZE.1 * k) as i32 + edge(dpi)).min(work.bottom - work.top));
             // 先放到那个屏幕上，缩放才是对的。换了缩放系统会把它再放大一遍，所以要放两次
             for _ in 0..2 { let _ = SetWindowPos(hwnd, None, (work.left + work.right - w) / 2, (work.top + work.bottom - h) / 2, w, h, SWP_NOACTIVATE | SWP_NOZORDER | SWP_FRAMECHANGED); }
-            let mut me = Self { host: Host::new(hwnd, client(hwnd, k), views::window, app.look)?, icons: [HICON::default(); 2] };
+            let mut me = Self { host: Host::new(hwnd, client(hwnd, k), views::window, app.look)?, icons: Icons::default() };
             me.wear(app);
             me.host.render(app, false)?;
             let _ = ShowWindow(hwnd, SW_SHOW);
@@ -61,7 +68,7 @@ impl Manager {
             let Ok(icon) = tray::make(Face { coat: app.settings().coat, dot: Dot::None, count: 0, size: (size * scale) as u32 }) else { continue };
             unsafe {
                 SendMessageW(self.host.hwnd, WM_SETICON, Some(WPARAM(i)), Some(LPARAM(icon.0 as isize)));
-                let _ = DestroyIcon(std::mem::replace(&mut self.icons[i], icon));
+                let _ = DestroyIcon(std::mem::replace(&mut self.icons.0[i], icon));
             }
         }
     }
@@ -89,14 +96,5 @@ impl Manager {
         self.host.rescale()?;
         self.wear(app);
         self.fit(app, self.host.away)
-    }
-}
-
-impl Drop for Manager {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = DestroyWindow(self.host.hwnd);
-            for i in self.icons { let _ = DestroyIcon(i); }
-        }
     }
 }

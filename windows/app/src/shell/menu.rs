@@ -31,7 +31,7 @@ impl Menu {
             let (pw, ph) = ((w * k).round() as i32, (h * k).round() as i32);
             let gap = (4.0 * k) as i32;
             let (x, y) = ((x - pw).clamp(area.left + gap, (area.right - pw - gap).max(area.left + gap)), (y - ph).clamp(area.top + gap, (area.bottom - ph - gap).max(area.top + gap)));
-            SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, pw, ph, SWP_NOACTIVATE)?;
+            let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, pw, ph, SWP_NOACTIVATE);
             let mut host = Host::new(hwnd, (pw as f32 / k, ph as f32 / k), tray_menu, app.look)?;
             host.render(app, false)?;
             let _ = ShowWindow(hwnd, SW_SHOW);
@@ -40,8 +40,4 @@ impl Menu {
             Ok(Self { host })
         }
     }
-}
-
-impl Drop for Menu {
-    fn drop(&mut self) { let _ = unsafe { DestroyWindow(self.host.hwnd) }; }
 }

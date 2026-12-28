@@ -161,7 +161,10 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
     match m {
         // 走到这里的都没有标题栏，整个窗口都是自己画
         WM_NCCALCSIZE if w.0 != 0 => {}
-        WM_PUMP => super::pump(),
+        WM_PUMP => {
+            super::event::answered();
+            super::pump();
+        }
         WM_BEAT => post(Event::Beat(h)),
         WM_TIMER => post(Event::Timer(h, w.0)),
         WM_MOUSEMOVE => {

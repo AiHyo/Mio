@@ -63,7 +63,7 @@ impl Pulse {
             while alive.load(Ordering::Relaxed) {
                 // 等屏幕刷新；上一下还没画完就先不敲
                 if unsafe { DwmFlush() }.is_err() { std::thread::sleep(std::time::Duration::from_millis(16)); }
-                if !busy.swap(true, Ordering::Relaxed) { let _ = unsafe { PostMessageW(Some(HWND(to as _)), WM_BEAT, WPARAM(0), LPARAM(0)) }; }
+                if alive.load(Ordering::Relaxed) && !busy.swap(true, Ordering::Relaxed) && unsafe { PostMessageW(Some(HWND(to as _)), WM_BEAT, WPARAM(0), LPARAM(0)) }.is_err() { busy.store(false, Ordering::Relaxed); }
             }
         });
         me
@@ -118,7 +118,9 @@ const ROLLING: Spring = Spring::new(0.3, 1.0);
 impl Host {
     pub fn new(hwnd: HWND, size: (f32, f32), view: fn(&App) -> Node, look: Look) -> Result<Self> {
         let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
-        Ok(Self { hwnd, stage: Stage::new(hwnd, scale, look.calm)?, tree: blank(0.0, 0.0), view, size, top: 0.0, rolls: HashMap::new(), mouse: None, hover: None, press: None, focus: None, ring: false, trap: None, over: None, edit: None, tip: None, pulse: None, gliding: false, away: false, owed: vec![] })
+        // 从这里起窗口归它管，没搭成也要拆掉
+        let stage = Stage::new(hwnd, scale, look.calm).inspect_err(|_| { let _ = unsafe { DestroyWindow(hwnd) }; })?;
+        Ok(Self { hwnd, stage, tree: blank(0.0, 0.0), view, size, top: 0.0, rolls: HashMap::new(), mouse: None, hover: None, press: None, focus: None, ring: false, trap: None, over: None, edit: None, tip: None, pulse: None, gliding: false, away: false, owed: vec![] })
     }
 
     fn scale(&self) -> f32 { self.stage.scale }
@@ -146,8 +148,7 @@ impl Host {
         let editing = self.edit.as_ref().map(|e| e.node).filter(|id| tree.trail(*id).last().is_some_and(|n| n.enabled));
         if editing.is_none() { self.edit = None; }
         light(&mut tree, editing);
-        self.stage.show(&tree, editing, animated)?;
-        for (id, r) in &self.rolls { if before.get(id).map_or(0.0, |b| b.y) != r.y { self.stage.scroll(*id, r.y, r.most, animated.then_some(ROLLING))?; } }
+        // 先换上，没画成时找东西也还对得上
         self.tree = tree;
         let fresh = self.stage.is_empty();
         self.stage.show(&self.tree, editing, animated)?;
@@ -566,6 +567,10 @@ impl Host {
         Ok(())
     }
 
+}
+
+impl Drop for Host {
+    fn drop(&mut self) { let _ = unsafe { DestroyWindow(self.hwnd) }; }
 }
 
 pub fn read(h: HWND) -> String {

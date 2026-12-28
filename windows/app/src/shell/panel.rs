@@ -18,6 +18,8 @@ const HEIGHT: f32 = 706.0;
 const GAP: f32 = 12.0;
 /// 从多低的地方升上来
 const RISE: f32 = 40.0;
+/// 该收完了的定时器
+pub const LATE: usize = 2;
 
 pub struct Panel {
     pub host: Host,
@@ -38,7 +40,7 @@ impl Panel {
             let x = if left { area.left + gap } else { area.right - w - gap };
             let y = if top { area.top + gap } else { area.bottom - h - gap };
             // 先放到那个屏幕上，缩放才是对的
-            SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE)?;
+            let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE);
             let mut host = Host::new(hwnd, (w as f32 / k, h as f32 / k), view, look)?;
             host.render(app, false)?;
             let mut me = Self { host, spot: POINT { x, y }, low: Track::new(if look.calm { 0.0 } else { RISE * k }), closing: false };
@@ -66,6 +68,8 @@ impl Panel {
     pub fn close(&mut self) -> Result<()> {
         if self.closing { return Ok(()); }
         self.closing = true;
+        // 动画没走完也得拆
+        unsafe { SetTimer(Some(self.host.hwnd), LATE, 500, None) };
         let root = self.host.stage.root.clone();
         self.host.stage.fade(&root, 0.0, 0.1, 0.0)?;
         let calm = self.host.stage.calm;
@@ -84,8 +88,4 @@ impl Panel {
     }
 
     pub fn is_closing(&self) -> bool { self.closing }
-}
-
-impl Drop for Panel {
-    fn drop(&mut self) { let _ = unsafe { DestroyWindow(self.host.hwnd) }; }
 }

@@ -76,18 +76,20 @@ pub const WM_LINE: u32 = WM_APP + 5;
 
 thread_local! {
     static QUEUE: RefCell<VecDeque<Event>> = const { RefCell::new(VecDeque::new()) };
+    /// 已经叫过主循环来取了
+    static CALLED: Cell<bool> = const { Cell::new(false) };
     /// 收消息的那个看不见的窗口
     pub static HOME: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
 }
 
 pub fn post(e: Event) {
-    let first = QUEUE.with_borrow_mut(|q| {
+    QUEUE.with_borrow_mut(|q| {
         // 鼠标一路划过来的，只留最后一个位置
         if let (Some(Event::Move(a, ..)), Event::Move(b, ..)) = (q.back(), &e) && a == b { q.pop_back(); }
         q.push_back(e);
-        q.len() == 1
     });
-    if first { let _ = unsafe { PostMessageW(Some(HOME.get()), WM_PUMP, WPARAM(0), LPARAM(0)) }; }
+    // 没叫成的话，下一件事来时再叫
+    if !CALLED.get() { CALLED.set(unsafe { PostMessageW(Some(HOME.get()), WM_PUMP, WPARAM(0), LPARAM(0)) }.is_ok()); }
 }
 
 /// 别的线程办完了事送来的
@@ -114,4 +116,6 @@ pub fn send(f: Far) {
 }
 pub fn collect() { for f in std::mem::take(&mut *BOX.lock().unwrap()) { post(Event::Far(f)); } }
 
+/// 来取了
+pub fn answered() { CALLED.set(false); }
 pub fn next() -> Option<Event> { QUEUE.with_borrow_mut(VecDeque::pop_front) }

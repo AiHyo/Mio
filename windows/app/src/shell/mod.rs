@@ -101,7 +101,12 @@ pub fn pump() {
     SHELL.with(|s| {
         let Ok(mut shell) = s.try_borrow_mut() else { return };
         let Some(shell) = shell.as_mut() else { return };
-        while let Some(e) = event::next() { if let Err(e) = shell.take(e) { log(&e); } }
+        while let Some(e) = event::next() {
+            if let Err(e) = shell.take(e) {
+                log(&e);
+                shell.mend();
+            }
+        }
     });
 }
 
@@ -157,7 +162,10 @@ fn start() -> Result<()> {
             shell.toasts.begin()?;
             SetTimer(Some(HOME.get()), SILENT, 10_000, None);
         }
-        shell.settle()?;
+        if let Err(e) = shell.settle() {
+            log(&e);
+            shell.mend();
+        }
         shell.arm();
         SHELL.set(Some(shell));
         #[cfg(feature = "rehearse")]
@@ -192,6 +200,13 @@ impl Shell {
         if next == self.next { return; }
         self.next = next;
         unsafe { if let Some(at) = next { SetTimer(Some(HOME.get()), TICK, ((at - now()) * 1000.0).max(0.0) as u32 + 10, None); } else { let _ = KillTimer(Some(HOME.get()), TICK); } }
+    }
+
+    /// 画面出了错，多半是图形那一套断了：窗口全拆掉，它跟着放掉，管理窗口重新开一个
+    fn mend(&mut self) {
+        if self.panel.take().is_some_and(|p| !p.is_closing()) { self.app.rest(); }
+        (self.menu, self.card) = (None, None);
+        if self.window.take().is_some() { self.window = Manager::open(&self.app).ok(); }
     }
 
     /// 有读屏软件在听的话，把画面上有什么告诉它。fresh 是刚来问的那个窗口
@@ -269,6 +284,10 @@ impl Shell {
             Event::Timer(h, SILENT) if h == HOME.get() => {
                 let _ = unsafe { KillTimer(Some(h), SILENT) };
                 self.called = false;
+                Ok(())
+            }
+            Event::Timer(h, panel::LATE) => {
+                if self.panel.as_ref().is_some_and(|p| p.host.hwnd == h) { self.panel = None; }
                 Ok(())
             }
             Event::Timer(h, _) => self.host(h, Host::beat),
@@ -653,10 +672,10 @@ impl Shell {
 
     pub fn close(&mut self) -> Result<()> {
         let Some(p) = self.panel.as_mut().filter(|p| !p.is_closing()) else { return Ok(()) };
-        p.host.leave_edit()?;
+        let left = p.host.leave_edit();
         self.owed();
         self.app.rest();
-        self.panel.as_mut().map_or(Ok(()), Panel::close)
+        left.and_then(|()| self.panel.as_mut().map_or(Ok(()), Panel::close))
     }
 
     /// 打开管理窗口

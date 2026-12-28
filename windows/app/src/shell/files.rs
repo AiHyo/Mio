@@ -12,7 +12,7 @@ use super::event::{Far, send};
 /// 选好了由主线程接着办。name 是要存的文件名，空着是挑一个来读
 pub fn choose(owner: HWND, name: Option<String>) {
     let owner = owner.0 as isize;
-    std::thread::spawn(move || unsafe {
+    let _ = std::thread::Builder::new().spawn(move || unsafe {
         if CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE).is_err() { return; }
         let save = name.is_some();
         if let Ok(path) = ask(HWND(owner as _), name) { send(if save { Far::Save(path) } else { Far::Load(path) }); }
