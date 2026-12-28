@@ -126,7 +126,8 @@ fn start() -> Result<()> {
         let _one = CreateMutexW(None, true, w!("Mio.Running"))?;
         if GetLastError() == ERROR_ALREADY_EXISTS {
             if brief { return Ok(()); }
-            AllowSetForegroundWindow(ASFW_ANY)?;
+            // 系统不一定让，不让也得把话带到
+            let _ = AllowSetForegroundWindow(ASFW_ANY);
             return PostMessageW(Some(HWND_BROADCAST), window::again_message(), WPARAM(0), LPARAM(0));
         }
         window::register()?;
@@ -541,7 +542,7 @@ impl Shell {
     fn hook(&mut self) {
         let want = self.app.settings().hotkey.as_deref().and_then(Combo::read).filter(|_| !self.brief && !self.app.manage.recording);
         if want == self.hooked { return; }
-        service::hook(want);
+        self.app.blocked = !service::hook(want);
         self.hooked = want;
     }
 
@@ -679,7 +680,7 @@ impl Shell {
                     self.hooked = None;
                 } else {
                     self.app.set(|s| s.hotkey = new.clone());
-                    self.hooked = combo;
+                    (self.hooked, self.app.blocked) = (combo, false);
                 }
                 self.stale = true;
                 Ok(())

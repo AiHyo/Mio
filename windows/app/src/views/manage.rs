@@ -283,7 +283,7 @@ fn general(a: &App) -> Node {
             Some(setting(T!("任务栏图标"), T!("有事时，小猫角上显示什么"), segments("count", &dots, s.show_count, |a, v| a.set(|s| s.show_count = v)))),
         ]),
         heading(T!("快捷键"), "", false),
-        rows(vec![Some(setting(T!("打开面板"), "", recorder(a)))]),
+        rows(vec![Some(setting(T!("打开面板"), if a.blocked { T!("这个快捷键被别的应用占用了") } else { "" }, recorder(a)))]),
         heading(T!("数据"), "", false),
         rows(vec![Some(setting(T!("备份订阅"), "", (pill(Look::Plain, T!("导出"), |a| a.orders.push(Order::Export)), pill(Look::Plain, T!("导入"), |a| a.orders.push(Order::Import)))))]),
         a.memory.map(|mb| text(T!("现在占用内存 %d MB", mb)).small().pad((14.0, 13.0, 0.0, 0.0))),

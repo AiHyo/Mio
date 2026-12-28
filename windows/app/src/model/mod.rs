@@ -119,6 +119,8 @@ pub struct App {
     /// 开机时打开、图标有没有露在任务栏上。空着是还不知道
     pub login: Option<bool>,
     pub pinned: Option<bool>,
+    /// 存着的快捷键被别的应用占了
+    pub blocked: bool,
     /// 系统允不允许发通知
     pub notes: Option<bool>,
     /// 猫送来的卡片
@@ -160,6 +162,7 @@ impl App {
             saved: false,
             over: None,
             stamp: None,
+            blocked: false,
             login: None,
             pinned: None,
             notes: None,
