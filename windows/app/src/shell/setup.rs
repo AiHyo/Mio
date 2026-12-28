@@ -123,8 +123,8 @@ pub fn remove() {
     let _ = fs::remove_file(link());
     let (aside, data) = (cache(), folder());
     for f in ["mail.json", "mail.new", "update.txt"] { let _ = fs::remove_file(aside.join(f)); }
-    // 有的公司电脑把两处指到同一个文件夹
-    if all || fs::canonicalize(&aside).ok() != fs::canonicalize(&data).ok() { let _ = fs::remove_dir_all(aside); }
+    // 有的公司电脑把两处指到同一个文件夹，或者一个套着另一个
+    if all || !fs::canonicalize(&data).is_ok_and(|d| fs::canonicalize(&aside).is_ok_and(|a| d.starts_with(a))) { let _ = fs::remove_dir_all(aside); }
     if all { let _ = fs::remove_dir_all(data); }
     unsafe { let _ = RegDeleteTreeW(HKEY_CURRENT_USER, ENTRY); }
     if is_home() { vanish(); }
