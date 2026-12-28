@@ -315,7 +315,7 @@ impl App {
         m.clear(None);
         (m.manual, m.account, m.state, m.problem) = (None, None, State::Off, None);
         m.owed.clear();
-        let _ = std::fs::remove_file(&m.file);
+        for f in [&m.file, &m.file.with_extension("new")] { let _ = std::fs::remove_file(f); }
         self.cancel(Tag::Mail);
         self.cancel(Tag::Link);
         self.set(|s| s.mail_account = None);
