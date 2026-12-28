@@ -19,8 +19,8 @@ use crate::model::scan::Seen;
 pub const READ: &str = "--read";
 pub use look::run as read;
 
-/// 图最多这么大
-const MOST: u64 = 100 << 20;
+/// 图最多这么大。8K 屏幕截一张，不压缩有 130 MB
+pub const MOST: u64 = 200 << 20;
 /// 小进程说：这台电脑没装识别
 const BLIND: &[u8] = b"?";
 

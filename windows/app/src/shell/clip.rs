@@ -74,6 +74,10 @@ unsafe fn bytes(h: HGLOBAL) -> Option<Vec<u8>> {
     unsafe {
         let (at, n) = (GlobalLock(h), GlobalSize(h));
         if at.is_null() { return None; }
+        if n as u64 > super::scan::MOST {
+            let _ = GlobalUnlock(h);
+            return None;
+        }
         let out = std::slice::from_raw_parts(at.cast::<u8>(), n).to_vec();
         let _ = GlobalUnlock(h);
         (!out.is_empty()).then_some(out)
