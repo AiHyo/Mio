@@ -689,7 +689,8 @@ impl Shell {
         match code {
             VK_ESCAPE | VK_BROWSER_BACK => if !self.app.back(at) && !window { return self.close(); },
             VK_LEFT if keys.alt => { self.app.back(at); }
-            VK_N if keys.ctrl => if window && self.app.manage.pane == Pane::Cards { self.app.add_card(at) } else { self.app.add(at) },
+            // 正在改着别的，不盖上去
+            VK_N if keys.ctrl && self.app.nav(at).pages.is_empty() => if window && self.app.manage.pane == Pane::Cards { self.app.add_card(at) } else { self.app.add(at) },
             VK_OEM_COMMA if keys.ctrl => self.app.orders.push(Order::Manage((!window && self.app.tab == Tab::Mail).then_some(Pane::Mail))),
             VK_F if keys.ctrl && window && self.app.manage.pane == Pane::Subs && self.app.window.pages.is_empty() => self.app.window.focus = Some(key("search")),
             VK_V if keys.ctrl => if clip::is_picture() { self.app.paste_picture(at) },
