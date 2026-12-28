@@ -21,6 +21,7 @@ pub mod speak;
 pub mod system;
 mod toast;
 pub mod tray;
+mod web;
 pub mod window;
 pub mod worker;
 mod wire;
