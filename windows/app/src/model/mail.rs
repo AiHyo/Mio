@@ -221,7 +221,7 @@ fn explain(why: &Refusal) -> String {
     match why {
         Refusal::NeedsAppPassword => T!("这里要填 16 位的应用专用密码，不是 Google 登录密码").into(),
         Refusal::NeedsBrowser => T!("Google 要你先在浏览器里登录一次这个账号，再回来连接").into(),
-        Refusal::WrongPassword => T!("地址或密码不对。密码是 Google 生成的那 16 位，不是登录密码").into(),
+        Refusal::WrongPassword => T!("邮箱或密码不对。密码是 Google 生成的那 16 位，不是登录密码").into(),
         Refusal::Other(text) => T!("Google 没有接受：%@", text),
     }
 }

@@ -183,7 +183,7 @@ import Synchronization
         switch why {
         case .needsAppPassword: T("这里要填 16 位的应用专用密码，不是 Google 登录密码")
         case .needsBrowser: T("Google 要你先在浏览器里登录一次这个账号，再回来连接")
-        case .wrongPassword: T("地址或密码不对。密码是 Google 生成的那 16 位，不是登录密码")
+        case .wrongPassword: T("邮箱或密码不对。密码是 Google 生成的那 16 位，不是登录密码")
         case .other(let text): T("Google 没有接受：%@", text)
         }
     }

@@ -867,7 +867,7 @@ def linked(g, home=None, notes=False, subs=(), ahead=True, site=None, **settings
 def 第一次连接_列出未读但不弹():
     g = Gmail(); g.put('Chase <bank@example.com>', '你的 12 月账单已经出来了', '还款截止日是 1 月 18 日。'); g.put(subject='很久以前', age=40 * 86400); g.put('看过的 <a@example.com>', '看过的', seen=True)
     g.put('商店 <shop@example.com>', '全场五折', category='promotions'); g.put('GitHub <noreply@example.com>', '=?乱=码', None, '<html><style>a{}</style><p>你的&nbsp;密钥</p><p>https://github.com/x 已添加</p>')
-    m = Mio(now=NOW, gmail=g); m.do('window mail', 1); m.fill('Gmail 地址', ME); m.fill('应用专用密码', 'wrong wrong wrong w'); m.press('连接'); m.do(0.6); assert '不是登录密码' in m.text(), m.text(); same(m.state()['邮箱'], 'off')
+    m = Mio(now=NOW, gmail=g); m.do('window mail', 1); m.fill('Gmail 邮箱', ME); m.fill('应用专用密码', 'wrong wrong wrong w'); m.press('连接'); m.do(0.6); assert '不是登录密码' in m.text(), m.text(); same(m.state()['邮箱'], 'off')
     m.fill('应用专用密码', 'abcd efgh ijkl mnop'); m.press('连接'); s = m.until('连上', lambda s: s['邮箱'] == 'live'); m.do(0.8)
     same(s['信'], [['GitHub', '=?乱=码', '你的 密钥 已添加', '未读'], ['Chase', '你的 12 月账单已经出来了', '还款截止日是 1 月 18 日。', '未读']]); same(m.state()['卡片'], '', '第一次不弹'); assert '连上了' in m.text(); same(m.saved()['settings']['mailAccount'], ME)
     home = m.quit(); assert not any('abcdefghijklmnop' in p.read_text(errors='ignore') for p in Path(home).rglob('*') if p.is_file() and p.name != '钥匙串.json'), '密码不该写进文件'  # 那个是演练用的假钥匙串
@@ -943,7 +943,7 @@ def 邮件编号作废后重新列():
 @scene
 def 连到一半重来_只留一条连接():
     g = Gmail(); g.put(); g.slow = 4; m = Mio(now=NOW, gmail=g)
-    for i in range(2): m.do('window mail', 0.8); m.fill('Gmail 地址', ME); m.fill('应用专用密码', 'abcd efgh ijkl mnop'); m.press('连接'); m.do('shut', 0.5)
+    for i in range(2): m.do('window mail', 0.8); m.fill('Gmail 邮箱', ME); m.fill('应用专用密码', 'abcd efgh ijkl mnop'); m.press('连接'); m.do('shut', 0.5)
     m.until('连上', lambda s: s['邮箱'] == 'live', 12); m.do(1); same((len(g.live), g.most), (1, 1), '现在的、同时最多的连接数'); same(m.saved()['settings']['mailAccount'], ME); m.quit()
 
 @scene
@@ -1063,7 +1063,7 @@ def 鼠标一直在列表上动_新邮件照时补查():
 def 密码失效时看的信_连上后补告诉_Gmail():
     g = Gmail(); a = g.put(subject='甲', text=LONG.format('甲')); m = linked(g); m.until('取好', lambda s: s['取好']); g.password = 'changedchangedch'; g.drop(); m.until('失效', lambda s: s['邮箱'] == 'broken', 8); m.do('open mail', 0.7, 'read 0', 0.7); assert '甲说到最后' in m.text(); same((m.state()['未读'], a.seen), (0, False))
     # 先填错一次也不会丢
-    m.do('close', 0.4, 'window mail', 0.9); m.fill('Gmail 地址', ME); m.fill('应用专用密码', 'wrongwrongwrong1'); m.press('连接'); m.do(0.6); assert '地址或密码不对' in m.text(), m.text(); same(a.seen, False); m.fill('应用专用密码', g.password); m.press('连接'); m.until('补上', lambda s: a.seen and s['未读'] == 0); m.quit()
+    m.do('close', 0.4, 'window mail', 0.9); m.fill('Gmail 邮箱', ME); m.fill('应用专用密码', 'wrongwrongwrong1'); m.press('连接'); m.do(0.6); assert '邮箱或密码不对' in m.text(), m.text(); same(a.seen, False); m.fill('应用专用密码', g.password); m.press('连接'); m.until('补上', lambda s: a.seen and s['未读'] == 0); m.quit()
 
 @scene
 def 重新编号的当口_旧列表上点的不算():
@@ -1083,44 +1083,44 @@ def 换了邮箱_旧的信不留着():
 
 @scene
 def 换一个邮箱来连_旧的密码也不留():
-    g = Gmail(); g.put(subject='旧邮箱的信'); m = Mio(now=NOW, gmail=g); m.do('window mail', 0.9); m.fill('Gmail 地址', ME); m.fill('应用专用密码', g.password); m.press('连接'); m.until('连上', lambda s: s['邮箱'] == 'live'); same(m.state()['钥匙串'], [ME]); m.do('shut', 0.4, 'open mail', 0.8); m.press('旧邮箱的信'); m.do(0.4, 'close', 0.4)
-    g.password = 'changedchangedch'; g.drop(); m.until('失效', lambda s: s['邮箱'] == 'broken', 8); m.do('window mail', 0.9); m.fill('Gmail 地址', 'other@example.com'); m.fill('应用专用密码', g.password); m.press('连接'); m.until('连上新的', lambda s: s['邮箱'] == 'live')
+    g = Gmail(); g.put(subject='旧邮箱的信'); m = Mio(now=NOW, gmail=g); m.do('window mail', 0.9); m.fill('Gmail 邮箱', ME); m.fill('应用专用密码', g.password); m.press('连接'); m.until('连上', lambda s: s['邮箱'] == 'live'); same(m.state()['钥匙串'], [ME]); m.do('shut', 0.4, 'open mail', 0.8); m.press('旧邮箱的信'); m.do(0.4, 'close', 0.4)
+    g.password = 'changedchangedch'; g.drop(); m.until('失效', lambda s: s['邮箱'] == 'broken', 8); m.do('window mail', 0.9); m.fill('Gmail 邮箱', 'other@example.com'); m.fill('应用专用密码', g.password); m.press('连接'); m.until('连上新的', lambda s: s['邮箱'] == 'live')
     m.do(0.3); same((m.state()['钥匙串'], m.saved()['settings']['mailAccount']), (['other@example.com'], 'other@example.com')); m.do('shut', 0.4, 'open', 0.7); same(m.state()['停在'], []); m.quit()
 
 @scene
 def 密码存不进钥匙串_不留下新邮箱的东西():
     g = Gmail(); g.put(subject='旧邮箱的信'); m = linked(g); g.password = 'changedchangedch'; g.drop(); m.until('失效', lambda s: s['邮箱'] == 'broken', 8); g.letters.clear(); g.put(subject='新邮箱的信')
-    m.do('key full', 'window mail', 0.9); m.fill('Gmail 地址', 'other@example.com'); m.fill('应用专用密码', g.password); m.press('连接'); m.do(1.5); assert '密码没能存进钥匙串' in m.text(), m.text(); s = m.state(); same((s['邮箱'], s['信'], m.saved()['settings']['mailAccount']), ('broken', [], ME)); m.do(1); home = m.quit(); assert '新邮箱的信' not in Path(home, 'mail.json').read_text()
+    m.do('key full', 'window mail', 0.9); m.fill('Gmail 邮箱', 'other@example.com'); m.fill('应用专用密码', g.password); m.press('连接'); m.do(1.5); assert '密码没能存进钥匙串' in m.text(), m.text(); s = m.state(); same((s['邮箱'], s['信'], m.saved()['settings']['mailAccount']), ('broken', [], ME)); m.do(1); home = m.quit(); assert '新邮箱的信' not in Path(home, 'mail.json').read_text()
 
 @scene
 def 连到一半又去连别的邮箱_只留后一个的密码():
     g = Gmail(); m = Mio(now=NOW, gmail=g); m.do('key 4')
-    for who in ('first@example.com', 'second@example.com'): m.do('window mail', 0.9); m.fill('Gmail 地址', who); m.fill('应用专用密码', g.password); m.press('连接'); m.do('shut', 0.4)
+    for who in ('first@example.com', 'second@example.com'): m.do('window mail', 0.9); m.fill('Gmail 邮箱', who); m.fill('应用专用密码', g.password); m.press('连接'); m.do('shut', 0.4)
     m.until('连上后一个', lambda s: s['邮箱'] == 'live', 12); m.do(4.5); same((m.state()['钥匙串'], m.saved()['settings']['mailAccount']), (['second@example.com'], 'second@example.com')); m.quit()
 
 @scene
 def 同一个地址又连一次没连成_头一次的密码也不留():
     # 第二次慢慢登录的时候，头一次的密码正好存完
     g = Gmail(); m = Mio(now=NOW, gmail=g); m.do('key 3')
-    def go(word): m.do('window mail', 0.9); m.fill('Gmail 地址', ME); m.fill('应用专用密码', word); m.press('连接')
-    go(g.password); g.lazy, g.think = 'AUTHENTICATE', 2; m.do('shut', 0.4); go('wrongwrongwrong1'); m.do(3); assert '地址或密码不对' in m.text(), m.text(); m.do(3.5); same((m.state()['钥匙串'], m.saved()['settings'].get('mailAccount')), ([], None)); m.quit()
+    def go(word): m.do('window mail', 0.9); m.fill('Gmail 邮箱', ME); m.fill('应用专用密码', word); m.press('连接')
+    go(g.password); g.lazy, g.think = 'AUTHENTICATE', 2; m.do('shut', 0.4); go('wrongwrongwrong1'); m.do(3); assert '邮箱或密码不对' in m.text(), m.text(); m.do(3.5); same((m.state()['钥匙串'], m.saved()['settings'].get('mailAccount')), ([], None)); m.quit()
 
 @scene
 def 连别的连到一半又回头连原来的_别的邮箱的信不留():
     g = Gmail(); g.put(subject='旧邮箱的信'); m = linked(g); g.password = 'changedchangedch'; g.drop(); m.until('失效', lambda s: s['邮箱'] == 'broken', 8); g.letters.clear(); g.put(subject='新邮箱的信'); m.do('key 3')
-    for who, word in ('other@example.com', g.password), (ME, 'wrongwrongwrong1'): m.do('window mail', 0.9); m.fill('Gmail 地址', who); m.fill('应用专用密码', word); m.press('连接'); m.do('shut', 0.4)
+    for who, word in ('other@example.com', g.password), (ME, 'wrongwrongwrong1'): m.do('window mail', 0.9); m.fill('Gmail 邮箱', who); m.fill('应用专用密码', word); m.press('连接'); m.do('shut', 0.4)
     m.do(1.5); s = m.state(); same((s['邮箱'], s['信'], m.saved()['settings']['mailAccount']), ('broken', [], ME)); m.quit()
 
 @scene
 def 正在存密码时退出_不留下没人要的密码():
-    g = Gmail(); m = Mio(now=NOW, gmail=g); m.do('key 1', 'window mail', 0.9); m.fill('Gmail 地址', ME); m.fill('应用专用密码', g.password); m.press('连接'); same(m.state()['钥匙串'], []); home = m.quit()
+    g = Gmail(); m = Mio(now=NOW, gmail=g); m.do('key 1', 'window mail', 0.9); m.fill('Gmail 邮箱', ME); m.fill('应用专用密码', g.password); m.press('连接'); same(m.state()['钥匙串'], []); home = m.quit()
     same((json.loads(Path(home, '钥匙串.json').read_text()), m.saved()['settings'].get('mailAccount')), ({}, None))
 
 @scene
 def 退出时没删完的密码_下次启动补删():
     # 先连好一个，再去连别的，密码正在慢慢存的时候又换一个、又退出
     g = Gmail(); m = Mio(now=NOW, gmail=g)
-    def go(who): m.do('window mail', 0.9); m.fill('Gmail 地址', who); m.fill('应用专用密码', g.password); m.press('连接'); m.do('shut', 0.4)
+    def go(who): m.do('window mail', 0.9); m.fill('Gmail 邮箱', who); m.fill('应用专用密码', g.password); m.press('连接'); m.do('shut', 0.4)
     go(ME); m.until('连上', lambda s: s['邮箱'] == 'live'); was = g.password; g.password = 'changedchangedch'; g.drop(); m.until('失效', lambda s: s['邮箱'] == 'broken', 8); m.do('key 4'); go('first@example.com'); go('second@example.com'); home = m.quit()
     left = json.loads(Path(home, '钥匙串.json').read_text()); assert ME in left and len(left) > 1, left; g.password = was
     m = Mio(home=home, now=NOW, gmail=g); m.until('接着连原来的', lambda s: s['邮箱'] == 'live'); same(m.state()['钥匙串'], [ME]); m.quit()

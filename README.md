@@ -63,7 +63,7 @@ open build/Mio.app
 
 1. 打开 [两步验证](https://myaccount.google.com/signinoptions/two-step-verification)，已经开了就跳过。
 2. 到 [应用专用密码](https://myaccount.google.com/apppasswords) 生成一个 16 位密码。
-3. 在 Mio 的 设置 → 邮箱 里填地址和这个密码。
+3. 在 Mio 的 设置 → 邮箱 里填 Gmail 邮箱和这个密码。
 
 第 2 步写着“您的账号不支持您正在尝试的设置”时，多半是两步验证还没开。公司或学校的账号、只用安全密钥做两步验证的、加入了“高级保护”的，[Google 不提供应用专用密码](https://support.google.com/accounts/answer/185833)。
 

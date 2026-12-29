@@ -109,7 +109,7 @@ fn connect(a: &App) -> Node {
         let to = format!("https://myaccount.google.com/{page}");
         row(button(Look::Plain, (text(title), glyph(Glyph::Out, 13.0)), move |a| a.orders.push(Order::Visit(to.clone()))))
     };
-    let address = field(&a.manage.address, T!("Gmail 地址"), |a, v| a.manage.address = v).label(T!("Gmail 地址")).tag("address").on_enter(|a| a.window.focus = Some(key("password")));
+    let address = field(&a.manage.address, T!("Gmail 邮箱，例如 name@gmail.com"), |a, v| a.manage.address = v).label(T!("Gmail 邮箱")).tag("address").on_enter(|a| a.window.focus = Some(key("password")));
     let password = field(&a.manage.password, T!("16 位密码"), |a, v| a.manage.password = v).secret().label(T!("应用专用密码")).tag("password").on_enter(App::link);
     let problem = a.mail.problem.as_ref().map(|w| text(w).font(12.0, 400).color(p.red).lines(0).key("problem").enter(Enter::FADE));
     let busy = a.mail.is_linking();
@@ -120,7 +120,7 @@ fn connect(a: &App) -> Node {
         rule(),
         step(2, T!("生成应用专用密码"), T!("这不是你的登录密码，随时能作废。如果页面说账号不支持，多半是上一步没开，或者登录的是公司、学校的账号。"), visit(T!("去 Google 生成"), "apppasswords")),
         rule(),
-        step(3, T!("填写 Gmail 地址和这个密码"), T!("Mio 只用它读新邮件、改已读状态。密码由 Windows 加密，存在这台电脑的“凭据管理器”里。直接连 Google，不经过别的服务器。"), form),
+        step(3, T!("填写 Gmail 邮箱和这个密码"), T!("Mio 只用它读新邮件、改已读状态。密码由 Windows 加密，存在这台电脑的“凭据管理器”里。直接连 Google，不经过别的服务器。"), form),
     )).key("connect")
 }
 

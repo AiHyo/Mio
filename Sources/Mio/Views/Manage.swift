@@ -486,9 +486,9 @@ private struct MailPane: View {
             Ink.line.frame(height: 1).padding(.leading, 14)
             step(2, T("生成应用专用密码"), T("这不是你的登录密码，随时能作废。如果页面说账号不支持，多半是上一步没开，或者登录的是公司、学校的账号。")) { visit(T("去 Google 生成"), "apppasswords") }
             Ink.line.frame(height: 1).padding(.leading, 14)
-            step(3, T("填写 Gmail 地址和这个密码"), T("Mio 只用它读新邮件、改已读状态。密码存在这台 Mac 的钥匙串里，直接连 Google，不经过别的服务器。")) {
+            step(3, T("填写 Gmail 邮箱和这个密码"), T("Mio 只用它读新邮件、改已读状态。密码存在这台 Mac 的钥匙串里，直接连 Google，不经过别的服务器。")) {
                 VStack(alignment: .leading, spacing: 7) {
-                    TextField(T("Gmail 地址"), text: $address).textFieldStyle(.plain).focused($focus, equals: 0).textContentType(.username).padding(.horizontal, 10).frame(height: 33).inputBox(focused: focus == 0).onSubmit { focus = 1 }.accessibilityLabel(T("Gmail 地址"))
+                    TextField(T("Gmail 邮箱，例如 name@gmail.com"), text: $address).textFieldStyle(.plain).focused($focus, equals: 0).textContentType(.username).padding(.horizontal, 10).frame(height: 33).inputBox(focused: focus == 0).onSubmit { focus = 1 }.accessibilityLabel(T("Gmail 邮箱"))
                     SecureField(T("16 位密码"), text: $password).textFieldStyle(.plain).focused($focus, equals: 1).padding(.horizontal, 10).frame(height: 33).inputBox(focused: focus == 1, wrong: !problem.isEmpty).onSubmit(link).accessibilityLabel(T("应用专用密码"))
                     if !problem.isEmpty { Text(problem).font(.system(size: 12)).foregroundStyle(Ink.red).fixedSize(horizontal: false, vertical: true) }
                     Button(busy ? T("正在连接…") : T("连接"), action: link).buttonStyle(Pill(kind: .primary)).disabled(busy || !ready).padding(.top, 2)

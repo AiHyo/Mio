@@ -167,7 +167,7 @@ def windows(space):
         else: raise AssertionError('应该自己退出')
         there = f'{AT}\\{Path(home).name}'; same(vm.Lab.run('cmd', '/c', f'dir /s /b /a-d {there}')[1].decode().split(), [there + '\\mio.json']); same(vm.Lab.get(there + '\\mio.json').decode(), words)
 
-    def go(m, who, word): m.do('window mail', 0.9); m.fill('Gmail 地址', who); m.fill('应用专用密码', word); m.press('连接')
+    def go(m, who, word): m.do('window mail', 0.9); m.fill('Gmail 邮箱', who); m.fill('应用专用密码', word); m.press('连接')
 
     @scene
     def 连到一半又去连别的邮箱_只留后一个的密码():
@@ -178,7 +178,7 @@ def windows(space):
     @scene
     def 同一个地址又连一次没连成_头一次的密码也不留():
         g = Gmail(); g.lazy, g.think = 'AUTHENTICATE', 3; m = Mio(now=NOW, gmail=g); go(m, ME, g.password); m.do('shut', 0.4); go(m, ME, 'wrongwrongwrong1')
-        m.until('第二次没连成', lambda s: '地址或密码不对' in m.text(), 9); m.do(3); same((m.state()['钥匙串'], m.saved()['settings'].get('mailAccount')), ([], None)); m.quit()
+        m.until('第二次没连成', lambda s: '邮箱或密码不对' in m.text(), 9); m.do(3); same((m.state()['钥匙串'], m.saved()['settings'].get('mailAccount')), ([], None)); m.quit()
 
     @scene
     def 连别的连到一半又回头连原来的_别的邮箱的信不留():
