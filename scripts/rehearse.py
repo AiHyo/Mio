@@ -559,7 +559,7 @@ def 换一个金额_上一个带来的都不算():
 @scene
 def 看到一半走开_回来接着填():
     slow = {'after': 0.7, 'bills': [bill('甲')]}
-    m = Mio(now=NOW, reader=[{'after': 1.6, 'bills': [bill('甲')]}, slow, {'after': 0.7, 'bills': []}]); m.do('open add', 0.7, 'copy image', 'paste', 0.3, 'close', 0.6, 'open', 0.5); s = m.state(); same((s['停在'], s['在看']), (['add'], True), '还没看完就回来'); m.until('填好', at('add', 'new')); m.press('返回', '返回')
+    m = Mio(now=NOW, reader=[{'after': 2.6, 'bills': [bill('甲')]}, slow, {'after': 0.7, 'bills': []}]); m.do('open add', 0.7, 'copy image', 'paste', 0.3, 'close', 0.6, 'open', 0.5); s = m.state(); same((s['停在'], s['在看']), (['add'], True), '还没看完就回来'); m.until('填好', at('add', 'new')); m.press('返回', '返回')
     m.do('open add', 'paste', 0.3, 'close'); m.until('看完了', lambda s: not s['在看']); same(m.state()['面板'], False, '不会自己弹出来'); m.do('open', 0.7); s = m.state(); same((s['停在'], s['草稿']), (['add', 'new'], '甲 20 '), '看完了才回来'); m.press('返回', '返回')
     m.do('open add', 'paste', 0.3, 'close'); m.until('看完了', lambda s: not s['在看']); m.do('open', 0.5); same(m.state()['提示'][:7], '没看出订阅信息', '没看出来的，回来也说一声'); m.quit()
 
@@ -684,7 +684,7 @@ def 更新下载到一半退出就不更新了_在换的不打断():
 
 @scene
 def 自己点检查更新_最新和连不上说得不一样():
-    def one(word, want): m = Mio([sub('Claude', '2027-01-20')], now='2026-12-29T14:00:00', settings={**SEEN, 'autoUpdate': False}, update={'check': [word]}); m.do('window general', 1.2); m.press('检查更新'); assert want in m.text(), m.text(); m.quit()
+    def one(word, want): m = Mio([sub('Claude', '2027-01-20')], now='2026-12-29T14:00:00', settings={**SEEN, 'autoUpdate': False}, update={'check': [word]}); m.do('window general', 1.2); m.press('检查更新'); m.until(want, lambda s: want in m.text(), 3); m.quit()
     one('none', '已经是最新版'); one('fail 2001', '连不上 GitHub'); one('fail 1005', '拖进“应用程序”')
 
 @scene

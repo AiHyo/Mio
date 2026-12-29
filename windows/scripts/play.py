@@ -15,6 +15,11 @@ from drive import EXE, moment
 AT, FAR = 'C:\\mio\\play', '10.0.2.2'  # 从虚拟机里看，这台 Mac 就是这个地址
 
 
+def sweep():
+    """删掉以前演练留下的测试密码。攒到一千来条，凭据管理器就满了，新的存不进去"""
+    to = 'C:\\mio\\sweep.ps1'; vm.Lab.put(HERE / 'lab/sweep.ps1', to); vm.Lab.run('powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', to)
+
+
 def wire(x):
     """剧本里认出来的，换成这边小进程的写法：金额是字，周期是 [几, 什么]"""
     if isinstance(x, list): return [wire(v) for v in x]
@@ -141,7 +146,7 @@ WORDS = {
     "rglob('*') if p.is_file()}, {'.json'}, '图不写进硬盘')": "rglob('*') if p.is_file() and p.name != 'update.txt'}, {'.json'}, '图不写进硬盘')",
     "assert not Path(home, 'updating.txt').exists()": "assert not Path(m.home, 'updating.txt').exists()",
     "m.do('update go', 1); home = m.quit(); time.sleep(1.6); same(Path(home, 'update.log')": "m.do('update check', 0.6, 'update go', 1); m.quit(); time.sleep(1.6); same(Path(m.home, 'update.log')",
-    "'progress 0.42', 1.5, ": "'progress 0.42', 4, ", "time.sleep(1.4); assert '没有更新成'": "time.sleep(3); assert '没有更新成'", "'拖进“应用程序”'": "'所在的文件夹不让改'",
+    "'progress 0.42', 1.5, ": "'progress 0.42', 4, ", "time.sleep(1.4); assert '没有更新成'": "time.sleep(4); assert '没有更新成'", "'拖进“应用程序”'": "'所在的文件夹不让改'",
     "now = plistlib.loads((Path(APP).parent.parent / 'Info.plist').read_bytes())['CFBundleShortVersionString']": "now = re.search(r'version = \"(.+?)\"', Path(WINDOWS, 'Cargo.toml').read_text())[1]",
     "any(p.name.startswith('mio-damaged') for p in Path(home).iterdir())": "any(p.name.startswith('mio-damaged') for p in Path(m.home).iterdir())",
     "assert '登录时打开' in m.text()": "assert '开机时打开 Mio' in m.text()", "'Open at login'": "'Open Mio at startup'", "'ログイン時に開く'": "'起動時に Mio を開く'", "'登入時打開'": "'開機時打開 Mio'", "'登录时打开', 'Claude 明天扣款'": "'开机时打开 Mio', 'Claude 明天扣款'",
@@ -238,7 +243,7 @@ def scenes():
 if __name__ == '__main__':
     space = scenes(); all = space['SCENES']; first = list(all).index('第一次连接_列出未读但不弹')
     picked = [(n, f) for i, (n, f) in enumerate(all.items()) if (any(a in n for a in sys.argv[1:]) if len(sys.argv) > 1 else i >= first) and not n.startswith(SKIP)]
-    vm.running() or sys.exit('虚拟机没开'); vm.Lab.ps('Stop-Process -Name Mio -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 300'); vm.Lab.put(str(EXE), AT + '\\Mio.exe')
+    vm.running() or sys.exit('虚拟机没开'); vm.Lab.ps('Stop-Process -Name Mio -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 300'); sweep(); vm.Lab.put(str(EXE), AT + '\\Mio.exe')
     def show(item): r = space['run'](item); print(f'{"✘" if r[1] else "✓"} {r[0]}  {r[2]:.1f}s' + (f'\n    {r[1]}' if r[1] else ''), flush=True); return r
     with ThreadPoolExecutor(int(os.environ.get('MIO_HANDS', 4))) as pool: results = list(pool.map(show, picked))
     bad = sum(1 for r in results if r[1]); print(f'{len(results) - bad} 个通过，{bad} 个失败'); sys.exit(bad > 0)

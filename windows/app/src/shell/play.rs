@@ -88,7 +88,7 @@ pub fn sweep(mail: bool) { TOLD.with_borrow_mut(|t| t.retain(|x| x.0 != mail)); 
 
 /// 上次连好的那个邮箱，密码先替它放好
 pub fn prepare(app: &App) {
-    if let (Some(a), Ok(p)) = (&app.settings().mail_account, std::env::var("MIO_PASS")) { let _ = secrets::save(a, &p); }
+    if let (Some(a), Ok(p)) = (&app.settings().mail_account, std::env::var("MIO_PASS")) && let Err(e) = secrets::save(a, &p) { println!("error 密码没放进去：{e}"); }
 }
 
 /// 凭据管理器里有哪几个
