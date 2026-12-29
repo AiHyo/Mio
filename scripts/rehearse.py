@@ -1223,7 +1223,7 @@ def 会暴露自己的图_点一下才取():
     # 退回去再点开，图还在；收起面板放掉以后，又要先问
     m.do('back', 0.5, 'read 0', 0.5); same((shown(m), len(w.log)), (['140×40', '356×148', '356×89'], 3)); assert '可能让发信人' not in m.text(); m.do('close', 0.6, 'open', 0.8); art(m, '140×40', '没取', '没取'); assert '2 张图可能让发信人知道你看过' in m.text(); same(w.log[3:], ['cdn.example.com/logo.png?w=280'])
     # 先问过了，还是没取到的，能再试。退回去再点开，又是先问，不提上回没取到
-    whole, w.files = w.files, {}; m.press('照样显示'); m.do(0.8); assert '2 张图片没取到' in m.text(), m.text(); m.do('back', 0.5, 'read 0', 0.8); t = m.text(); assert '2 张图可能让发信人知道你看过' in t and '没取到' not in t, t
+    whole, w.files = w.files, {}; m.press('照样显示'); m.do(0.8); assert '2 张图片没取到' in m.text(), m.text(); m.do('back', 1, 'read 0', 0.8); t = m.text(); assert '2 张图可能让发信人知道你看过' in t and '没取到' not in t, t
     m.press('照样显示'); m.do(0.8); assert '2 张图片没取到' in m.text(), m.text(); w.files = whole; m.press('再试一次'); art(m, '140×40', '356×148', '356×89'); assert not any('t.example.com' in x or 'spacer' in x for x in w.log), w.log; m.quit()
 
 @scene
