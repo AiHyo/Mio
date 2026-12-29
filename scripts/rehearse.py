@@ -743,7 +743,7 @@ def 减弱动态效果_摸小猫只换表情_身子不动():
     def one(job):
         calm, subs, pose = job; m = Mio(subs, now=NOW); m.do(f'calm {"on" if calm else "off"}', 'open', 3.6); same(m.state()['姿势'], pose)
         def pat(n, face, posture, what):
-            same(m.state()['猫在动'], 0, '静下来以后'); m.do(*['down 380 104', 0.05, 'up 380 104', 0.07] * n); s = m.state(); same((s['小猫'], s['姿势'], s['猫在动'] > 0), (face, posture, not calm), what)
+            m.until('静下来，偶尔眨一下眼不算', lambda x: x['猫在动'] == 0, 1); m.do(*['down 380 104', 0.05, 'up 380 104', 0.07] * n); s = m.state(); same((s['小猫'], s['姿势'], s['猫在动'] > 0), (face, posture, not calm), what)
         pat(3, '眯着眼' if calm else '笑开了', pose if calm else 'joy', '摸三下'); m.until('回到原样', lambda x: x['小猫'] == pose, 3)
         m.do('mail live', 'tab mail', 0.6 if calm else 3.4); pat(1, '眯着眼' if calm else '往右蹭', 'mail', '叼着信'); m.quit()
     with ThreadPoolExecutor(4) as pool: list(pool.map(one, [(calm, subs, pose) for calm in (True, False) for subs, pose in ((claude(), 'sleep'), ([sub('Claude', '2026-12-25')], 'awake'))]))
