@@ -28,10 +28,10 @@ struct AskView: View {
     let ask: Nav.Ask
     let nav: Nav
     var centered = false
-    @State private var up = false
+    @State private var climb = Climb()
 
     var body: some View {
-        let cat = ask.cat && model.settings.showCat
+        let cat = ask.cat && model.settings.showCat ? model.settings.coat : nil
         ZStack(alignment: centered ? .center : .bottom) {
             Color(hex: 0x08161C, 0.26).contentShape(.rect).onTapGesture(perform: close)
             VStack(spacing: 0) {
@@ -42,8 +42,7 @@ struct AskView: View {
             .padding(.init(top: 22, leading: 18, bottom: 16, trailing: 18)).frame(maxWidth: 340)
             .background(Ink.window, in: .rect(cornerRadius: 24, style: .continuous)).overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(Ink.line, lineWidth: 0.5))
             .shadow(color: .black.opacity(0.3), radius: 20, y: 14)
-            .overlay(alignment: .top) { if cat { Paws(coat: model.settings.coat) } }
-            .background(alignment: .top) { if cat { Cat(coat: model.settings.coat, pose: .awake, part: .head).frame(width: Paws.head.width, height: Paws.head.height).offset(y: up ? -Paws.rise : 8).onAppear { withAnimation(Motion.pop.swiftUI.delay(0.12)) { up = true } } } }
+            .paws(climb, cat).climbing(climb, cat).onAppear { $climb.start(after: 0.12) }
             .padding(12)
             .transition(.offset(y: 60).combined(with: .scale(scale: 0.96)).combined(with: .opacity))
         }
@@ -55,16 +54,4 @@ struct AskView: View {
     }
 
     private func close() { Motion.run { nav.ask = nil } }
-}
-
-/// 猫从卡片后面探头：头露到下巴，两只爪子搭在边上
-struct Paws: View {
-    static let head = CGSize(width: 88, height: 71), rise: CGFloat = 68
-    let coat: Coat
-
-    var body: some View {
-        let fur = Fur(coat), k = Self.head.width / 104
-        Path { p in for x in [-19.8, 19.8] { p.addPath(Path(CatShape.paw), transform: .init(a: k, b: 0, c: 0, d: k, tx: 26 + x * k, ty: 8)) } }
-            .fill(Color(cgColor: fur.fur)).stroke(Color(cgColor: fur.line), lineWidth: CatShape.line * k).frame(width: 52, height: 16).offset(y: -8).accessibilityHidden(true)
-    }
 }

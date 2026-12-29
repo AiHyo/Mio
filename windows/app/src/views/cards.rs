@@ -10,9 +10,9 @@ use mio_core::{T, brands, money};
 
 use super::form::{entry, groups, plus, shown};
 use super::pages::{page, saved};
-use super::paws;
+use super::{PEEK, climb};
 use crate::App;
-use crate::art::cat::{Crop, Pose};
+use crate::art::cat::Pose;
 use crate::art::svg::{self, Step};
 use crate::model::acts::KNOWN_CARDS;
 use crate::model::brand;
@@ -176,13 +176,14 @@ pub fn sheet(a: &App, at: Where, id: Option<Id>) -> Option<Node> {
 /// 放大的一张卡，猫趴在上沿看着
 pub fn stand(a: &App, c: &Card) -> Node {
     const WIDTH: f32 = 236.0;
-    let coat = a.settings().coat;
+    let pose = if c.is_complete() { Pose::Joy } else { Pose::Awake };
     let show = a.settings().show_cat;
-    let top = if show { 68.0 } else { 8.0 };
-    let peek = show.then(|| cat(coat, if c.is_complete() { Pose::Joy } else { Pose::Awake }, Crop::Head).w(88.0).at((WIDTH - 88.0) / 2.0, 2.0).label(T!("摸摸猫")).role(Role::Button).enter(Enter { wait: 0.24, ..Enter::from(0.0, 60.0) }).lively().key("cat"));
-    let hold = show.then(|| paws(coat, WIDTH / 2.0, top, 88.0 / 104.0));
-    let whole = stack((peek, col((blank(0.0, top), face(c, WIDTH))).key("face").z(1), hold)).w(WIDTH).key("stand");
-    row(whole).justify(Align::Center).pad((0.0, 0.0, 0.0, 12.0))
+    let (puss, paws) = show.then(|| climb(a.settings().coat, pose, WIDTH / 2.0, 0.3)).unzip();
+    let top = if show { PEEK } else { 8.0 };
+    let puss = puss.map(|n| n.label(T!("摸摸猫")).role(Role::Button));
+    let whole = stack((puss, col((blank(0.0, top), face(c, WIDTH))).key("face").z(1), paws)).w(WIDTH).key("stand");
+    // 头顶上留的地方够它跳起来
+    row(whole).justify(Align::Center).pad((0.0, if show { 4.0 } else { 0.0 }, 0.0, if show { 8.0 } else { 12.0 }))
 }
 
 fn fields(a: &App, at: Where, id: Option<Id>, c: &Card) -> Node {

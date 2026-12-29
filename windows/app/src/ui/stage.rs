@@ -148,6 +148,8 @@ const GLIDE: Spring = Spring::new(0.26, 0.9);
 
 /// 猫的画布四周多留的地方：头会伸出来，爱心会飘上去
 const ROOM: (f32, f32, f32, f32) = (12.0, 26.0, 12.0, 4.0);
+/// 趴着的那只跳到最高时，头下面还要露出一截身子
+const BELOW: f32 = 16.0;
 
 impl Stage {
     pub fn new(hwnd: HWND, scale: f32, calm: bool) -> Result<Self> {
@@ -333,21 +335,32 @@ impl Stage {
         if new {
             v.SetSize(size)?;
             v.SetOpacity(n.opacity)?;
-            if n.clip { v.SetClip(&c.CreateInsetClip()?)?; }
+            if n.clip {
+                let edge = c.CreateInsetClip()?;
+                if let Some((low, wait)) = n.sill.filter(|_| moving) {
+                    let a = c.CreateScalarKeyFrameAnimation()?;
+                    a.InsertKeyFrame(1.0, 0.0)?;
+                    a.SetDuration(span(0.001))?;
+                    a.SetDelayTime(span(f64::from(wait)))?;
+                    edge.SetBottomInset(self.px(low))?;
+                    edge.StartAnimation(h!("BottomInset"), &a)?;
+                }
+                v.SetClip(&edge)?;
+            }
             if n.tilt != 0.0 {
                 v.SetCenterPoint(center)?;
                 v.SetRotationAngleInDegrees(n.tilt)?;
             }
             v.SetOffset(at)?;
-            if animated && !born {
-                let e = n.enter.unwrap_or(Enter::FADE);
+            let e = n.enter.unwrap_or(Enter::FADE);
+            if animated && !born || moving && e.alone {
                 if moving && (e.x != 0.0 || e.y != 0.0) {
                     v.SetOffset(Vector3 { x: at.x + self.px(e.x), y: at.y + self.px(e.y), z: 0.0 })?;
                     self.slide(&v, at, spring, e.wait)?;
                 }
                 if moving && e.scale != 1.0 { self.swell(&v, center, Some(e.scale), 1.0, spring, e.wait)?; }
                 v.SetOpacity(0.0)?;
-                self.fade(&v, n.opacity, 0.16, f64::from(e.wait))?;
+                self.fade(&v, n.opacity, if e.alone { 0.001 } else { 0.16 }, f64::from(e.wait))?;
             }
             if n.breathe && !self.calm { self.breathe(&v)?; }
             if let Kind::Beam(_, far) = n.kind { if self.calm { v.SetIsVisible(false)?; } else { self.run(&v, at.x - size.x, at.x + self.px(far))?; } }
@@ -652,7 +665,7 @@ impl Stage {
         let (left, top, wide, high) = crop.frame();
         let unit = n.rect.w / wide;
         let k = unit * self.scale;
-        let size = (((wide + ROOM.0 + ROOM.2) * k).ceil() as i32, ((high + ROOM.1 + ROOM.3) * k).ceil() as i32);
+        let size = (((wide + ROOM.0 + ROOM.2) * k).ceil() as i32, ((high + ROOM.1 + if crop == Crop::Peek { BELOW } else { ROOM.3 }) * k).ceil() as i32);
         if let Some(p) = self.cats.get_mut(&n.id).filter(|p| p.size == size) {
             p.cat.show(coat, pose, t);
             p.wake = Wake::Now;

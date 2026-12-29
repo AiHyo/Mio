@@ -287,26 +287,27 @@ struct Stand: View {
     static let width: CGFloat = 236
     /// 在管理窗口右半边里的位置，卡从列表飞过来时要先知道
     static func place(in room: CGFloat, cat: Bool) -> CGRect { CGRect(x: (room - width) / 2, y: 53 + top(cat), width: width, height: width / CardFace.ratio) }
-    private static func top(_ cat: Bool) -> CGFloat { cat ? 70 : 8 }
+    /// 头顶上留的地方够它跳起来
+    private static func top(_ cat: Bool) -> CGFloat { cat ? 78 : 8 }
     @Environment(Model.self) private var model
     @Environment(Flights.self) private var flights: Flights?
     let card: Card
     @State private var lean = CGPoint.zero
-    @State private var up = false
+    @State private var climb = Climb()
 
     var body: some View {
-        let cat = model.settings.showCat, height = Self.width / CardFace.ratio
+        let cat = model.settings.showCat ? model.settings.coat : nil, away = flights?.hides(card.id) == true, height = Self.width / CardFace.ratio
         CardFace(card: card, width: Self.width).modifier(Landing(id: card.id)).onGeometryChange(for: CGRect.self) { $0.frame(in: .named("stage")) } action: { flights?.stand = $0 }
             .overlay { RadialGradient(colors: [.white.opacity(0.28), .clear], center: UnitPoint(x: 0.5 + lean.x / 2, y: 0.5 + lean.y / 2), startRadius: 0, endRadius: 120).opacity(lean == .zero ? 0 : 1).clipShape(.rect(cornerRadius: 15, style: .continuous)).allowsHitTesting(false) }
-            .overlay(alignment: .top) { if cat { Paws(coat: model.settings.coat).offset(y: up ? 0 : 14).opacity(up ? 1 : 0) } }
+            .paws(climb, cat, away: away)
             .rotation3DEffect(.degrees(lean.y * -8), axis: (x: 1, y: 0, z: 0), perspective: 0.5).rotation3DEffect(.degrees(lean.x * 9), axis: (x: 0, y: 1, z: 0), perspective: 0.5)
-            .background(alignment: .top) { if cat { Cat(coat: model.settings.coat, pose: card.isComplete ? .joy : .awake, part: .head).frame(width: Paws.head.width, height: Paws.head.height).offset(y: up ? -Paws.rise : 10).opacity(up ? 1 : 0) } }
+            .climbing(climb, cat, pose: card.isComplete ? .joy : .awake, away: away)
             .onContinuousHover { phase in
                 guard !Motion.calm else { return }
                 withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { if case .active(let p) = phase { lean = CGPoint(x: p.x / Self.width * 2 - 1, y: p.y / height * 2 - 1) } else { lean = .zero } }
             }
-            .padding(.init(top: Self.top(cat), leading: 0, bottom: 18, trailing: 0)).frame(maxWidth: .infinity)
-            .onAppear { withAnimation(Motion.pop.swiftUI.delay(0.3)) { up = true } }
+            .padding(.init(top: Self.top(cat != nil), leading: 0, bottom: 18, trailing: 0)).frame(maxWidth: .infinity)
+            .onAppear { $climb.start(after: 0.36) }
     }
 }
 

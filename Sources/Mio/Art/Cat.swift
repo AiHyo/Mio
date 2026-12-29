@@ -8,7 +8,8 @@ enum Pose: Equatable { case awake, sleep, joy, mail, sad }
 /// 猫。每个部位是一个独立图层，动作交给系统的图形服务去跑，应用自己不逐帧计算。
 /// 出现时动一小会儿就静下来，之后只偶尔眨眼，窗口关掉就全部停下。
 final class CatNSView: NSView {
-    enum Part { case whole, head }
+    /// peek 是趴在卡片后面的那只，有身子没有尾巴
+    enum Part { case whole, head, peek }
     /// 被摸着：往一边靠（1 是右，-1 是左），或者笑开了
     enum Touch: Equatable { case lean(CGFloat), laugh }
 
@@ -56,8 +57,8 @@ final class CatNSView: NSView {
         stage.anchorPoint = .zero; stage.bounds = CGRect(origin: .zero, size: Self.size); stage.position = .zero
         layer?.addSublayer(stage)
         let line = CatShape.line, thin: CGFloat = 1.6
-        if part == .whole {
-            add(tail, to: stage, CatShape.tail, fill: \.mark, line: line, pivot: CGPoint(x: 94, y: 108))
+        if part == .whole { add(tail, to: stage, CatShape.tail, fill: \.mark, line: line, pivot: CGPoint(x: 94, y: 108)) }
+        if part != .head {
             // 下巴的线垫在身子后面，跟着头一起动：头和身子怎么错开，轮廓都是连着的
             group(under, in: stage, pivot: .zero); under.position = Self.middle; group(sway, in: under, pivot: CGPoint(x: 0, y: 26)); add(CAShapeLayer(), to: sway, CatShape.chin, line: line)
             add(body, to: stage, CatShape.seated.fill, fill: \.fur, pivot: CGPoint(x: 64, y: 112)); add(outline, to: body, CatShape.seated.line, line: line)
@@ -88,7 +89,7 @@ final class CatNSView: NSView {
         // 嘴张开时从上嘴唇往下长
         add(jaw, to: face, CatShape.tongue, fill: \.tongue, pivot: CGPoint(x: 0, y: 11)); add(CAShapeLayer(), to: jaw, CatShape.jaw, line: thin); jaw.opacity = 0; jaw.transform = Self.closed
         add(mouth, to: face, CatShape.Mouth.calm.path, line: thin)
-        guard part == .whole else { return repaint() }
+        guard part == .whole else { repaint(); return apply(animated: false) }
         add(letter, to: face, CGPath(roundedRect: CGRect(x: -17, y: 14.8, width: 34, height: 22), cornerWidth: 3.4, cornerHeight: 3.4, transform: nil), fill: { _ in .white }, line: 2, pivot: CGPoint(x: 0, y: 15))
         add(CAShapeLayer(), to: letter, SVG.path("M-15.6 17.2L-1.6 26Q0 27 1.6 26L15.6 17.2"), line: 2); letter.transform = Self.folded
         add(wrap, to: stage, CatShape.unwrapped, fill: \.mark, line: line); wrap.strokeStart = 0.105; wrap.opacity = 0
@@ -140,8 +141,8 @@ final class CatNSView: NSView {
 
     private func apply(animated: Bool, from before: Pose = .awake) {
         let nap = posture == .sleep, joy = mood == .joy, sad = posture == .sad, mail = mood == .mail, shut = nap || joy || touch != nil, on = animated && !Motion.calm
+        if part != .head { stand(1, side != 0 ? Self.leaning : joy && before != .sleep ? Motion.pop : Motion.soft, on) }
         if part == .whole {
-            stand(1, side != 0 ? Self.leaning : joy && before != .sleep ? Motion.pop : Motion.soft, on)
             if looking { looking = false; turn(CATransform3DIdentity, on) }
             move(letter, "transform", mail ? CATransform3DMakeRotation((side == 0 ? -3 : side > 0 ? -15 : 13) * .pi / 180, 0, 0, 1) : Self.folded, mail ? Motion.pop : Motion.quick, on)
             fade(letter, mail ? 1 : 0, animated, over: 0.04, after: on && !mail ? 0.14 : 0)
@@ -170,7 +171,7 @@ final class CatNSView: NSView {
         for h in [head, under] { move(h, "transform", nap ? Self.place(-10, 29.2, -10, 0.92) : Self.place(2.4 * k, joy ? -1.2 : sad ? 2.6 : -0.6 * abs(k), 19 * k), spring, on) }
         // 下巴这一段由身子后面那条线来画；趴下时下巴压在爪子上，要画在前面
         move(rim, "strokeStart", nap ? 0 : 0.2, spring, on); move(rim, "strokeEnd", nap ? 1 : 0.8, spring, on)
-        let torso = nap ? CatShape.loaf : sad ? CatShape.slumped : side == 0 ? CatShape.seated : lean.torso
+        let torso = nap ? CatShape.loaf : sad ? CatShape.slumped : side != 0 ? lean.torso : part == .peek ? CatShape.perched : CatShape.seated
         move(body, "path", torso.fill, spring, on); move(outline, "path", torso.line, spring, on)
         move(tail, "path", joy ? CatShape.tailUp : side == 0 ? CatShape.tail : lean.tail, joy ? Motion.soft : spring, on)
     }
@@ -223,7 +224,7 @@ final class CatNSView: NSView {
         guard window != nil, !Motion.calm else { return }
         for (ear, late) in [(earL, 0.03), (earR, 0.05)] { nudge(ear, Motion.Spring(response: 0.36, damping: 0.26), after: late) { Self.tip(-0.22 * $0) } }
         drop(4.4, Motion.Spring(response: 0.44, damping: 0.32))
-        guard part == .whole else { return }
+        guard part != .head else { return }
         squash(0.055, Motion.Spring(response: 0.42, damping: 0.34))
         nudge(tail, Motion.Spring(response: 0.8, damping: 0.2), after: 0.06) { Self.place(0, 0, -9 * $0) }
     }

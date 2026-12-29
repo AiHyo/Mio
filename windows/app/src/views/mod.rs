@@ -89,8 +89,6 @@ fn toast(at: Where, t: &Toast) -> Node {
 /// 确认框。退订时猫会探头问一句；删除这类不能反悔的不放猫
 fn ask(a: &App, at: Where, q: &Ask) -> Node {
     const WIDTH: f32 = 340.0;
-    /// 猫头露出多高
-    const PEEK: f32 = 67.0;
     let p = palette();
     let choice = |i: usize| {
         let c = &q.choices[i];
@@ -106,9 +104,8 @@ fn ask(a: &App, at: Where, q: &Ask) -> Node {
     let paper = col((text(&q.title).font(18.0, 600).leading(24.0).lines(0).role(Role::Heading), text(&q.text).lines(0).color(p.fg2).pad((0.0, 9.0, 0.0, 18.0)), buttons.gap(8.0)));
     let paper = paper.pad(22.0).radius(8.0).bg(p.win.mix(Color::rgb(0xFF_FFFF), 0.96)).stroke(p.ring).shadow().solid();
     let body = if q.cat && a.settings().show_cat {
-        let coat = a.settings().coat;
-        let peek = cat(coat, Pose::Awake, Crop::Head).w(104.0).at((WIDTH - 104.0) / 2.0, 0.0).enter(Enter { wait: 0.12, ..Enter::from(0.0, 56.0) }).lively().key("cat");
-        stack((peek, col((blank(0.0, PEEK), paper)).key("paper").z(1), paws(coat, WIDTH / 2.0, PEEK, 1.0)))
+        let (puss, paws) = climb(a.settings().coat, Pose::Awake, WIDTH / 2.0, 0.12);
+        stack((puss, col((blank(0.0, PEEK), paper)).key("paper").z(1), paws))
     } else {
         paper
     };
@@ -116,15 +113,24 @@ fn ask(a: &App, at: Where, q: &Ask) -> Node {
     whole.trap().role(Role::Dialog).label(&q.title).key("ask").z(5).enter(Enter { scale: 0.97, ..Enter::from(0.0, 60.0) }).leave(Enter::from(0.0, 26.0))
 }
 
-/// 搭在边上的两只爪子。边在 y 这么高，正中在 x，k 是放大几倍
-fn paws(coat: Coat, x: f32, y: f32, k: f32) -> Vec<Node> {
-    let fur = Fur::new(coat);
+/// 趴着的猫露出多高
+const PEEK: f32 = 68.0;
+
+/// 猫从卡片后面跳上来，落下时两只爪子搭住上沿。头、身子、爪子是一整只，用同一条弹簧。
+/// 卡片的上沿在 y = PEEK，正中在 x。前一个放在卡片后面，后一个盖在卡片前面
+fn climb(coat: Coat, pose: Pose, x: f32, wait: f32) -> (Node, Node) {
+    const WIDE: f32 = 88.0;
+    /// 弹簧冲过头、跳到最高的时刻。这时爪子整个在沿上面，从卡片后面换到前面看不出来
+    const TOP: f32 = 0.25;
+    let jump = |n: Node| n.enter(Enter { wait, alone: true, ..Enter::from(0.0, 78.0) }).lively();
+    let (fur, k) = (Fur::new(coat), WIDE / 104.0);
     let one = |side: f32| {
         let size = 24.0 * k;
         let part = || icon(PAW, size).canvas(24.0, (-12.0, -12.0));
-        stack((part().filled().color(fur.fur), part().line(LINE).color(fur.line))).size(size, size).at(x + side * 19.8 * k - size / 2.0, y - size / 2.0).key(("paw", side > 0.0)).z(2)
+        stack((part().filled().color(fur.fur), part().line(LINE).color(fur.line))).size(size, size).at(30.0 + side * 19.8 * k - size / 2.0, 20.0 - size / 2.0).key(("paw", side > 0.0))
     };
-    vec![one(-1.0), one(1.0)]
+    let paws = stack(jump(stack((one(-1.0), one(1.0))).size(60.0, 40.0).at(0.0, 0.0).key("both"))).size(60.0, 40.0).at(x - 30.0, PEEK - 20.0).sill(20.0, wait + TOP).key("paws").z(2);
+    (jump(cat(coat, pose, Crop::Peek).w(WIDE).at(x - WIDE / 2.0, 0.0).key("cat")), paws)
 }
 
 /// 托盘图标上的那张小脸

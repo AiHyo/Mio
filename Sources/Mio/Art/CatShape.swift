@@ -43,6 +43,8 @@ enum CatShape {
     private static let low: [CGFloat] = [22.8, 70.8, 24.8, 73.4, 26.8, 76, 28.8, 78.6, 33, 84, 35.8, 90, 35.8, 96.2, 35.8, 104.8, 29.4, 110, 14.5, 110]
     private static let raised: [CGFloat] = [26.7, 60.4, 27.9, 63.5, 29.1, 66.5, 30.3, 69.6, 33.2, 77, 33.8, 86, 32.6, 92.4, 31, 102.6, 25, 110, 14.5, 110]
     private static let pressed: [CGFloat] = [25.6, 71.2, 27.8, 73.7, 30, 76.3, 32.2, 78.8, 35.8, 83, 37.8, 88, 37.8, 94.2, 37.8, 104.4, 31, 110, 14.5, 110]
+    // 趴在卡片后面时直着身子，停下来正好藏在爪子后面
+    private static let upright: [CGFloat] = [22.1, 68, 24.1, 70.7, 26.1, 73.3, 28.1, 76, 28.1, 82, 27.6, 89, 27.6, 95.6, 27.6, 104.6, 25, 110, 14.5, 110]
     // 接着描一条腿再回来，然后是爪子
     private static let leg: [CGFloat] = [16.85, 107.7, 18, 103.7, 18, 98.6, 18, 107, 15, 112, 9, 112, 3.4, 112, 0, 109.6, 0, 105]
     private static let rest: [CGFloat] = [84, 104, 86, 110, 91, 110, 94, 110, 105, 110, 112.8, 104, 112.8, 95, 112.8, 88.6, 108.8, 83.5, 103.4, 83.5, 99, 83.5, 94, 88, 91, 95]
@@ -64,7 +66,7 @@ enum CatShape {
         }
     }
 
-    static let seated = torso(sit, sit), slumped = torso(low, low), loaf = Torso(nap), tail = curve(rest)
+    static let seated = torso(sit, sit), perched = torso(upright, upright), slumped = torso(low, low), loaf = Torso(nap), tail = curve(rest)
     static let tailUp = SVG.path("M84 104C86 110 91 110 94 110C106.6 110 115.6 102 115.6 90.6C115.6 82.4 111 77 105.4 77C100 77 95 83 92 92")
     /// 往 side 那边靠过去几成，1 是右，-1 是左
     static func leaning(_ side: CGFloat, _ amount: CGFloat) -> (torso: Torso, tail: CGPath) {

@@ -20,11 +20,12 @@ pub enum Pose {
     Read,
 }
 
-/// 画多少
+/// 画多少。Peek 是趴在卡片后面的那只，有身子没有尾巴
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Crop {
     Whole,
     Head,
+    Peek,
 }
 
 impl Crop {
@@ -377,7 +378,7 @@ impl Cat {
         rim.0.go(gap, how, t, 0.0);
         rim.1.go(1.0 - gap, how, t, 0.0);
         let (lean, tail) = cat::leaning(side, amount);
-        let torso = if nap { cat::loaf() } else if sad { cat::slumped() } else if side == 0.0 { cat::seated() } else { lean };
+        let torso = if nap { cat::loaf() } else if sad { cat::slumped() } else if side != 0.0 { lean } else if self.crop == Crop::Peek { cat::perched() } else { cat::seated() };
         self.morph(P::Body, torso.fill, spring, on, t, 0.0);
         self.morph(P::Outline, torso.line, spring, on, t, 0.0);
         self.morph(P::Tail, if joy { shape(cat::TAIL_UP) } else if side == 0.0 { cat::tail() } else { tail }, if joy { SOFT } else { spring }, on, t, 0.0);
@@ -552,6 +553,7 @@ impl Cat {
         let shown = match self.crop {
             Crop::Whole => 0..self.parts.len(),
             Crop::Head => P::Skull as usize..P::Letter as usize,
+            Crop::Peek => P::Chin as usize..P::Letter as usize,
         };
         let mut placed: Vec<(Xf, f32)> = Vec::with_capacity(self.parts.len());
         for (i, p) in self.parts.iter().enumerate() {

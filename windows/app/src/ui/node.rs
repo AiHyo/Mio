@@ -216,9 +216,11 @@ pub struct Enter {
     pub y: f32,
     pub scale: f32,
     pub wait: f32,
+    /// 跟着整页一起出现时也自己进场，到点就在，不淡入
+    pub alone: bool,
 }
 impl Enter {
-    pub const FADE: Self = Self { x: 0.0, y: 0.0, scale: 1.0, wait: 0.0 };
+    pub const FADE: Self = Self { x: 0.0, y: 0.0, scale: 1.0, wait: 0.0, alone: false };
     pub const fn from(x: f32, y: f32) -> Self { Self { x, y, ..Self::FADE } }
     pub const fn grow(scale: f32) -> Self { Self { scale, ..Self::FADE } }
 }
@@ -257,6 +259,8 @@ pub struct Node {
     pub under: Option<(Color, f32)>,
     pub shadow: bool,
     pub clip: bool,
+    /// 刚出现时下面这么高的一截先挡着，过多久再放开
+    pub sill: Option<(f32, f32)>,
     pub opacity: f32,
     /// 斜着放，转几度
     pub tilt: f32,
@@ -366,6 +370,7 @@ fn node(kind: Kind, kids: impl Put) -> Node {
         under: None,
         shadow: false,
         clip: false,
+        sill: None,
         opacity: 1.0,
         tilt: 0.0,
         enter: None,
@@ -493,6 +498,7 @@ impl Node {
     pub fn under(self, c: Color, width: f32) -> Self { Self { under: Some((c, width)), ..self } }
     pub fn shadow(self) -> Self { Self { shadow: true, layer: true, ..self } }
     pub fn clip(self) -> Self { Self { clip: true, layer: true, ..self } }
+    pub fn sill(self, low: f32, wait: f32) -> Self { Self { sill: Some((low, wait)), ..self.clip() } }
     pub fn opacity(self, opacity: f32) -> Self { Self { opacity, layer: true, ..self } }
     pub fn tilt(self, degrees: f32) -> Self { Self { tilt: degrees, layer: true, ..self } }
     pub fn enter(self, e: Enter) -> Self { Self { enter: Some(e), layer: true, ..self } }
