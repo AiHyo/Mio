@@ -131,7 +131,7 @@ enum Rehearsal {
             case "scroll":
                 func all(_ v: NSView) -> [NSScrollView] { (v as? NSScrollView).map { [$0] } ?? v.subviews.flatMap(all) }
                 if let v = NSApp.windows.first(where: { $0.title == "Mio" && $0.isVisible })?.contentView.map(all)?.last, let d = v.documentView {
-                    let y = min(Double(arg) ?? 0, max(0, d.frame.height - v.contentSize.height)); v.contentView.scroll(to: NSPoint(x: 0, y: y)); v.reflectScrolledClipView(v.contentView); print("滚到 \(Int(y))，一共 \(Int(d.frame.height))，露出 \(Int(v.contentSize.height))")
+                    let top = v.contentInsets.top, y = min(Double(arg) ?? 0, max(0, d.frame.height + top - v.contentSize.height)); v.contentView.scroll(to: NSPoint(x: 0, y: y - top)); v.reflectScrolledClipView(v.contentView); print("滚到 \(Int(y))，一共 \(Int(d.frame.height))，露出 \(Int(v.contentSize.height))")
                 }
             case "back": model.panel.pop()
             // 真的弹菜单会闪在用户屏幕上，所以直接做菜单里那一项的事

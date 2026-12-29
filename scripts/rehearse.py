@@ -841,6 +841,13 @@ def 一个订阅都没有_也能看看提醒的样子():
         same((m.state()['订阅'], m.saved()['subscriptions']), (0, [])); m.quit()
 
 @scene
+def 管理窗口往下滚_内容不盖住标题():
+    m = Mio([sub(n, '2027-01-20') for n in 'ABCDEFGHIJKLMN'], now=NOW)
+    for pane in ('subs', 'cards', 'mail', 'remind', 'look', 'general'):
+        said = m.do(f'window {pane}', 0.7, 'scroll 400')[-1]; tall = int(re.search(r'露出 (\d+)', said)[1]); assert tall < 540, f'{pane}：窗口高 578，滚动的那块有 {tall}，伸到标题里去了'
+    m.quit()
+
+@scene
 def 新版本的数据不碰():
     home = tempfile.mkdtemp(prefix='mio-'); f = Path(home, 'mio.json'); f.write_text('{"version": 9, "items": {}}'); m = Mio(home=home, now=NOW); out = m.p.communicate(timeout=6)[0]; assert '打不开：' in out, out; same(m.p.returncode, 0); same([p.name for p in Path(home).iterdir()], ['mio.json']); same(f.read_text(), '{"version": 9, "items": {}}')
 

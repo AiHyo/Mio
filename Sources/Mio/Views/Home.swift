@@ -35,7 +35,7 @@ struct HomePage: View {
                     .padding(.init(top: 0, leading: 12, bottom: 12, trailing: 12))
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { onHeight($0 + 48) }
                 }
-                .scrollIndicators(.never).scrollBounceBehavior(.basedOnSize)
+                .modifier(Rolls())
                 .onChange(of: model.revealed) { _, id in if let id { withAnimation(Motion.base.swiftUI) { reader.scrollTo(id, anchor: .center) } } }
             }
         }

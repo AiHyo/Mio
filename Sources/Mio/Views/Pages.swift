@@ -33,7 +33,7 @@ struct Page<Head: View, Content: View>: View {
             ScrollView {
                 content.padding(.init(top: 5, leading: look.inset, bottom: look.inset, trailing: look.inset)).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { onHeight($0 + 48) }
             }
-            .scrollIndicators(.never).scrollBounceBehavior(.basedOnSize)
+            .modifier(Rolls())
         }
     }
 }

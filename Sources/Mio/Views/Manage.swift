@@ -140,7 +140,7 @@ private struct SubsPane: View {
                     }
                     .padding(.init(top: 6, leading: 20, bottom: 20, trailing: 20))
                 }
-                .scrollIndicators(.never).scrollBounceBehavior(.basedOnSize)
+                .modifier(Rolls())
                 .onChange(of: model.revealed) { _, id in if let id { withAnimation(Motion.base.swiftUI) { reader.scrollTo(id, anchor: .center) } } }
             }
         }
@@ -234,7 +234,7 @@ private struct Sheet<Content: View>: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack { Text(title).font(.system(size: 15, weight: .semibold)).accessibilityAddTraits(.isHeader); Spacer() }.frame(minHeight: 30).padding(.init(top: 15, leading: 20, bottom: 6, trailing: 16)).frame(minHeight: 48)
-            ScrollView { VStack(alignment: .leading, spacing: 0) { content }.padding(.init(top: 6, leading: 20, bottom: 20, trailing: 20)) }.scrollIndicators(.never).scrollBounceBehavior(.basedOnSize)
+            ScrollView { VStack(alignment: .leading, spacing: 0) { content }.padding(.init(top: 6, leading: 20, bottom: 20, trailing: 20)) }.modifier(Rolls())
         }
         .body13().foregroundStyle(Ink.text)
     }

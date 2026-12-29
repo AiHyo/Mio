@@ -24,7 +24,8 @@ final class WindowController: NSObject, NSWindowDelegate {
         w.toolbar = NSToolbar(); w.toolbarStyle = .unified; w.titlebarSeparatorStyle = .none
         w.contentMinSize = NSSize(width: 660, height: 420); w.tabbingMode = .disallowed; w.delegate = self; w.collectionBehavior = [.fullScreenNone, .moveToActiveSpace]
         let host = NSHostingView(rootView: ManageView(model: model, stage: stage, service: service))
-        host.sizingOptions = []; w.contentView = host
+        // 标题是自己画的，不让滚动的内容钻到标题栏里去
+        host.sizingOptions = []; host.safeAreaRegions = []; w.contentView = host
         w.center()
         if !Shelf.quiet { w.setFrameAutosaveName("Mio") }
         window = w

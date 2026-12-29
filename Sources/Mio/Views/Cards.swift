@@ -340,7 +340,7 @@ struct CardsPane: View {
                 }
                 .padding(.init(top: 6, leading: 20, bottom: 20, trailing: 20))
             }
-            .scrollIndicators(.never).scrollBounceBehavior(.basedOnSize)
+            .modifier(Rolls())
         }
         .foregroundStyle(Ink.text)
     }

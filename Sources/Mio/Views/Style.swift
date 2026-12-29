@@ -112,10 +112,23 @@ struct BrandIcon: View {
 /// 面板和管理窗口共用同一套页面，只有底色和边距不同
 struct Look {
     var card = Ink.card, inset: CGFloat = 12, head = EdgeInsets(top: 12, leading: 12, bottom: 6, trailing: 12)
-    static let panel = Look(), window = Look(card: Ink.group, inset: 20, head: EdgeInsets(top: 15, leading: 14, bottom: 6, trailing: 16))
+    /// 底色。面板是玻璃的，没有
+    var base: Color?
+    static let panel = Look(), window = Look(card: Ink.group, inset: 20, head: EdgeInsets(top: 15, leading: 14, bottom: 6, trailing: 16), base: Ink.window)
 }
 private struct LookKey: EnvironmentKey { nonisolated static let defaultValue = MainActor.assumeIsolated { Look.panel } }
 extension EnvironmentValues { var look: Look { get { self[LookKey.self] } set { self[LookKey.self] = newValue } } }
+
+/// 标题下面能滚动的那一块。滚上去的内容碰到标题之前就淡掉
+struct Rolls: ViewModifier {
+    @Environment(\.look) private var look
+    func body(content: Content) -> some View {
+        let up: CGFloat = look.base == nil ? 0 : 6
+        content.scrollIndicators(.never).scrollBounceBehavior(.basedOnSize).contentMargins(.top, up, for: .scrollContent)
+            .overlay(alignment: .top) { if let base = look.base { LinearGradient(colors: [base, base.opacity(0)], startPoint: .top, endPoint: .bottom).frame(height: up + 2).allowsHitTesting(false) } }
+            .padding(.top, -up)
+    }
+}
 
 // MARK: 控件
 
