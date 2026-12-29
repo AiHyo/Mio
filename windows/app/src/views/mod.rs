@@ -16,7 +16,7 @@ use mio_core::database::Coat;
 use crate::App;
 use crate::model::Order;
 use crate::model::album::Room;
-use crate::art::cat::Pose;
+use crate::art::cat::{Crop, Pose};
 use crate::art::shape::{EAR, Fur, LINE, NOSE, PAW, SKULL};
 use crate::model::nav::{Ask, Toast, Where};
 use crate::ui::node::*;
@@ -107,7 +107,7 @@ fn ask(a: &App, at: Where, q: &Ask) -> Node {
     let paper = paper.pad(22.0).radius(8.0).bg(p.win.mix(Color::rgb(0xFF_FFFF), 0.96)).stroke(p.ring).shadow().solid();
     let body = if q.cat && a.settings().show_cat {
         let coat = a.settings().coat;
-        let peek = cat(coat, Pose::Awake, false).w(104.0).at((WIDTH - 104.0) / 2.0, 0.0).enter(Enter { wait: 0.12, ..Enter::from(0.0, 56.0) }).lively().key("cat");
+        let peek = cat(coat, Pose::Awake, Crop::Head).w(104.0).at((WIDTH - 104.0) / 2.0, 0.0).enter(Enter { wait: 0.12, ..Enter::from(0.0, 56.0) }).lively().key("cat");
         stack((peek, col((blank(0.0, PEEK), paper)).key("paper").z(1), paws(coat, WIDTH / 2.0, PEEK, 1.0)))
     } else {
         paper

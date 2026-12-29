@@ -19,7 +19,7 @@ final class CatNSView: NSView {
     private var pats = 0, visit = 0, looking = false, blinkTimer: Timer?, peekUntil = Date.distantPast
 
     // 会动的部位
-    private let tail = CAShapeLayer(), body = CAShapeLayer(), outline = CAShapeLayer(), head = CALayer(), bob = CALayer(), rim = CAShapeLayer(), marks = CAShapeLayer()
+    private let tail = CAShapeLayer(), body = CAShapeLayer(), outline = CAShapeLayer(), head = CALayer(), bob = CALayer(), under = CALayer(), sway = CALayer(), rim = CAShapeLayer(), marks = CAShapeLayer()
     private let earL = CAShapeLayer(), earR = CAShapeLayer(), innerL = CAShapeLayer(), innerR = CAShapeLayer()
     private let face = CALayer(), blush = CAShapeLayer(), eyeL = CAShapeLayer(), eyeR = CAShapeLayer(), lidL = CAShapeLayer(), lidR = CAShapeLayer(), brows = CAShapeLayer(), tears = CAShapeLayer()
     private let jaw = CAShapeLayer(), mouth = CAShapeLayer(), letter = CAShapeLayer(), wrap = CAShapeLayer(), mitts = CAShapeLayer(), dreams = [CAShapeLayer(), CAShapeLayer()]
@@ -58,12 +58,14 @@ final class CatNSView: NSView {
         let line = CatShape.line, thin: CGFloat = 1.6
         if part == .whole {
             add(tail, to: stage, CatShape.tail, fill: \.mark, line: line, pivot: CGPoint(x: 94, y: 108))
+            // 下巴的线垫在身子后面，跟着头一起动：头和身子怎么错开，轮廓都是连着的
+            group(under, in: stage, pivot: .zero); under.position = Self.middle; group(sway, in: under, pivot: CGPoint(x: 0, y: 26)); add(CAShapeLayer(), to: sway, CatShape.chin, line: line)
             add(body, to: stage, CatShape.seated.fill, fill: \.fur, pivot: CGPoint(x: 64, y: 112)); add(outline, to: body, CatShape.seated.line, line: line)
         }
         // 从这里往里，坐标都以头的正中为原点
         group(head, in: stage, pivot: .zero); head.position = Self.middle
         group(bob, in: head, pivot: CGPoint(x: 0, y: 26))
-        add(CAShapeLayer(), to: bob, CatShape.skull, fill: \.fur)
+        add(CAShapeLayer(), to: bob, CatShape.scalp, fill: \.fur)
         add(CAShapeLayer(), to: bob, CatShape.muzzle, fill: \.light)
         add(marks, to: bob, nil, fill: \.mark)
         add(rim, to: bob, CatShape.skull, line: line)
@@ -139,9 +141,8 @@ final class CatNSView: NSView {
     private func apply(animated: Bool, from before: Pose = .awake) {
         let nap = posture == .sleep, joy = mood == .joy, sad = posture == .sad, mail = mood == .mail, shut = nap || joy || touch != nil, on = animated && !Motion.calm
         if part == .whole {
-            // 从趴着起来要走很远，弹过头脖子会断开
             stand(1, side != 0 ? Self.leaning : joy && before != .sleep ? Motion.pop : Motion.soft, on)
-            if looking { looking = false; move(bob, "transform", CATransform3DIdentity, Motion.soft, on) }
+            if looking { looking = false; turn(CATransform3DIdentity, on) }
             move(letter, "transform", mail ? CATransform3DMakeRotation((side == 0 ? -3 : side > 0 ? -15 : 13) * .pi / 180, 0, 0, 1) : Self.folded, mail ? Motion.pop : Motion.quick, on)
             fade(letter, mail ? 1 : 0, animated, over: 0.04, after: on && !mail ? 0.14 : 0)
             fade(wrap, nap ? 1 : 0, animated, over: nap ? 0.13 : 0.07, after: on ? nap ? 0.31 : 0.02 : 0); move(wrap, "path", nap ? CatShape.wrap : CatShape.unwrapped, nap ? Motion.soft : Motion.base, on, after: nap ? 0.26 : 0)
@@ -163,13 +164,12 @@ final class CatNSView: NSView {
         move(face, "transform", CATransform3DMakeTranslation(0, sad ? 1.4 : 0, 0), Motion.quick, on)
     }
 
-    /// 头、脖子、身子、尾巴用同一条弹簧一起动，差一点头就和身子分开了。amount 是往旁边靠过去几成
+    /// 头、身子、尾巴用同一条弹簧一起动。amount 是往旁边靠过去几成
     private func stand(_ amount: CGFloat, _ spring: Motion.Spring, _ on: Bool) {
         let k = side * amount, lean = CatShape.leaning(side, amount), nap = posture == .sleep, joy = mood == .joy, sad = posture == .sad
-        move(head, "transform", nap ? Self.place(-10, 29.2, -10, 0.92) : Self.place(2.4 * k, joy ? -1.2 : sad ? 2.6 : -0.6 * abs(k), 19 * k), spring, on)
-        // 头的线两头空出来的这一段，正好接上脖子；歪头时抬起来的那边短，压下去的那边长；趴下时下巴压在爪子上，不空
-        let gap = nap ? 0 : joy ? 0.1127 : 0.1155, up = gap - 0.0244 * abs(k), down = gap + 0.0459 * abs(k)
-        move(rim, "strokeStart", k > 0 ? up : down, spring, on); move(rim, "strokeEnd", 1 - (k > 0 ? down : up), spring, on)
+        for h in [head, under] { move(h, "transform", nap ? Self.place(-10, 29.2, -10, 0.92) : Self.place(2.4 * k, joy ? -1.2 : sad ? 2.6 : -0.6 * abs(k), 19 * k), spring, on) }
+        // 下巴这一段由身子后面那条线来画；趴下时下巴压在爪子上，要画在前面
+        move(rim, "strokeStart", nap ? 0 : 0.2, spring, on); move(rim, "strokeEnd", nap ? 1 : 0.8, spring, on)
         let torso = nap ? CatShape.loaf : sad ? CatShape.slumped : side == 0 ? CatShape.seated : lean.torso
         move(body, "path", torso.fill, spring, on); move(outline, "path", torso.line, spring, on)
         move(tail, "path", joy ? CatShape.tailUp : side == 0 ? CatShape.tail : lean.tail, joy ? Motion.soft : spring, on)
@@ -214,7 +214,7 @@ final class CatNSView: NSView {
         guard window != nil, !Motion.calm, part == .whole else { return }
         let nap = posture == .sleep, d = CGFloat.pi / 180, time = nap ? 2.8 : 2.6, deep = nap ? 0.022 : 0.014
         keys(body, "transform.scale.x", [1, 1 - deep / 2, 1], [0, 0.5, 1], time); keys(body, "transform.scale.y", [1, 1 + deep, 1], [0, 0.5, 1], time)
-        keys(bob, "transform.translation.y", [0, nap ? -1.5 : -1, 0], [0, 0.5, 1], time)
+        for b in [bob, sway] { keys(b, "transform.translation.y", [0, nap ? -1.5 : -1, 0], [0, 0.5, 1], time) }
         if !nap { keys(tail, "transform.rotation.z", [0, -9 * d, 3 * d, -5 * d, 0], [0, 0.28, 0.55, 0.8, 1], time) }
     }
 
@@ -222,7 +222,7 @@ final class CatNSView: NSView {
     private func cheer() {
         guard window != nil, !Motion.calm else { return }
         for (ear, late) in [(earL, 0.03), (earR, 0.05)] { nudge(ear, Motion.Spring(response: 0.36, damping: 0.26), after: late) { Self.tip(-0.22 * $0) } }
-        nudge(bob, Motion.Spring(response: 0.44, damping: 0.32)) { Self.place(0, 4.4 * $0, 0) }
+        drop(4.4, Motion.Spring(response: 0.44, damping: 0.32))
         guard part == .whole else { return }
         squash(0.055, Motion.Spring(response: 0.42, damping: 0.34))
         nudge(tail, Motion.Spring(response: 0.8, damping: 0.2), after: 0.06) { Self.place(0, 0, -9 * $0) }
@@ -231,8 +231,11 @@ final class CatNSView: NSView {
     /// 身子往下一缩，头跟着低一点
     private func squash(_ amount: CGFloat, _ spring: Motion.Spring) {
         nudge(body, spring) { CATransform3DMakeScale(1 + amount / 2 * $0, 1 - amount * $0, 1) }
-        nudge(bob, spring) { Self.place(0, 34 * amount * $0, 0) }
+        drop(34 * amount, spring)
     }
+
+    /// 头往下一点
+    private func drop(_ far: CGFloat, _ spring: Motion.Spring) { for b in [bob, sway] { nudge(b, spring) { Self.place(0, far * $0, 0) } } }
 
     /// 碰一下就弹回来的动作，按弹簧受力之后的样子算好。只叠加、不替换，连着摸几下也接得上。shape 收到的是偏离了几成
     private func nudge(_ l: CALayer, _ spring: Motion.Spring, after delay: Double = 0, _ shape: (CGFloat) -> CATransform3D) {
@@ -258,7 +261,7 @@ final class CatNSView: NSView {
         guard !laugh else { return }
         for (at, amount) in [(0.42, 0.62), (0.72, 1), (1.02, 0.68), (1.3, 1)] { later(at) { [weak self] in self?.stand(amount, Self.rubbing, true) } }
         let press = Motion.Spring(response: 0.36, damping: 0.5)
-        squash(0.03, press); nudge(bob, press) { Self.place(0, 1.6 * $0, 0) }
+        squash(0.03, press); drop(1.6, press)
         nudge(side > 0 ? earR : earL, Motion.Spring(response: 0.5, damping: 0.4), after: 0.14) { Self.tip(0.12 * $0) }
     }
 
@@ -311,8 +314,9 @@ final class CatNSView: NSView {
         guard touch == nil, pose == .awake || pose == .mail, !Motion.calm else { return }
         let dx = point.x - bounds.width * Self.middle.x / Self.size.width, dy = point.y - bounds.height * Self.middle.y / Self.size.height, far = max(1, hypot(dx, dy)), k = min(1, far / 200), x = dx / far * k, y = dy / far * k
         move(face, "transform", CATransform3DMakeTranslation(x * 2.4, y * 1.7, 0), Motion.base, true)
-        looking = true; move(bob, "transform", Self.place(x * 0.3, y * 0.9, x * 2.2), Motion.soft, true)
+        looking = true; turn(Self.place(x * 0.3, y * 0.9, x * 2.2), true)
     }
+    private func turn(_ to: CATransform3D, _ on: Bool) { for b in [bob, sway] { move(b, "transform", to, Motion.soft, on) } }
 
     /// 睡着时鼠标移过来，睁一只眼看看
     func peek() {

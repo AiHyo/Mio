@@ -14,7 +14,7 @@ use windows_numerics::{Matrix3x2, Vector2, Vector3};
 use super::node::{Color, Enter, Kind, Node, Rect};
 use super::palette;
 use super::print::Print;
-use crate::art::cat::{self, Cat, Wake, Xf};
+use crate::art::cat::{self, Cat, Crop, Wake, Xf};
 use crate::art::motion::{BASE, POP, Spring, now, slow};
 use crate::art::pen::{Brush, Kept};
 use crate::gfx::{Gfx, Paint};
@@ -390,7 +390,7 @@ impl Stage {
         gather(n, (r.x, r.y), dim, n.fade.is_none() && !n.dashed, editing, &mut paints, &mut kids);
         kids.sort_by_key(|(k, _)| k.z);
         self.art(&mut l, paints)?;
-        if let Kind::Cat { coat, pose, whole } = n.kind { self.puppet(n, &l, coat, pose, whole)?; }
+        if let Kind::Cat { coat, pose, crop } = n.kind { self.puppet(n, &l, coat, pose, crop)?; }
         if let Kind::Picture(p) = &n.kind { self.photo(&mut l, p, n.radius)?; }
 
         // 孩子
@@ -647,9 +647,9 @@ impl Stage {
 
     // ---- 猫 ----
 
-    fn puppet(&mut self, n: &Node, l: &Layer, coat: mio_core::database::Coat, pose: cat::Pose, whole: bool) -> Result<()> {
+    fn puppet(&mut self, n: &Node, l: &Layer, coat: mio_core::database::Coat, pose: cat::Pose, crop: Crop) -> Result<()> {
         let t = now();
-        let (wide, high) = if whole { cat::SIZE } else { (cat::HEAD.2, cat::HEAD.3) };
+        let (left, top, wide, high) = crop.frame();
         let unit = n.rect.w / wide;
         let k = unit * self.scale;
         let size = (((wide + ROOM.0 + ROOM.2) * k).ceil() as i32, ((high + ROOM.1 + ROOM.3) * k).ceil() as i32);
@@ -665,8 +665,7 @@ impl Stage {
         sprite.SetSize(Vector2 { x: size.0 as f32, y: size.1 as f32 })?;
         sprite.SetOffset(Vector3 { x: -(ROOM.0 * k).round(), y: -(ROOM.1 * k).round(), z: 0.0 })?;
         l.visual.Children()?.InsertAtTop(&sprite)?;
-        let (left, top) = if whole { (0.0, 0.0) } else { (cat::HEAD.0, cat::HEAD.1) };
-        let mut cat = Cat::new(coat, pose, whole);
+        let mut cat = Cat::new(coat, pose, crop);
         (cat.dark, cat.calm) = (palette().dark, self.calm);
         cat.stir(t);
         cat.live(t);

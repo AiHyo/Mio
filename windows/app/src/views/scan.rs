@@ -9,7 +9,7 @@ use mio_core::{T, brands, money};
 use super::cards;
 use super::pages::page;
 use crate::App;
-use crate::art::cat::Pose;
+use crate::art::cat::{Crop, Pose};
 use crate::model::Order;
 use crate::model::nav::{Draft, Page, Where};
 use crate::model::scan::Miss;
@@ -47,7 +47,7 @@ pub fn entry(a: &App, at: Where) -> Node {
 fn reading(a: &App) -> Node {
     let p = palette();
     let s = a.settings();
-    let puss = s.show_cat.then(|| cat(s.coat, Pose::Read, false).w(60.0).key("cat"));
+    let puss = s.show_cat.then(|| cat(s.coat, Pose::Read, Crop::Head).w(60.0).key("cat"));
     let words = col((text(T!("正在看账单…")).weight(600), text(T!("只在这台电脑上看，不上传")).small().lines(0))).gap(1.0).grow();
     let inside = row((puss, words, tiny(Glyph::Close, T!("停下"), App::stop_scan))).gap(12.0).min_h(58.0).pad((12.0, 4.0, 8.0, 4.0));
     let light = beam(p.accent.alpha(0.17), 130.0, 700.0).at(0.0, 0.0).h(76.0).key("light");
@@ -59,7 +59,7 @@ pub fn drop_zone(a: &App, at: Where) -> Option<Node> {
     if a.scan.over != Some(at) { return None; }
     let p = palette();
     let s = a.settings();
-    let puss = s.show_cat.then(|| cat(s.coat, Pose::Joy, true).w(116.0).key("cat"));
+    let puss = s.show_cat.then(|| cat(s.coat, Pose::Joy, Crop::Whole).w(116.0).key("cat"));
     let words = col((puss, blank(1.0, 10.0), text(T!("放在这里")).font(17.0, 600).leading(24.0), text(T!("只在这台电脑上认，不上传")).small())).gap(3.0).align(Align::Center);
     let inside = stack(words).center().grow().radius(6.0).bg(p.accent.alpha(0.08)).stroked(p.accent.alpha(0.7), 2.0).dashed();
     Some(stack(inside).pad(10.0).at(0.0, 0.0).grow().bg(p.win).solid().z(9).key("drop").enter(Enter::FADE).label(T!("放在这里")))

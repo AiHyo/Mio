@@ -8,7 +8,7 @@ use mio_core::mail::web::Url;
 
 use super::print::Print;
 use crate::App;
-use crate::art::cat::Pose;
+use crate::art::cat::{Crop, Pose};
 use crate::model::Order;
 
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
@@ -174,7 +174,7 @@ pub enum Kind {
     Beam(Color, f32),
     Field(Field),
     Scroll,
-    Cat { coat: Coat, pose: Pose, whole: bool },
+    Cat { coat: Coat, pose: Pose, crop: Crop },
     /// 会变形的玻璃：bead 有值时是一颗珠子，停在底边的这个横坐标上；没有就铺满。里面的东西不跟着动，只露出它盖住的部分
     Bubble { bead: Option<f32>, glass: bool },
 }
@@ -410,7 +410,7 @@ pub fn scroll(inside: Node) -> Node { Node { layer: true, clip: true, ..node(Kin
 pub fn space() -> Node { node(Kind::Row, ()).grow() }
 /// 空出一段
 pub fn blank(w: f32, h: f32) -> Node { node(Kind::Row, ()).size(w, h) }
-pub fn cat(coat: Coat, pose: Pose, whole: bool) -> Node { Node { layer: true, ..node(Kind::Cat { coat, pose, whole }, ()) } }
+pub fn cat(coat: Coat, pose: Pose, crop: Crop) -> Node { Node { layer: true, ..node(Kind::Cat { coat, pose, crop }, ()) } }
 
 pub fn bubble(bead: Option<f32>, glass: bool, inside: impl Put) -> Node { Node { layer: true, ..node(Kind::Bubble { bead, glass }, inside) } }
 

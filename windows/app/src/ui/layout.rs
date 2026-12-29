@@ -30,9 +30,9 @@ impl Node {
             Kind::Beam(..) => (0.0, 0.0),
             Kind::Icon(i) => (i.size, i.size),
             Kind::Field(f) => (if inner.is_finite() { inner } else { 120.0 }, f.text.height),
-            Kind::Cat { whole, .. } => {
+            Kind::Cat { crop, .. } => {
                 let w = if inner.is_finite() { inner } else { 100.0 };
-                (w, if *whole { w * 116.0 / 140.0 } else { w * 84.0 / 104.0 })
+                (w, w * crop.frame().3 / crop.frame().2)
             }
             Kind::Row => {
                 let (mut w, mut h) = (gaps, 0.0_f32);

@@ -12,7 +12,7 @@ use super::form::{entry, groups, plus, shown};
 use super::pages::{page, saved};
 use super::paws;
 use crate::App;
-use crate::art::cat::Pose;
+use crate::art::cat::{Crop, Pose};
 use crate::art::svg::{self, Step};
 use crate::model::acts::KNOWN_CARDS;
 use crate::model::brand;
@@ -179,7 +179,7 @@ pub fn stand(a: &App, c: &Card) -> Node {
     let coat = a.settings().coat;
     let show = a.settings().show_cat;
     let top = if show { 68.0 } else { 8.0 };
-    let peek = show.then(|| cat(coat, if c.is_complete() { Pose::Joy } else { Pose::Awake }, false).w(88.0).at((WIDTH - 88.0) / 2.0, 2.0).label(T!("摸摸猫")).role(Role::Button).enter(Enter { wait: 0.24, ..Enter::from(0.0, 60.0) }).lively().key("cat"));
+    let peek = show.then(|| cat(coat, if c.is_complete() { Pose::Joy } else { Pose::Awake }, Crop::Head).w(88.0).at((WIDTH - 88.0) / 2.0, 2.0).label(T!("摸摸猫")).role(Role::Button).enter(Enter { wait: 0.24, ..Enter::from(0.0, 60.0) }).lively().key("cat"));
     let hold = show.then(|| paws(coat, WIDTH / 2.0, top, 88.0 / 104.0));
     let whole = stack((peek, col((blank(0.0, top), face(c, WIDTH))).key("face").z(1), hold)).w(WIDTH).key("stand");
     row(whole).justify(Align::Center).pad((0.0, 0.0, 0.0, 12.0))

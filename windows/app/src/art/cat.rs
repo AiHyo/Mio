@@ -20,6 +20,18 @@ pub enum Pose {
     Read,
 }
 
+/// 画多少
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Crop {
+    Whole,
+    Head,
+}
+
+impl Crop {
+    /// 取画布上的哪一块：左、上、宽、高
+    pub fn frame(self) -> (f32, f32, f32, f32) { if self == Self::Whole { (0.0, 0.0, SIZE.0, SIZE.1) } else { (12.0, 1.0, 104.0, 84.0) } }
+}
+
 /// 被摸着：往一边靠（1 是右，-1 是左，0 是不动身子只眯眼），或者笑开了
 #[derive(Clone, Copy, PartialEq)]
 enum Touch {
@@ -91,10 +103,11 @@ struct Extra {
 #[allow(dead_code, reason = "有的部位不用单独点名，只占住顺序")]
 enum P {
     Tail,
-    Body,
-    Outline,
     Head,
     Bob,
+    Chin,
+    Body,
+    Outline,
     Skull,
     Muzzle,
     Marks,
@@ -174,7 +187,7 @@ pub trait Pen {
 }
 
 pub struct Cat {
-    pub whole: bool,
+    crop: Crop,
     pub coat: Coat,
     pub pose: Pose,
     pub dark: bool,
@@ -194,15 +207,13 @@ pub struct Cat {
 
 pub const SIZE: (f32, f32) = (140.0, 116.0);
 const MIDDLE: (f32, f32) = (64.0, 50.0);
-/// 只要头的时候取哪一块
-pub const HEAD: (f32, f32, f32, f32) = (12.0, 1.0, 104.0, 84.0);
 
 fn chance() -> f64 { RandomState::new().build_hasher().finish() as f64 / u64::MAX as f64 }
 fn between(a: f64, b: f64) -> f64 { a + (b - a) * chance() }
 
 impl Cat {
-    pub fn new(coat: Coat, pose: Pose, whole: bool) -> Self {
-        let mut c = Self { whole, coat, pose, dark: false, calm: false, fur: Fur::new(coat), touch: None, parts: vec![], hearts: vec![], heart: shape(cat::HEART), later: vec![], visit: 0, pats: 0, looking: false, peeked: 0.0 };
+    pub fn new(coat: Coat, pose: Pose, crop: Crop) -> Self {
+        let mut c = Self { crop, coat, pose, dark: false, calm: false, fur: Fur::new(coat), touch: None, parts: vec![], hearts: vec![], heart: shape(cat::HEART), later: vec![], visit: 0, pats: 0, looking: false, peeked: 0.0 };
         c.build();
         c.apply(false, Pose::Awake, 0.0);
         c
@@ -218,12 +229,14 @@ impl Cat {
         let zero = (0.0, 0.0);
         let torso = cat::seated();
         add(None, cat::tail(), Some(|f| f.mark), LINE, (94.0, 108.0));
-        add(None, torso.fill, Some(|f| f.fur), 0.0, (64.0, 112.0));
-        add(Some(P::Body), torso.line, None, LINE, zero);
-        // 从这里往里，坐标都以头的正中为原点
+        // 头里面的坐标都以头的正中为原点
         add(None, none.clone(), None, 0.0, zero);
         add(Some(P::Head), none.clone(), None, 0.0, (0.0, 26.0));
-        add(Some(P::Bob), shape(cat::SKULL), Some(|f| f.fur), 0.0, zero);
+        // 下巴的线垫在身子后面，跟着头一起动：头和身子怎么错开，轮廓都是连着的
+        add(Some(P::Bob), shape(cat::CHIN), None, LINE, zero);
+        add(None, torso.fill, Some(|f| f.fur), 0.0, (64.0, 112.0));
+        add(Some(P::Body), torso.line, None, LINE, zero);
+        add(Some(P::Bob), shape(cat::SCALP), Some(|f| f.fur), 0.0, zero);
         add(Some(P::Bob), shape(cat::MUZZLE), Some(|f| f.light), 0.0, zero);
         add(Some(P::Bob), none.clone(), Some(|f| f.mark), 0.0, zero);
         add(Some(P::Bob), shape(cat::SKULL), None, LINE, zero);
@@ -319,7 +332,6 @@ impl Cat {
         let shut = nap || joy || touched;
         let on = animated && !self.calm;
         let wait = |d: f64| if on { d } else { 0.0 };
-        // 从趴着起来要走很远，弹过头脖子会断开
         self.stand(1.0, if side != 0.0 { LEANING } else if joy && before != Pose::Sleep { POP } else { SOFT }, on, t);
         if std::mem::take(&mut self.looking) { self.go(P::Bob, Spot::ONE, SOFT, on, t, 0.0); }
         self.go(P::Letter, if mail { Spot::new(0.0, 0.0, if side == 0.0 { -3.0 } else if side > 0.0 { -15.0 } else { 13.0 }) } else { FOLDED }, if mail { POP } else { QUICK }, on, t, 0.0);
@@ -351,20 +363,19 @@ impl Cat {
         self.go(P::Face, Spot::at(0.0, if sad { 1.4 } else { 0.0 }), QUICK, on, t, 0.0);
     }
 
-    /// 头、脖子、身子、尾巴用同一条弹簧一起动，差一点头就和身子分开了。amount 是往旁边靠过去几成
+    /// 头、身子、尾巴用同一条弹簧一起动。amount 是往旁边靠过去几成
     fn stand(&mut self, amount: f32, spring: Spring, on: bool, t: f64) {
         let (side, nap, joy, sad) = (self.side(), self.posture() == Pose::Sleep, self.mood() == Pose::Joy, self.posture() == Pose::Sad);
         let k = side * amount;
         let y = if joy { -1.2 } else if sad { 2.6 } else { -0.6 * k.abs() };
         let head = if nap { Spot { sx: 0.92, sy: 0.92, ..Spot::new(-10.0, 29.2, -10.0) } } else { Spot::new(2.4 * k, y, 19.0 * k) };
         self.go(P::Head, Spot { x: head.x + MIDDLE.0, y: head.y + MIDDLE.1, ..head }, spring, on, t, 0.0);
-        // 头的线两头空出来的这一段，正好接上脖子；歪头时抬起来的那边短，压下去的那边长；趴下时下巴压在爪子上，不空
-        let gap = if nap { 0.0 } else if joy { 0.1127 } else { 0.1155 };
-        let (up, down) = (gap - 0.0244 * k.abs(), gap + 0.0459 * k.abs());
+        // 下巴这一段由身子后面那条线来画；趴下时下巴压在爪子上，要画在前面
+        let gap = if nap || self.crop == Crop::Head { 0.0 } else { 0.2 };
         let how = on.then_some(How::Spring(spring));
         let rim = &mut self.part(P::Rim).trim;
-        rim.0.go(if k > 0.0 { up } else { down }, how, t, 0.0);
-        rim.1.go(1.0 - if k > 0.0 { down } else { up }, how, t, 0.0);
+        rim.0.go(gap, how, t, 0.0);
+        rim.1.go(1.0 - gap, how, t, 0.0);
         let (lean, tail) = cat::leaning(side, amount);
         let torso = if nap { cat::loaf() } else if sad { cat::slumped() } else if side == 0.0 { cat::seated() } else { lean };
         self.morph(P::Body, torso.fill, spring, on, t, 0.0);
@@ -391,7 +402,7 @@ impl Cat {
 
     /// 打开面板、睡下、醒来的时候动一下：尾巴摆一次、呼吸一次，然后完全静止
     pub fn stir(&mut self, t: f64) {
-        if self.calm || !self.whole { return; }
+        if self.calm || self.crop != Crop::Whole { return; }
         let nap = self.posture() == Pose::Sleep;
         let (time, deep) = if nap { (2.8, 0.022) } else { (2.6, 0.014) };
         self.keys(P::Body, vec![0.0, deep, 0.0], &[0.0, 0.5, 1.0], time, t, |v| Xf::sized(1.0 - v / 2.0, 1.0 + v));
@@ -404,7 +415,7 @@ impl Cat {
         if self.calm { return; }
         for (ear, late) in [(P::EarL, 0.03), (P::EarR, 0.05)] { self.nudge(ear, Spring::new(0.36, 0.26), t + late, |k| tip(-0.22 * k)); }
         self.nudge(P::Bob, Spring::new(0.44, 0.32), t, |k| Xf::moved(0.0, 4.4 * k));
-        if !self.whole { return; }
+        if self.crop == Crop::Head { return; }
         self.squash(0.055, Spring::new(0.42, 0.34), t);
         self.nudge(P::Tail, Spring::new(0.8, 0.2), t + 0.06, |k| Spot::new(0.0, 0.0, -9.0 * k).xf());
     }
@@ -538,6 +549,10 @@ impl Cat {
 
     /// 把这一刻的样子画出来，at 是画布放到哪、放多大
     pub fn draw(&self, t: f64, at: Xf, pen: &mut dyn Pen) {
+        let shown = match self.crop {
+            Crop::Whole => 0..self.parts.len(),
+            Crop::Head => P::Skull as usize..P::Letter as usize,
+        };
         let mut placed: Vec<(Xf, f32)> = Vec::with_capacity(self.parts.len());
         for (i, p) in self.parts.iter().enumerate() {
             let (up, dim) = p.up.map_or((at, 1.0), |u| placed[u as usize]);
@@ -545,8 +560,7 @@ impl Cat {
             let xf = Xf::moved(-p.pivot.0, -p.pivot.1).then(extra).then(p.spot.now(t).xf()).then(Xf::moved(p.pivot.0, p.pivot.1)).then(up);
             let alpha = dim * p.alpha.now(t);
             placed.push((xf, alpha));
-            let body = i <= P::Outline as usize || i >= P::Letter as usize;
-            if alpha <= 0.0 || body && !self.whole { continue; }
+            if alpha <= 0.0 || !shown.contains(&i) { continue; }
             let path = p.path.now(t);
             if path.is_empty() { continue; }
             let fill = p.fill.map_or(Color::CLEAR, |f| f(&self.fur).alpha(alpha));

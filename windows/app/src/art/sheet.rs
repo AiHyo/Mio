@@ -2,7 +2,7 @@
 //! MIO_SHEET=文件夹 cargo test -p mio sheet
 use mio_core::database::Coat;
 
-use super::cat::{Cat, Pen, Pose, SIZE, Xf};
+use super::cat::{Cat, Crop, Pen, Pose, SIZE, Xf};
 use super::raster::{Canvas, flatten};
 use super::shape::Shape;
 use super::tray::{self, Dot, Look};
@@ -83,22 +83,23 @@ fn sheet() {
     let coats = [Coat::Patch, Coat::Cream, Coat::Apricot, Coat::Grey];
     let mut s = board(w as usize * 5, h as usize * 4, 0xE6EEF1);
     for (y, coat) in coats.into_iter().enumerate() {
-        for (x, pose) in [Pose::Awake, Pose::Sleep, Pose::Joy, Pose::Mail, Pose::Sad].into_iter().enumerate() { Cat::new(coat, pose, true).draw(0.0, at(x, y), &mut s); }
+        for (x, pose) in [Pose::Awake, Pose::Sleep, Pose::Joy, Pose::Mail, Pose::Sad].into_iter().enumerate() { Cat::new(coat, pose, Crop::Whole).draw(0.0, at(x, y), &mut s); }
     }
     std::fs::write(format!("{folder}/poses.png"), png(&s.0)).unwrap();
 
     // 每一行是一个动作，从左到右是时间
     let times = [0.02, 0.1, 0.2, 0.35, 0.6, 1.0, 1.6, 2.4];
-    let mut s = board(w as usize * times.len(), h as usize * 5, 0xE6EEF1);
-    let acts: [(Pose, fn(&mut Cat)); 5] = [
+    let mut s = board(w as usize * times.len(), h as usize * 6, 0xE6EEF1);
+    let acts: [(Pose, fn(&mut Cat)); 6] = [
         (Pose::Awake, |c| c.show(Coat::Patch, Pose::Sleep, 1.0)),
         (Pose::Sleep, |c| c.show(Coat::Patch, Pose::Awake, 1.0)),
         (Pose::Awake, |c| c.show(Coat::Patch, Pose::Joy, 1.0)),
         (Pose::Awake, |c| c.pet(1.0, 1.0)),
         (Pose::Mail, |c| c.pet(-1.0, 1.0)),
+        (Pose::Awake, |c| for _ in 0..3 { c.pet(1.0, 1.0); }),
     ];
     for (y, (pose, act)) in acts.into_iter().enumerate() {
-        let mut c = Cat::new(Coat::Patch, pose, true);
+        let mut c = Cat::new(Coat::Patch, pose, Crop::Whole);
         act(&mut c);
         for (x, t) in times.into_iter().enumerate() {
             for n in 0..=100 { c.tick(1.0 + t * f64::from(n) / 100.0); }

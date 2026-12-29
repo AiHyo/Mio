@@ -9,7 +9,7 @@ use mio_core::{T, money};
 
 use super::{above, cards, deck, drop, head, pick};
 use crate::App;
-use crate::art::cat::Pose;
+use crate::art::cat::{Crop, Pose};
 use crate::model::nav::{Page, Where, key};
 use crate::model::update::VERSION;
 use crate::model::{Order, Pane, Shortcut, brand, short};
@@ -102,7 +102,7 @@ fn subs(a: &App) -> Node {
     }).collect();
     let none = found.is_empty().then(|| {
         let words = if !q.is_empty() { T!("没有找到") } else if m.ended { T!("退订的会放在这里，随时能恢复") } else { T!("还没有订阅") };
-        let puss = a.settings().show_cat.then(|| cat(a.settings().coat, if q.is_empty() { Pose::Sleep } else { Pose::Sad }, true).w(116.0));
+        let puss = a.settings().show_cat.then(|| cat(a.settings().coat, if q.is_empty() { Pose::Sleep } else { Pose::Sad }, Crop::Whole).w(116.0));
         col((puss, text(words).color(p.fg2))).gap(12.0).align(Align::Center).pad((0.0, 46.0)).key("none")
     });
     sheet(T!("订阅"), (find, plus(T!("添加"), |a| a.add(AT))), Some(below), (lists, none))
@@ -242,7 +242,7 @@ fn looks(a: &App) -> Node {
     let s = a.settings();
     let coats = [(Coat::Patch, T!("小灰耳")), (Coat::Cream, T!("奶油")), (Coat::Apricot, T!("杏色虎斑")), (Coat::Grey, T!("蓝灰"))].map(|(coat, name)| {
         let on = s.coat == coat;
-        let n = col((cat(coat, if on { Pose::Awake } else { Pose::Sleep }, true).w(100.0).own(Align::Center), text(name).centered())).gap(9.0).pad((0.0, 14.0, 0.0, 9.0)).radius(6.0).hover(p.fill).label(name).role(Role::Choice(on)).on(move |a| a.set(|s| s.coat = coat));
+        let n = col((cat(coat, if on { Pose::Awake } else { Pose::Sleep }, Crop::Whole).w(100.0).own(Align::Center), text(name).centered())).gap(9.0).pad((0.0, 14.0, 0.0, 9.0)).radius(6.0).hover(p.fill).label(name).role(Role::Choice(on)).on(move |a| a.set(|s| s.coat = coat));
         if on { n.bg(p.accent.alpha(0.09)).stroked(p.accent, 2.0) } else { n.bg(p.fill) }
     });
     let themes = [(Theme::Light, T!("浅色")), (Theme::Dark, T!("深色")), (Theme::Auto, T!("跟随系统"))].map(|(theme, name)| {

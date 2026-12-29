@@ -7,7 +7,7 @@ use mio_core::mail::Letter;
 use super::manage::{heading, rows, setting, toggle};
 use super::{drop, pick};
 use crate::App;
-use crate::art::cat::Pose;
+use crate::art::cat::{Crop, Pose};
 use crate::model::mail::State;
 use crate::model::nav::{Where, key};
 use crate::model::{Order, Pane};
@@ -129,7 +129,7 @@ fn connected(a: &App) -> Vec<Node> {
     let (s, state) = (a.settings(), a.mail.state);
     let live = state == State::Live;
     let words = match state { State::Live => T!("已连接，实时接收新邮件"), State::Connecting => T!("正在连接…"), _ => T!("网络断开了，恢复后自动补上") };
-    let puss = s.show_cat.then(|| cat(s.coat, if live { Pose::Mail } else { Pose::Awake }, true).w(76.0));
+    let puss = s.show_cat.then(|| cat(s.coat, if live { Pose::Mail } else { Pose::Awake }, Crop::Whole).w(76.0));
     let dot = row(()).size(8.0, 8.0).radius(4.0).bg(if live { p.ok } else { p.fg3 });
     let who = col((prose(s.mail_account.as_deref().unwrap_or(""), 14.0, 600, p.fg).rich(|r| r.lines = 1), row((dot, text(words).small())).gap(6.0))).gap(1.0).grow();
     let muted: Vec<Node> = s.muted.iter().map(|m| {

@@ -43,7 +43,7 @@ fn face(a: &App, s: &Show) -> Node {
     let who = if s.phase == Phase::Bead {
         blank(86.0, 71.0)
     } else {
-        stack((cat(a.settings().coat, if note.is_mail() { Pose::Mail } else { Pose::Awake }, true).w(86.0), badge)).w(86.0).key("who").opacity(if open { 1.0 } else { 0.0 }).enter(Enter { scale: 0.3, ..Enter::from(0.0, 24.0) }).lively()
+        stack((cat(a.settings().coat, if note.is_mail() { Pose::Mail } else { Pose::Awake }, Crop::Whole).w(86.0), badge)).w(86.0).key("who").opacity(if open { 1.0 } else { 0.0 }).enter(Enter { scale: 0.3, ..Enter::from(0.0, 24.0) }).lively()
     };
     let who = col(who).w(92.0).justify(Align::End).pad((6.0, 0.0, 0.0, 6.0)).own(Align::Stretch);
     let inside = row((who, col(rows).gap(1.0).pad((6.0, 13.0, 15.0, 12.0)).grow())).align(Align::Center);

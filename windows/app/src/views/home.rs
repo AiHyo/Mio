@@ -9,7 +9,7 @@ use mio_core::{T, money};
 
 use super::{WIDTH, drop, foot, mail, pick};
 use crate::App;
-use crate::art::cat::Pose;
+use crate::art::cat::{Crop, Pose};
 use crate::model::mail::Tab;
 use crate::model::nav::{Page, Where, key};
 use crate::model::update::Stage;
@@ -56,7 +56,7 @@ fn hero(a: &App) -> Node {
         (T!("未来 30 天"), first, rest)
     };
     let words = col((text(top).color(p.fg2), rolling(&big, 30.0, room, 650, p.fg).h(36.0), small)).gap(1.0).w(room + 10.0).pad((10.0, 9.0, 0.0, 0.0)).at(0.0, 0.0);
-    let puss = show.then(|| cat(a.settings().coat, pose(a), true).w(104.0).at(-0.0, 12.0).label(T!("摸摸猫")).role(Role::Button).key("cat"));
+    let puss = show.then(|| cat(a.settings().coat, pose(a), Crop::Whole).w(104.0).at(-0.0, 12.0).label(T!("摸摸猫")).role(Role::Button).key("cat"));
     stack((words, puss)).h(94.0).key("hero").tag("hero").z(2)
 }
 
