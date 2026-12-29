@@ -5,7 +5,6 @@ use mio_core::language as say;
 use mio_core::reminders::Later;
 
 use super::*;
-use crate::model::brand;
 use crate::model::note::{Phase, Show};
 
 /// 卡片四周留给影子的地方：左，上，右，下
@@ -32,12 +31,11 @@ fn face(a: &App, s: &Show) -> Node {
     rows.extend(note.lines.iter().enumerate().map(|(i, l)| come(i + 1, if note.is_mail() && i == 0 { text(l).font(13.0, 400) } else { text(l).font(if note.is_mail() { 12.0 } else { 13.0 }, 400).color(p.fg2) })));
     rows.push(come(rows.len(), col(acts(a, s)).pad((0.0, 8.0, 0.0, 0.0))));
 
-    let one = note.charges.first().filter(|_| note.charges.len() == 1).and_then(|r| a.db.sub(r.subscription));
     let icon = if let [l] = &note.letters[..] {
         let known = brands::sender(&l.from, &l.address);
         Some((brand_icon(known, &l.from, 28.0, known.is_none()), if known.is_none() { 16.5 } else { 10.0 }))
     } else {
-        one.map(|s| (brand_icon(brand(s), &s.name, 28.0, false), 10.0))
+        note.icon.as_ref().map(|(b, name)| (brand_icon(*b, name, 28.0, false), 10.0))
     };
     let badge = icon.map(|(i, round)| row(i).pad(2.5).radius(round).bg(p.win).at(-0.5, -0.5).z(1));
     let who = if s.phase == Phase::Bead {

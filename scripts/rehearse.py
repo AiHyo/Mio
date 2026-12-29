@@ -833,6 +833,14 @@ def 试试看不碰真数据():
     m.do('window mail', 0.6); m.press('来一封试试'); m.do(0.6); same(m.state()['卡片'], 'Chase'); m.press('标为已读'); m.do(0.8); same((m.state()['未读'], a.seen), (1, False)); m.quit()
 
 @scene
+def 一个订阅都没有_也能看看提醒的样子():
+    for style in ('cat', 'system'):
+        m = Mio(now=NOW, notes=True, settings={'noteStyle': style}); m.do('window remind', 0.9); m.press('来一条试试'); m.do(0.6); s = m.state()
+        if style == 'cat': same(s['卡片'], '示例订阅 明天扣款'); m.press('已付'); m.do(0.8); same(m.state()['卡片'], '')
+        else: same((s['卡片'], len(s['系统弹了'])), ('', 1)); assert '示例订阅 明天扣款' in str(s['系统弹了']), s['系统弹了']
+        same((m.state()['订阅'], m.saved()['subscriptions']), (0, [])); m.quit()
+
+@scene
 def 新版本的数据不碰():
     home = tempfile.mkdtemp(prefix='mio-'); f = Path(home, 'mio.json'); f.write_text('{"version": 9, "items": {}}'); m = Mio(home=home, now=NOW); out = m.p.communicate(timeout=6)[0]; assert '打不开：' in out, out; same(m.p.returncode, 0); same([p.name for p in Path(home).iterdir()], ['mio.json']); same(f.read_text(), '{"version": 9, "items": {}}')
 

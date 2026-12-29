@@ -602,7 +602,7 @@ impl Shell {
         self.wait((duty.next - self.app.now()) as f64);
         self.held = duty.held;
         if self.sight == Sight::Home && !self.locked { self.toasts.clear(); }
-        if let Some(n) = self.app.note(&duty.now, false) { self.send(n); }
+        if let Some(n) = self.app.note(&duty.now) { self.send(n); }
         self.stale |= self.app.has_fresh();
         if let Some(n) = self.app.greet(scene) { self.send(n); }
         self.schedule.set(self.app.spare(false).map(|m| m - self.app.shift), &*self.app.zone, false);
@@ -989,7 +989,7 @@ impl Shell {
                 Ok(())
             }
             Order::Try => {
-                if let Some(n) = self.app.try_note() { self.send(n); }
+                if let Some(n) = self.app.sample() { self.send(n); }
                 Ok(())
             }
             Order::Expire => {

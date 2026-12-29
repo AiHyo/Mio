@@ -314,7 +314,7 @@ private struct RemindPane: View {
             Rows {
                 Line(T("谁来通知")) { Segments(options: [(NoteStyle.cat, T("猫咪送来")), (.system, T("系统通知"))], value: s.noteStyle) { v in model.set { $0.noteStyle = v }; if v == .system { service.askNotes() } } }
                 if let access = model.notes { permit(access, s.noteStyle) }
-                Line(T("看看效果")) { Button(T("来一条试试")) { if !service.tryCharge() { nav.say(T("没有要提醒的订阅")) } }.buttonStyle(Pill()) }
+                Line(T("看看效果")) { Button(T("来一条试试")) { service.tryCharge() }.buttonStyle(Pill()) }
             }
         }
     }

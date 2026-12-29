@@ -17,8 +17,9 @@ struct Note: Identifiable {
     /// “来一条试试”：只看样子，按钮不碰真的数据
     var demo = false
 
-    init(charges list: [Reminder], model: Model, on day: Day) {
-        let items = list.compactMap { r in model.sub(r.subscription).map { (r, $0) } }
+    /// sample 是存着的订阅里没有时，拿来演示的那个
+    init(charges list: [Reminder], model: Model, on day: Day, sample: Subscription? = nil) {
+        let items = list.compactMap { r in (model.sub(r.subscription) ?? sample).map { (r, $0) } }
         func what(_ c: Charge) -> String { Say.inline(c.trialEnd ? T("%@试用到期", Say.relative(c.day - day)) : T("%@扣款", Say.relative(c.day - day))) }
         kind = .charges(list); self.day = day
         if items.count == 1, let (r, s) = items.first {

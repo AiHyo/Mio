@@ -361,12 +361,12 @@ fn export_leaves_neighbours_alone() {
 fn merged_note_drops_what_is_settled() {
     let (mut a, id) = due_app(9 * 60);
     let first = a.duty(Scene::default()).now;
-    a.present(a.note(&first, false).unwrap());
+    a.present(a.note(&first).unwrap());
     a.rise(0.0);
     run(&mut a, 0.6);
     let other = put(&mut a, "iCloud+", "9.99", "2026-12-26");
     let more = [mio_core::reminders::Reminder { subscription: other, charge: sub(&a, other).next(a.today), date: a.now(), reached: None }];
-    a.present(a.note(&more, false).unwrap());
+    a.present(a.note(&more).unwrap());
     // 收起的这一会儿里，在面板上点了“知道了”
     a.handle(id, None, None);
     a.handle(other, None, None);
@@ -434,7 +434,7 @@ fn alarm_rings_or_holds() {
 fn covered_card_is_not_told() {
     let (mut a, id) = due_app(9 * 60);
     let due = a.duty(Scene::default()).now;
-    let note = a.note(&due, false).unwrap();
+    let note = a.note(&due).unwrap();
     a.present(note);
     a.rise(20.0);
     a.covered = true;
@@ -532,7 +532,7 @@ fn night_waits_for_morning() {
 fn note_says_and_does() {
     let (mut a, id) = due_app(9 * 60);
     let list = a.duty(Scene::default()).now;
-    let note = a.note(&list, false).unwrap();
+    let note = a.note(&list).unwrap();
     assert_eq!((&*note.title, &note.lines[..]), ("Claude Pro 3 天后扣款", &["$20.00".to_string()][..]));
     a.present(note.clone());
     a.rise(300.0);
@@ -553,16 +553,27 @@ fn note_says_and_does() {
 }
 
 #[test]
+fn sample_without_subscriptions() {
+    let mut a = app_in(folder(), "2026-12-24", 12 * 60);
+    a.present(a.sample().unwrap());
+    let note = &a.show.as_ref().unwrap().note;
+    assert_eq!((note.title.as_str(), note.icon.as_ref().unwrap().1.as_str(), note.demo), ("示例订阅 明天扣款", "示例订阅", true));
+    a.rise(300.0);
+    a.note_paid();
+    assert!(a.db.subscriptions.is_empty());
+}
+
+#[test]
 fn notes_merge() {
     let (mut a, _) = due_app(9 * 60);
     let first = a.duty(Scene::default()).now;
-    a.present(a.note(&first, false).unwrap());
+    a.present(a.note(&first).unwrap());
     a.rise(0.0);
     run(&mut a, 0.6);
     let id = put(&mut a, "iCloud+", "9.99", "2026-12-26");
     let c = sub(&a, id).next(a.today);
     let more = [mio_core::reminders::Reminder { subscription: id, charge: c, date: a.now(), reached: None }];
-    a.present(a.note(&more, false).unwrap());
+    a.present(a.note(&more).unwrap());
     run(&mut a, 0.5);
     let s = a.show.as_ref().unwrap();
     assert_eq!((s.phase, &*s.note.title, s.note.lines.len()), (Phase::Hidden, "2 个订阅快扣款了", 2));
@@ -576,7 +587,7 @@ fn half_swapped_note_goes_away() {
     a.rise(0.0);
     run(&mut a, 0.6);
     let due = a.duty(Scene::default()).now;
-    a.present(a.note(&due, false).unwrap());
+    a.present(a.note(&due).unwrap());
     run(&mut a, 0.1);
     a.fold();
     run(&mut a, 0.6);
@@ -589,7 +600,7 @@ fn toast_says_and_does() {
     let press = |which: &str, wait: i64| {
         let (mut a, id) = due_app(9 * 60);
         let list = a.duty(Scene::default()).now;
-        let note = a.note(&list, false).unwrap();
+        let note = a.note(&list).unwrap();
         let acts = a.toast_acts(&note);
         assert_eq!(acts.iter().map(|x| x.0).collect::<Vec<_>>(), ["知道了", "已付", "2 小时后", "明天再提醒"]);
         a.shift += wait;

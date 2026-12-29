@@ -709,7 +709,7 @@ impl App {
             let who = names[..names.len().min(3)].join(T!("、")) + if names.len() > 3 { T!(" 等") } else { "" };
             (T!("来了 %d 封新邮件", letters.len()), vec![if full { who } else { T!("点开看看").into() }])
         };
-        Note { charges: vec![], letters, title, lines, day: self.today, demo }
+        Note { charges: vec![], letters, title, lines, icon: None, day: self.today, demo }
     }
     /// 设置里的“来一封试试”：最新的一封，没有就编一封
     pub fn sample_mail(&self) -> Note {

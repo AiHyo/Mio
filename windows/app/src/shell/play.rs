@@ -273,7 +273,7 @@ pub fn line(s: &mut Shell, l: &str) -> Result<()> {
         "note" => {
             let (now, today) = (s.app.now(), s.app.today);
             let list: Vec<_> = s.app.active().iter().take(rest.parse().unwrap_or(1)).map(|x| Reminder { subscription: x.id, charge: x.next(today), date: now, reached: None }).collect();
-            if let Some(n) = s.app.note(&list, false) { s.app.present(n); }
+            if let Some(n) = s.app.note(&list) { s.app.present(n); }
         }
         "letter" => {
             demo_mail(s);

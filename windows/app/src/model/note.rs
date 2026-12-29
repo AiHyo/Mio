@@ -1,15 +1,15 @@
 //! 猫送来的那张卡片：写什么、走到哪一步、点了做什么。从托盘上的猫那里升起一颗珠子，长成卡片，看完再缩回去。
 use mio_core::T;
+use mio_core::brands::Brand;
 use mio_core::day::{Day, Moment};
 use mio_core::id::Id;
 use mio_core::language as say;
 use mio_core::mail::Letter;
-use mio_core::money;
+use mio_core::money::{self, Amount};
 use mio_core::reminders::{Later, Reminder};
-use mio_core::subscription::Charge;
+use mio_core::subscription::{Charge, Cycle, Subscription};
 
-use super::nav::Where;
-use super::{App, Order, Tag};
+use super::{App, Order, Tag, brand};
 
 /// 一条要送出去的通知。猫咪卡片和系统通知用同样的内容
 #[derive(Clone, PartialEq, Debug)]
@@ -19,6 +19,8 @@ pub struct Note {
     pub letters: Vec<Letter>,
     pub title: String,
     pub lines: Vec<String>,
+    /// 只说一个订阅时，卡片上带它的图标和名字
+    pub icon: Option<(Option<&'static Brand>, String)>,
     /// 弹出的那一天，“明天扣款”从它算起
     pub day: Day,
     /// “来一条试试”：只看样子，按钮不碰真的数据
@@ -61,14 +63,15 @@ pub struct Show {
 
 impl App {
     /// 说的订阅都不在了，就没什么可送的
-    pub fn note(&self, list: &[Reminder], demo: bool) -> Option<Note> {
+    pub fn note(&self, list: &[Reminder]) -> Option<Note> { self.write(&list.iter().filter_map(|r| self.db.sub(r.subscription).map(|s| (*r, s))).collect::<Vec<_>>(), false) }
+
+    fn write(&self, items: &[(Reminder, &Subscription)], demo: bool) -> Option<Note> {
         let day = self.today;
-        let items: Vec<_> = list.iter().filter_map(|r| self.db.sub(r.subscription).map(|s| (*r, s))).collect();
         let what = |c: Charge| {
             let soon = say::relative(c.day - day);
             say::inline(&if c.trial_end { T!("%@试用到期", &soon) } else { T!("%@扣款", &soon) })
         };
-        let (title, lines) = match &items[..] {
+        let (title, lines) = match items {
             [] => return None,
             [(r, s)] => {
                 let card = self.card(s.card).map(say::card);
@@ -80,13 +83,15 @@ impl App {
                 (T!("%d 个订阅快扣款了", all.len()), lines)
             }
         };
-        Some(Note { letters: vec![], charges: items.iter().map(|i| i.0).collect(), title, lines, day, demo })
+        let icon = if let [(_, s)] = items { Some((brand(s), s.name.clone())) } else { None };
+        Some(Note { letters: vec![], charges: items.iter().map(|i| i.0).collect(), title, lines, icon, day, demo })
     }
 
-    /// 拿第一个订阅做样子
+    /// 设置里的“来一条试试”：拿第一个订阅做样子，一个都没有就用示例
     pub fn sample(&self) -> Option<Note> {
-        let s = self.active().into_iter().next()?;
-        self.note(&[Reminder { subscription: s.id, charge: s.coming(self.today), date: self.now(), reached: None }], true)
+        let made = Subscription::new(T!("示例订阅"), Amount::from(10), "USD", Cycle::MONTHLY, self.today + 1, vec![]);
+        let s = self.active().into_iter().next().unwrap_or(&made);
+        self.write(&[(Reminder { subscription: s.id, charge: s.coming(self.today), date: self.now(), reached: None }, s)], true)
     }
 
     fn up(&self) -> Option<&Show> { self.show.as_ref().filter(|s| !matches!(s.phase, Phase::Shrink | Phase::Gone)) }
@@ -122,7 +127,7 @@ impl App {
                 let mut list = note.charges;
                 list.extend(old.charges.iter().filter(|r| !list.iter().any(|n| n.subscription == r.subscription)).copied().collect::<Vec<_>>());
                 list.sort_by_key(|r| r.charge.day);
-                self.note(&list, false)
+                self.note(&list)
             };
             self.show.as_mut().unwrap().next = next;
             self.furl();
@@ -202,7 +207,7 @@ impl App {
                 return (!list.is_empty()).then(|| self.mail_note(list, false));
             }
             let list: Vec<_> = n.charges.into_iter().filter(|r| self.current(r.subscription, Some(r.charge.day)).is_some_and(|s| s.handled != Some(r.charge.day) && s.paid != Some(r.charge.day))).collect();
-            self.note(&list, false)
+            self.note(&list)
         });
         self.edited = true;
         if let Some(n) = next { self.present(n); }
@@ -275,12 +280,5 @@ impl App {
             }
         }
         if list.is_empty() { self.orders.push(Order::Home); }
-    }
-
-    /// 设置里的“来一条试试”
-    pub fn try_note(&mut self) -> Option<Note> {
-        let note = self.sample();
-        if note.is_none() { self.say(Some(Where::Window), T!("没有要提醒的订阅"), None); }
-        note
     }
 }

@@ -24,13 +24,12 @@ final class Service {
     func openNotes() { if model.notes == .denied { openNoteSettings() } else { system.ask() } }
     private func openNoteSettings() { if Shelf.staged { print("去系统设置") } else if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\(Bundle.main.bundleIdentifier ?? "")") { NSWorkspace.shared.open(url) } }
 
-    /// 拿最近的一个订阅演示，不影响真正的提醒
-    func tryCharge() -> Bool {
-        guard let s = model.active.first else { return false }
-        var note = Note(charges: [Reminder(subscription: s.id, charge: s.next(from: model.today), date: Now.date)], model: model, on: model.today)
+    /// 拿最近的一个订阅演示，不影响真正的提醒。一个都没有，就用示例
+    func tryCharge() {
+        let s = model.active.first ?? Subscription(name: T("示例订阅"), amount: 10, anchor: model.today + 1)
+        var note = Note(charges: [Reminder(subscription: s.id, charge: s.next(from: model.today), date: Now.date)], model: model, on: model.today, sample: s)
         note.demo = true
         send(note)
-        return true
     }
 
     func tryLetter() {
